@@ -2,7 +2,7 @@ name: Build Vietnamese accessibility APK
 
 on:
   push:
-    branches: [codex/accessibility-apk]
+    branches: [codex/accessibility-apk, feat/audio-game-speech-bridge]
     paths: ['app/**', 'runtime-accessibility/**', 'runtime-nvda/**', '.github/workflows/accessibility-apk.yml']
   workflow_dispatch:
 
