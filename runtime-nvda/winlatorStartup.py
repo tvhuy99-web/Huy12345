@@ -387,6 +387,15 @@ def native_inventory(root=None):
     return result
 
 
+def native_tab_targets(root):
+    """Visible, enabled interactive child controls for fallback Tab cycling on raw Win32 windows."""
+    inv = native_inventory(root)
+    interactive_roles = ('EDITABLETEXT', 'BUTTON', 'CHECKBOX', 'RADIOBUTTON', 'LIST', 'COMBOBOX', 'TREEVIEW', 'SLIDER')
+    interactive = [c for c in inv['controls'] if c['visible'] and c['enabled'] and c['role'] in interactive_roles]
+    tabstops = [c for c in interactive if c.get('tabstop')]
+    return tabstops or interactive
+
+
 def dialog_brief(text, previous_registration_failure=False):
     if previous_registration_failure and 'Install finished' in text:
         return 'Ứng dụng báo cài xong, nhưng trước đó đăng ký thư viện .NET đã lỗi. Chưa thể xác nhận cài đặt thành công.'
@@ -1228,6 +1237,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace_context('natural speech after X; trigger=' + trigger)
                     return
                 edit_action = shortcut_action(key['shortcut']) if key else None
+                if edit_action in ('tab', 'shift_tab') and snapshot['hwnd']:
+                    root_hwnd, _pid, focus_hwnd = native_focus_identity()
+                    same_focus = bool(key and key.get('focus') == (root_hwnd, _pid, focus_hwnd))
+                    if root_hwnd == snapshot['hwnd'] and (focus_hwnd in (0, root_hwnd) or same_focus):
+                        targets = native_tab_targets(root_hwnd)
+                        if targets:
+                            current_idx = next((i for i, c in enumerate(targets) if c['hwnd'] == focus_hwnd), -1)
+                            should_cycle = focus_hwnd in (0, root_hwnd)
+                            if not should_cycle and len(targets) >= 2 and current_idx >= 0:
+                                cur = targets[current_idx]
+                                is_multiline_edit = cur['role'] == 'EDITABLETEXT' and bool(USER32.GetWindowLongW(focus_hwnd, -16) & 0x4)
+                                should_cycle = not is_multiline_edit
+                            if should_cycle:
+                                if current_idx < 0:
+                                    next_target = targets[-1] if edit_action == 'shift_tab' else targets[0]
+                                else:
+                                    step = -1 if edit_action == 'shift_tab' else 1
+                                    next_target = targets[(current_idx + step) % len(targets)]
+                                focused = focus_native_control(next_target['hwnd'], root_hwnd, lambda details: self._trace('accessibility.tab_fallback.detail', json.dumps(details)))
+                                self._trace('accessibility.tab_fallback', 'action=' + edit_action + '; target=' + str(next_target['hwnd']) + '; role=' + next_target['role'] + '; focused=' + str(focused))
+                                if focused:
+                                    self._unchangedFocus = None; self._unchangedCount = 0
+                                    self._lastRootSnapshot = None
                 text = native_focus_text(edit_action)
                 focus = api.getFocusObject()
                 if not text and focus and focus.role in (controlTypes.Role.PANE, controlTypes.Role.WINDOW, controlTypes.Role.UNKNOWN):
@@ -1661,7 +1693,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             speech.cancelSpeech(); self._focus()
         elif action == 'text':
             if not wfm_text(request.get('text', '')):
+                auto_focused = False
+                root_hwnd, _pid, focus_hwnd = native_focus_identity()
+                if root_hwnd and focus_hwnd in (0, root_hwnd):
+                    edits = [c for c in native_inventory(root_hwnd)['controls'] if c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled']]
+                    if len(edits) == 1:
+                        auto_focused = focus_native_control(edits[0]['hwnd'], root_hwnd, lambda details: self._trace('accessibility.autofocus.detail', json.dumps(details)))
+                        self._trace('accessibility.autofocus', 'reason=text-on-root; target=' + str(edits[0]['hwnd']) + '; focused=' + str(auto_focused))
                 send_text(request.get('text', ''))
+                if auto_focused:
+                    wx.CallLater(120, self._focus)
         elif action in KEYS:
             started = time.monotonic()
             root = wfm_root() if action in WFM_ACTIONS else None

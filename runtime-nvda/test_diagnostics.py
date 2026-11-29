@@ -21,7 +21,7 @@ plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and
 names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text'}]
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
@@ -376,6 +376,74 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(cf('_EL_Label'), 'static')
         self.assertEqual(cf('WindowsForms10.EDIT.app.0.141b42a'), 'edit')
         self.assertEqual(cf('ListBox'), 'listbox')
+
+
+    def test_tab_fallback_focuses_richedit_when_raw_window_keeps_focus_on_root(self):
+        obj = self.subject(); obj._trace_context = lambda *a, **kw: None
+        obj._externalKeys.append(dict(id='tab-1', started=time.monotonic()-1, shortcut='tab', focus=(66014, 468, 66014)))
+        focused_targets = []
+        old_nfi = namespace['native_focus_identity']
+        old_inv = namespace.get('native_inventory')
+        old_fnc = namespace.get('focus_native_control')
+        old_sa = namespace['shortcut_action']
+        try:
+            namespace['shortcut_action'] = lambda text: 'shift_tab' if text == 'shift+tab' else text
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66014)
+            namespace['native_window_snapshot'] = lambda: dict(hwnd=66014, dialog=False, controls=[])
+            namespace['control_action'] = lambda action: False
+            namespace['native_inventory'] = lambda root: dict(hwnd=root, controls=[
+                dict(hwnd=66028, kind='_EL_Label', role='STATICTEXT', text=',欢迎您的到来', visible=True, enabled=True, tabstop=False),
+                dict(hwnd=66040, kind='RichEdit20A', role='EDITABLETEXT', text='', visible=True, enabled=True, tabstop=True),
+                dict(hwnd=66030, kind='Button', role='BUTTON', text='按钮', visible=True, enabled=True, tabstop=True),
+            ])
+            namespace['focus_native_control'] = lambda target, root, report=None: (focused_targets.append((target, root)) or True)
+            namespace['native_focus_text'] = lambda action=None: 'Trống. Ô nhập liệu.'
+            namespace['api'] = types.SimpleNamespace(getFocusObject=lambda: None)
+            spoken = []; namespace['ui'] = types.SimpleNamespace(message=spoken.append)
+            namespace['speech'] = types.SimpleNamespace(cancelSpeech=lambda: None)
+            obj._external_feedback('tab-1', 0)
+            self.assertEqual(focused_targets, [(66040, 66014)])
+            self.assertEqual(spoken, ['Trống. Ô nhập liệu.'])
+            self.assertTrue(any(e['kind'] == 'accessibility.tab_fallback' and 'target=66040' in e['details'] for e in obj._diagnosticEvents))
+        finally:
+            namespace['native_focus_identity'] = old_nfi
+            namespace['native_inventory'] = old_inv
+            namespace['focus_native_control'] = old_fnc
+            namespace['shortcut_action'] = old_sa
+
+    def test_tab_fallback_cycles_from_edit_to_button_when_app_ignores_tab(self):
+        obj = self.subject(); obj._trace_context = lambda *a, **kw: None
+        obj._externalKeys.append(dict(id='tab-2', started=time.monotonic()-1, shortcut='tab', focus=(66014, 468, 66040)))
+        focused_targets = []
+        old_nfi = namespace['native_focus_identity']
+        old_inv = namespace.get('native_inventory')
+        old_fnc = namespace.get('focus_native_control')
+        old_sa = namespace['shortcut_action']
+        old_u32 = namespace.get('USER32')
+        try:
+            namespace['shortcut_action'] = lambda text: 'shift_tab' if text == 'shift+tab' else text
+            namespace['USER32'] = types.SimpleNamespace(GetWindowLongW=lambda hwnd, idx: 0x10000)  # single-line edit
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66040)
+            namespace['native_window_snapshot'] = lambda: dict(hwnd=66014, dialog=False, controls=[])
+            namespace['control_action'] = lambda action: False
+            namespace['native_inventory'] = lambda root: dict(hwnd=root, controls=[
+                dict(hwnd=66040, kind='RichEdit20A', role='EDITABLETEXT', text='', visible=True, enabled=True, tabstop=True),
+                dict(hwnd=66030, kind='Button', role='BUTTON', text='按钮', visible=True, enabled=True, tabstop=True),
+            ])
+            namespace['focus_native_control'] = lambda target, root, report=None: (focused_targets.append((target, root)) or True)
+            namespace['native_focus_text'] = lambda action=None: '按钮. Nút.'
+            namespace['api'] = types.SimpleNamespace(getFocusObject=lambda: None)
+            spoken = []; namespace['ui'] = types.SimpleNamespace(message=spoken.append)
+            namespace['speech'] = types.SimpleNamespace(cancelSpeech=lambda: None)
+            obj._external_feedback('tab-2', 0)
+            self.assertEqual(focused_targets, [(66030, 66014)])
+            self.assertEqual(spoken, ['按钮. Nút.'])
+        finally:
+            namespace['native_focus_identity'] = old_nfi
+            namespace['native_inventory'] = old_inv
+            namespace['focus_native_control'] = old_fnc
+            namespace['shortcut_action'] = old_sa
+            namespace['USER32'] = old_u32
 
 
 if __name__ == '__main__':

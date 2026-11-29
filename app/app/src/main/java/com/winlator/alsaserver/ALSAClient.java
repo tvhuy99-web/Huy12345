@@ -110,10 +110,18 @@ public class ALSAClient {
 
         if (!isValidBufferSize()) return;
 
+        int encoding = getPCMEncoding(dataType);
+        int channelConfig = getChannelConfig(channels);
+        int minBufferBytes = AudioTrack.getMinBufferSize(sampleRate, channelConfig, encoding);
+        int trackBufferBytes = getBufferSizeInBytes();
+        if (minBufferBytes > 0 && trackBufferBytes < minBufferBytes) {
+            trackBufferBytes = ((minBufferBytes + frameBytes - 1) / frameBytes) * frameBytes;
+        }
+
         AudioFormat format = new AudioFormat.Builder()
-            .setEncoding(getPCMEncoding(dataType))
+            .setEncoding(encoding)
             .setSampleRate(sampleRate)
-            .setChannelMask(getChannelConfig(channels))
+            .setChannelMask(channelConfig)
             .build();
 
         AudioAttributes audioAttributes = new AudioAttributes.Builder()
@@ -121,16 +129,55 @@ public class ALSAClient {
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build();
 
-        audioTrack = new AudioTrack.Builder()
-            .setAudioAttributes(audioAttributes)
-            .setPerformanceMode(options.performanceMode)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(getBufferSizeInBytes())
-            .build();
+        int usedPerformanceMode = options.performanceMode;
+        audioTrack = buildAudioTrack(audioAttributes, format, trackBufferBytes, usedPerformanceMode);
+        if (audioTrack == null && usedPerformanceMode != AudioTrack.PERFORMANCE_MODE_NONE) {
+            usedPerformanceMode = AudioTrack.PERFORMANCE_MODE_NONE;
+            audioTrack = buildAudioTrack(audioAttributes, format, trackBufferBytes, usedPerformanceMode);
+        }
+
+        if (audioTrack == null) {
+            com.winlator.accessibility.NvdaDiagnosticLog.record(
+                "audio.alsa.error",
+                "prepare failed; rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes
+            );
+            return;
+        }
 
         bufferCapacity = audioTrack.getBufferCapacityInFrames();
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
+        com.winlator.accessibility.NvdaDiagnosticLog.record(
+            "audio.alsa.prepare",
+            "rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes + "; perf=" + usedPerformanceMode + "; playState=" + audioTrack.getPlayState()
+        );
+    }
+
+    private AudioTrack buildAudioTrack(AudioAttributes attributes, AudioFormat format, int bufferSizeInBytes, int performanceMode) {
+        AudioTrack track = null;
+        try {
+            track = new AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setPerformanceMode(performanceMode)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSizeInBytes)
+                .build();
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                track.release();
+                return null;
+            }
+            return track;
+        }
+        catch (Exception e) {
+            if (track != null) {
+                try { track.release(); } catch (Exception ignored) {}
+            }
+            com.winlator.accessibility.NvdaDiagnosticLog.record(
+                "audio.alsa.retry",
+                "perf=" + performanceMode + "; bufBytes=" + bufferSizeInBytes + "; err=" + e.getClass().getSimpleName()
+            );
+            return null;
+        }
     }
 
     public void start() {

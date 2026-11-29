@@ -12,6 +12,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
@@ -44,6 +45,7 @@ static PFN_GetProcAddress g_orig_GetProcAddress = NULL;
 static volatile LONG g_idle_seq = 0;
 
 static void patch_module_iat(HMODULE mod);
+static void patch_all_loaded_modules(void);
 
 static const wchar_t *basename_w(const wchar_t *path) {
     const wchar_t *base = path;
@@ -169,7 +171,7 @@ static HMODULE WINAPI hooked_LoadLibraryW(LPCWSTR path) {
     }
     HMODULE mod = g_orig_LoadLibraryW(path);
     if (mod && !is_system_or_shim_module(mod)) {
-        patch_module_iat(mod);
+        patch_all_loaded_modules();
     }
     return mod;
 }
@@ -181,7 +183,7 @@ static HMODULE WINAPI hooked_LoadLibraryA(LPCSTR path) {
     }
     HMODULE mod = g_orig_LoadLibraryA(path);
     if (mod && !is_system_or_shim_module(mod)) {
-        patch_module_iat(mod);
+        patch_all_loaded_modules();
     }
     return mod;
 }
@@ -196,7 +198,7 @@ static HMODULE WINAPI hooked_LoadLibraryExW(LPCWSTR path, HANDLE file, DWORD fla
     }
     HMODULE mod = g_orig_LoadLibraryExW(path, file, flags);
     if (mod && !(flags & data_flags) && !is_system_or_shim_module(mod)) {
-        patch_module_iat(mod);
+        patch_all_loaded_modules();
     }
     return mod;
 }
@@ -211,7 +213,7 @@ static HMODULE WINAPI hooked_LoadLibraryExA(LPCSTR path, HANDLE file, DWORD flag
     }
     HMODULE mod = g_orig_LoadLibraryExA(path, file, flags);
     if (mod && !(flags & data_flags) && !is_system_or_shim_module(mod)) {
-        patch_module_iat(mod);
+        patch_all_loaded_modules();
     }
     return mod;
 }
@@ -283,6 +285,23 @@ static void patch_module_iat(HMODULE mod) {
             }
         }
     }
+}
+
+static void patch_all_loaded_modules(void) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE) return;
+
+    MODULEENTRY32W me;
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(snap, &me)) {
+        do {
+            HMODULE h = me.hModule;
+            if (h && !is_system_or_shim_module(h)) {
+                patch_module_iat(h);
+            }
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
