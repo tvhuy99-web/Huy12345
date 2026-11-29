@@ -106,6 +106,30 @@ public abstract class WineUtils {
         }
     }
 
+    public static void applyCompatShimRegistry(Container container) {
+        if (container == null) return;
+        File driveC = new File(container.getRootDir(), ".wine/drive_c");
+        File compat32 = new File(driveC, "windows/syswow64/winlator-compat.dll");
+        File compat64 = new File(driveC, "windows/system32/winlator-compat.dll");
+        if (!compat32.isFile() && !compat64.isFile()) return;
+        File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");
+        if (!systemRegFile.isFile()) return;
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+            final String key64 = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+            final String key32 = "Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+            if (compat64.isFile()) {
+                registryEditor.setStringValue(key64, "AppInit_DLLs", "winlator-compat.dll");
+                registryEditor.setDwordValue(key64, "LoadAppInit_DLLs", 1);
+                registryEditor.setDwordValue(key64, "RequireSignedAppInit_DLLs", 0);
+            }
+            if (compat32.isFile()) {
+                registryEditor.setStringValue(key32, "AppInit_DLLs", "winlator-compat.dll");
+                registryEditor.setDwordValue(key32, "LoadAppInit_DLLs", 1);
+                registryEditor.setDwordValue(key32, "RequireSignedAppInit_DLLs", 0);
+            }
+        }
+    }
+
     public static void applyContainerLocale(Container container, String locale) {
         LocaleHelper.WineLocaleSpec spec = LocaleHelper.resolveWineLocaleSpec(locale);
         File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");

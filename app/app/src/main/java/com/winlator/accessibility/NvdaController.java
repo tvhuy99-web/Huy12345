@@ -140,21 +140,57 @@ public final class NvdaController implements AutoCloseable {
         return files!=null && files.length>0;
     }
     private void deployControllerShims() {
-        File driveC = base.getParentFile();
-        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient32.dll"));
-        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient.dll"));
-        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(base, "shim/x86/nvdaControllerClient32.dll"));
-        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(base, "shim/x86/nvdaControllerClient.dll"));
-        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(driveC, "windows/system32/nvdaControllerClient64.dll"));
-        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(driveC, "windows/system32/nvdaControllerClient.dll"));
-        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(base, "shim/x64/nvdaControllerClient64.dll"));
-        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(base, "shim/x64/nvdaControllerClient.dll"));
+        deployCompatShims(activity, activity.getContainer());
     }
-    private void copyAssetIfPresent(String asset, File to) {
+    public static void deployCompatShims(android.content.Context context, com.winlator.container.Container container) {
+        if (context == null || container == null) return;
+        File driveC = new File(container.getRootDir(), ".wine/drive_c");
+        File shimBase = new File(driveC, "winlator-nvda/shim");
+        // NVDA Controller Client shims (x86 + x64)
+        copyAssetStatic(context, "nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient32.dll"));
+        copyAssetStatic(context, "nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient.dll"));
+        copyAssetStatic(context, "nvda/nvdaControllerClient32.dll", new File(shimBase, "x86/nvdaControllerClient32.dll"));
+        copyAssetStatic(context, "nvda/nvdaControllerClient32.dll", new File(shimBase, "x86/nvdaControllerClient.dll"));
+        copyAssetStatic(context, "nvda/nvdaControllerClient64.dll", new File(driveC, "windows/system32/nvdaControllerClient64.dll"));
+        copyAssetStatic(context, "nvda/nvdaControllerClient64.dll", new File(driveC, "windows/system32/nvdaControllerClient.dll"));
+        copyAssetStatic(context, "nvda/nvdaControllerClient64.dll", new File(shimBase, "x64/nvdaControllerClient64.dll"));
+        copyAssetStatic(context, "nvda/nvdaControllerClient64.dll", new File(shimBase, "x64/nvdaControllerClient.dll"));
+        // ZDSRAPI (Zhengdu Screen Reader) shims (x86 + x64)
+        copyAssetStatic(context, "nvda/ZDSRAPI.dll", new File(driveC, "windows/syswow64/ZDSRAPI.dll"));
+        copyAssetStatic(context, "nvda/ZDSRAPI.dll", new File(shimBase, "x86/ZDSRAPI.dll"));
+        copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(driveC, "windows/system32/ZDSRAPI_x64.dll"));
+        copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(driveC, "windows/system32/ZDSRAPI.dll"));
+        copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(shimBase, "x64/ZDSRAPI_x64.dll"));
+        copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(shimBase, "x64/ZDSRAPI.dll"));
+        // BoyCtrl (BoyPCReader) shims (x86 + x64)
+        copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(driveC, "windows/syswow64/BoyCtrl.dll"));
+        copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(shimBase, "x86/BoyCtrl.dll"));
+        copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(driveC, "windows/system32/BoyCtrl64.dll"));
+        copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(driveC, "windows/system32/BoyCtrl.dll"));
+        copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(shimBase, "x64/BoyCtrl64.dll"));
+        copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(shimBase, "x64/BoyCtrl.dll"));
+        // Tolk screen-reader abstraction shims (x86 + x64)
+        copyAssetStatic(context, "nvda/Tolk32.dll", new File(driveC, "windows/syswow64/Tolk.dll"));
+        copyAssetStatic(context, "nvda/Tolk32.dll", new File(shimBase, "x86/Tolk.dll"));
+        copyAssetStatic(context, "nvda/Tolk64.dll", new File(driveC, "windows/system32/Tolk64.dll"));
+        copyAssetStatic(context, "nvda/Tolk64.dll", new File(driveC, "windows/system32/Tolk.dll"));
+        copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk64.dll"));
+        copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk.dll"));
+        // Winlator Wine compatibility & DLL redirect shims (AppInit_DLLs)
+        copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
+        copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
+    }
+    private static void copyAssetStatic(android.content.Context context, String asset, File to) {
         try {
             File parent = to.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return;
-            copyAsset(asset, to, false);
+            File temp = new File(to.getPath() + ".tmp");
+            try (InputStream in = context.getAssets().open(asset); OutputStream out = new FileOutputStream(temp)) {
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            }
+            if (!temp.renameTo(to)) temp.delete();
         } catch (IOException ignored) { }
     }
     private void copyAsset(String asset, File to, boolean preserve) throws IOException {

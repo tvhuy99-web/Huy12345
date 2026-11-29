@@ -258,7 +258,12 @@ def native_menu_key(action):
 def control_family(kind):
     value = kind.lower()
     match = re.match(r'^windowsforms10\.([a-z0-9_]+)\.', value)
-    return match.group(1) if match else value
+    family = match.group(1) if match else value
+    if family.startswith('richedit'):
+        return 'edit'
+    if family == '_el_label':
+        return 'static'
+    return family
 
 
 
@@ -455,7 +460,10 @@ def native_edit_text(hwnd, action=None):
     """Read the caret line/character, never replace navigation with a whole-document read."""
     line = _message(hwnd, 0xc9, -1)  # EM_LINEFROMCHAR, current caret line.
     if line < 0:
-        return 'Ô nhập liệu. Chưa đọc được dòng hiện tại.'
+        fallback = ctypes.create_unicode_buffer(1025)
+        copied_fb = USER32.GetWindowTextW(hwnd, fallback, len(fallback))
+        text_fb = recover_legacy_text(fallback.value[:copied_fb]) if copied_fb > 0 else ''
+        return (text_fb or 'Trống') + ('. Ô nhập liệu.' if action is None else '')
     value = ctypes.create_unicode_buffer(1025)
     ctypes.cast(value, ctypes.POINTER(wintypes.WORD))[0] = 1024
     copied = _message(hwnd, 0xc4, line, ctypes.addressof(value))  # EM_GETLINE has no terminator.
@@ -918,6 +926,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._lastSpeech = 0
         self._speechText = ''
         self._lastContent = ''
+        self._lastRootSnapshot = None
         self._controlSpeech = 0
         self._diagnosticEvents = deque()
         self._diagnosticCharacters = 0
@@ -1222,16 +1231,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 text = native_focus_text(edit_action)
                 focus = api.getFocusObject()
                 if not text and focus and focus.role in (controlTypes.Role.PANE, controlTypes.Role.WINDOW, controlTypes.Role.UNKNOWN):
-                    signature = (snapshot['hwnd'], getattr(focus, 'windowHandle', None), recover_legacy_text(focus.name or ''))
-                    self._unchangedCount = self._unchangedCount+1 if signature == self._unchangedFocus else 1
-                    self._unchangedFocus = signature
-                    if self._unchangedCount == 3:
-                        ui.message('Chưa đọc được các thành phần bên trong cửa sổ. Dùng Duyệt thành phần trong phần Đọc màn hình.')
-                        self._trace('accessibility.unresolved', 'Repeated root-only feedback; actual UI change unknown')
-                    elif self._unchangedCount < 3:
-                        if text:
-                            self._announce_feedback(text)
-                        else:
+                    root_text = native_window_text(snapshot, include_buttons=True)
+                    root_sig = (snapshot['hwnd'], root_text)
+                    if root_text and root_sig != self._lastRootSnapshot:
+                        self._lastRootSnapshot = root_sig
+                        self._unchangedFocus = None; self._unchangedCount = 0
+                        self._announce_feedback(root_text)
+                    else:
+                        signature = (snapshot['hwnd'], getattr(focus, 'windowHandle', None), recover_legacy_text(focus.name or ''))
+                        self._unchangedCount = self._unchangedCount+1 if signature == self._unchangedFocus else 1
+                        self._unchangedFocus = signature
+                        if self._unchangedCount == 3:
+                            inv = native_inventory(snapshot['hwnd'])
+                            has_edit = any(c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled'] for c in inv['controls'])
+                            if has_edit:
+                                ui.message('Có ô nhập liệu trong cửa sổ. Dùng phím Tab hoặc Duyệt thành phần trong phần Đọc màn hình.')
+                            else:
+                                ui.message('Chưa đọc được các thành phần bên trong cửa sổ. Dùng Duyệt thành phần trong phần Đọc màn hình.')
+                            self._trace('accessibility.unresolved', 'Repeated root-only feedback; actual UI change unknown; hasEdit=' + str(has_edit))
+                        elif self._unchangedCount < 3:
                             self._bridgeSpeech += 1
                             try: self._focus(edit_action)
                             finally: self._bridgeSpeech -= 1

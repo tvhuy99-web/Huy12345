@@ -1,0 +1,12 @@
+EXPORTS
+    BoyCtrlInitialize
+    BoyCtrlInitializeU8
+    BoyCtrlInitializeAnsi
+    BoyCtrlUninitialize
+    BoyCtrlIsReaderRunning
+    BoyCtrlSpeak
+    BoyCtrlSpeakU8
+    BoyCtrlSpeakAnsi
+    BoyCtrlStopSpeaking
+    BoyCtrlPauseScreenReader
+    BoyCtrlVerify

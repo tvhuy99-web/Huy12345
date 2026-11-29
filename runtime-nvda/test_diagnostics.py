@@ -368,6 +368,15 @@ class DiagnosticTests(unittest.TestCase):
                 exec('check()',dict(__name__='globalPlugins.winlatorStartup',check=scope['check']))
             self.assertEqual(Path(folder,'winlator-test-injection-attempts').read_text(),'1\n')
 
+    def test_control_family_normalizes_richedit_and_easylanguage_label(self):
+        cf = namespace['control_family']
+        self.assertEqual(cf('RichEdit20A'), 'edit')
+        self.assertEqual(cf('RichEdit20W'), 'edit')
+        self.assertEqual(cf('RICHEDIT50W'), 'edit')
+        self.assertEqual(cf('_EL_Label'), 'static')
+        self.assertEqual(cf('WindowsForms10.EDIT.app.0.141b42a'), 'edit')
+        self.assertEqual(cf('ListBox'), 'listbox')
+
 
 if __name__ == '__main__':
     unittest.main()

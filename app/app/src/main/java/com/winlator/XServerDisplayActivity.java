@@ -540,6 +540,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         FileUtils.copy(this, "nvda/wfm.exe", new File(nvdaFileManager, "wfm.exe"));
         for (String license : new String[]{"LICENSE-MIT.txt", "COPYING-GPL-3.txt", "SOURCE.txt"})
             FileUtils.copy(this, "nvda/wfm-" + license, new File(nvdaFileManager, license));
+        NvdaController.deployCompatShims(this, container);
+        WineUtils.applyCompatShimRegistry(container);
         if (containerDataChanged) container.saveData();
     }
 
