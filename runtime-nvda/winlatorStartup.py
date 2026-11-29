@@ -1069,7 +1069,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         except Exception:
             self._diagnosticProtected = None
         self._trace_context('NVDA gainFocus', obj)
-        self._refresh_edit_prompt()
 
     def _flush_diagnostics(self, force=False):
         with self._diagnosticLock:
