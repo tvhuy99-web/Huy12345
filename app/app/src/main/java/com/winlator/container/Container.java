@@ -47,6 +47,7 @@ public class Container {
     private String cpuListWoW64;
     private String desktopTheme = WineThemeManager.DEFAULT_DESKTOP_THEME;
     private String box64Preset = Box64Preset.DEFAULT;
+    private String lcAll = "";
     private File rootDir;
     private JSONObject extraData;
 
@@ -191,6 +192,20 @@ public class Container {
         this.box64Preset = box64Preset;
     }
 
+    public String getLCAll() {
+        return lcAll != null ? lcAll : "";
+    }
+
+    public void setLCAll(String lcAll) {
+        this.lcAll = lcAll != null ? lcAll.trim() : "";
+    }
+
+    public String getEffectiveLCAll() {
+        if (lcAll != null && !lcAll.isEmpty()) return lcAll;
+        EnvVars parsed = new EnvVars(envVars);
+        return parsed.has("LC_ALL") ? parsed.get("LC_ALL") : "";
+    }
+
     public File getRootDir() {
         return rootDir;
     }
@@ -303,6 +318,7 @@ public class Container {
             data.put("startupSelection", startupSelection);
             data.put("box64Preset", box64Preset);
             data.put("desktopTheme", desktopTheme);
+            if (lcAll != null && !lcAll.isEmpty()) data.put("lcAll", lcAll);
             data.put("extraData", extraData);
 
             if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
@@ -384,6 +400,9 @@ public class Container {
                     break;
                 case "desktopTheme" :
                     setDesktopTheme(data.getString(key));
+                    break;
+                case "lcAll" :
+                    setLCAll(data.getString(key));
                     break;
             }
         }

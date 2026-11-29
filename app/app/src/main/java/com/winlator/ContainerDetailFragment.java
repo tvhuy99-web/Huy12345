@@ -47,6 +47,7 @@ import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.container.GraphicsDriverPicker;
 import com.winlator.core.KeyValueSet;
+import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineInfo;
@@ -163,6 +164,9 @@ public class ContainerDetailFragment extends Fragment {
         final Spinner sWinVersion = view.findViewById(R.id.SWinVersion);
         sWinVersion.setTag((byte)-1);
 
+        final Spinner sWineLocale = view.findViewById(R.id.SWineLocale);
+        sWineLocale.setSelection(LocaleHelper.getContainerLocaleIndex(isEditMode() ? container.getLCAll() : ""));
+
         final Spinner sBox64Preset = view.findViewById(R.id.SBox64Preset);
         Box64PresetManager.loadSpinner(sBox64Preset, isEditMode() ? container.getBox64Preset() : preferences.getString("box64_preset", Box64Preset.DEFAULT));
 
@@ -200,6 +204,7 @@ public class ContainerDetailFragment extends Fragment {
                 byte startupSelection = (byte)sStartupSelection.getSelectedItemPosition();
                 String box64Preset = Box64PresetManager.getSpinnerSelectedId(sBox64Preset);
                 String desktopTheme = getDesktopTheme(view);
+                String lcAll = LocaleHelper.getContainerLocaleByIndex(sWineLocale.getSelectedItemPosition());
 
                 if (isEditMode()) {
                     container.setName(name);
@@ -219,6 +224,7 @@ public class ContainerDetailFragment extends Fragment {
                     container.setStartupSelection(startupSelection);
                     container.setBox64Preset(box64Preset);
                     container.setDesktopTheme(desktopTheme);
+                    container.setLCAll(lcAll);
                     container.saveData();
 
                     saveWineRegistryKeys(view);
@@ -247,6 +253,7 @@ public class ContainerDetailFragment extends Fragment {
                     data.put("startupSelection", startupSelection);
                     data.put("box64Preset", box64Preset);
                     data.put("desktopTheme", desktopTheme);
+                    if (!lcAll.isEmpty()) data.put("lcAll", lcAll);
 
                     if (wineInfos.size() > 1) {
                         data.put("wineVersion", wineInfos.get(sWineVersion.getSelectedItemPosition()).identifier());

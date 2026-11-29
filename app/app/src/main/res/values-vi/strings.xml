@@ -304,6 +304,7 @@
     <string name="active_windows">Cửa sổ đang hoạt động</string>
     <string name="show_desktop">Hiện màn hình nền</string>
     <string name="language">Ngôn ngữ</string>
+    <string name="windows_locale">Ngôn ngữ Windows (Bảng mã)</string>
     <string name="image_cache_size">Kích thước bộ nhớ đệm hình ảnh</string>
     <string name="pip_mode">Chế độ hình trong hình</string>
     <string name="adrenotools_driver">Trình điều khiển Adrenotools</string>

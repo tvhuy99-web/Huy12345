@@ -106,6 +106,29 @@ public abstract class WineUtils {
         }
     }
 
+    public static void applyContainerLocale(Container container, String locale) {
+        LocaleHelper.WineLocaleSpec spec = LocaleHelper.resolveWineLocaleSpec(locale);
+        File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+            String controlSetPath = registryEditor.getSymlinkValue("System\\CurrentControlSet", "SymbolicLinkValue");
+            if (controlSetPath == null || controlSetPath.isEmpty()) controlSetPath = "System\\CurrentControlSet";
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\CodePage", "ACP", spec.acp);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\CodePage", "OEMCP", spec.oemcp);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\CodePage", "MACCP", spec.maccp);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\Language", "Default", spec.nlsLanguage);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\Language", "InstallLanguage", spec.nlsLanguage);
+        }
+
+        File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+            registryEditor.setStringValue("Control Panel\\International", "Locale", spec.lcidHex);
+            registryEditor.setStringValue("Control Panel\\International", "LocaleName", spec.localeName);
+            registryEditor.setStringValue("Control Panel\\International", "sLanguage", spec.sLanguage);
+            registryEditor.setStringValue("Control Panel\\International", "sCountry", spec.sCountry);
+            registryEditor.setStringValue("Control Panel\\International", "iCountry", spec.iCountry);
+        }
+    }
+
     public static void changeBrowsersRegistryKey(Container container, boolean useAndroidBrowser) {
         File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
 

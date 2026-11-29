@@ -525,6 +525,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             containerDataChanged = true;
         }
 
+        String effectiveWineLocale = container.getEffectiveLCAll();
+        if (effectiveWineLocale.isEmpty()) effectiveWineLocale = LocaleHelper.getDefaultWineLocale();
+        String normalizedWineLocale = LocaleHelper.resolveWineLocaleSpec(effectiveWineLocale).locale;
+        if (!normalizedWineLocale.equals(container.getExtra("wineLocale")) || wineprefixWasUpdated) {
+            WineUtils.applyContainerLocale(container, normalizedWineLocale);
+            container.putExtra("wineLocale", normalizedWineLocale);
+            containerDataChanged = true;
+        }
+
         // Install the keyboard-capable startup manager before Wine opens its first window.
         // Keep the original wfm.exe and all user files/configuration in place.
         File nvdaFileManager = new File(container.getRootDir(), ".wine/drive_c/winlator-nvda/filemanager");
@@ -558,6 +567,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             envVars.putAll(container.getEnvVars());
             if (shortcut != null) envVars.putAll(shortcut.getExtra("envVars"));
+            String containerLCAll = container.getLCAll();
+            if (!containerLCAll.isEmpty()) {
+                LocaleHelper.applyWineLocaleEnvVars(envVars, containerLCAll);
+            } else if (envVars.has("LC_ALL")) {
+                LocaleHelper.applyWineLocaleEnvVars(envVars, envVars.get("LC_ALL"));
+            }
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());

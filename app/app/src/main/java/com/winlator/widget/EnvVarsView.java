@@ -42,6 +42,7 @@ public class EnvVarsView extends FrameLayout {
         {"MESA_EXTENSION_MAX_YEAR", "NUMBER"},
         {"MESA_GL_VERSION_OVERRIDE", "TEXT"},
         {"PULSE_LATENCY_MSEC", "NUMBER"},
+        {"LC_ALL", "SELECT", "en_US.UTF-8", "zh_CN.UTF-8", "zh_TW.UTF-8", "ja_JP.UTF-8", "ko_KR.UTF-8", "ru_RU.UTF-8"},
     };
     private final LinearLayout container;
     private final TextView emptyTextView;
