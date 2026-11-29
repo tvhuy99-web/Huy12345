@@ -21,6 +21,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private final Runnable changed;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService network=Executors.newSingleThreadExecutor();
+    private final ExecutorService gameClients=Executors.newCachedThreadPool();
     private final ThreadPoolExecutor events=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(256));
     private final CountDownLatch initialized=new CountDownLatch(1);
     private final List<Voice> voices=new ArrayList<>();
@@ -30,6 +31,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private volatile boolean closed,ready,active=true,failed;
     private TextToSpeech tts;
     private Voice voice;
+    private Voice chineseVoice;
+    private Voice currentVoice;
+    private boolean currentUsingZhFallback;
+    private long gameSerial;
     private final NvdaSpeechQueue speech;
 
     public NvdaAndroidSpeech(Context context,SharedPreferences preferences,Runnable changed) throws IOException {
@@ -50,6 +55,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             public boolean utterance(String id,String text,int rate,int pitch,int volume) {
                 NvdaDiagnosticLog.record("tts.queue","id="+id+"; characters="+text.length()+"; ready="+ready+"; active="+active+"; rate="+rate+"; pitch="+pitch+"; volume="+volume);
                 if(!ready || !active || closed)return false;
+                applyVoiceForText(text);
                 tts.setSpeechRate((float)Math.pow(2,(rate-50)/25.0));
                 tts.setPitch((float)Math.pow(2,(pitch-50)/50.0));
                 if(text.isEmpty())return tts.playSilentUtterance(1,TextToSpeech.QUEUE_ADD,id)==TextToSpeech.SUCCESS;
@@ -77,22 +83,84 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         }));
         network.execute(this::listen);
     }
+    static boolean containsCjk(String text) {
+        if(text==null || text.isEmpty())return false;
+        for(int i=0;i<text.length();i++) {
+            char c=text.charAt(i);
+            if((c>=0x4E00 && c<=0x9FFF) || (c>=0x3400 && c<=0x4DBF) || (c>=0xF900 && c<=0xFAFF))return true;
+        }
+        return false;
+    }
+    private void applyVoiceForText(String text) {
+        if(tts==null)return;
+        if(containsCjk(text)) {
+            if(chineseVoice!=null) {
+                if(currentVoice!=chineseVoice || currentUsingZhFallback) {
+                    if(tts.setVoice(chineseVoice)==TextToSpeech.SUCCESS) {currentVoice=chineseVoice;currentUsingZhFallback=false;}
+                }
+            } else if(!currentUsingZhFallback) {
+                if(tts.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE)>=TextToSpeech.LANG_AVAILABLE) {
+                    tts.setLanguage(Locale.SIMPLIFIED_CHINESE);currentVoice=null;currentUsingZhFallback=true;
+                }
+            }
+            return;
+        }
+        if(currentUsingZhFallback || currentVoice!=voice) {
+            if(voice!=null) {
+                if(tts.setVoice(voice)==TextToSpeech.SUCCESS) {currentVoice=voice;currentUsingZhFallback=false;}
+            } else {
+                tts.setLanguage(new Locale("vi","VN"));currentVoice=null;currentUsingZhFallback=false;
+            }
+        }
+    }
+    private void directSpeak(String text) {
+        if(!ready || !active || closed || tts==null || text==null || text.isEmpty())return;
+        int maxText=Math.min(4000,TextToSpeech.getMaxSpeechInputLength());
+        if(maxText<2)return;
+        applyVoiceForText(text);
+        tts.setSpeechRate(1.0f);
+        tts.setPitch(1.0f);
+        Bundle parameters=new Bundle();parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,1.0f);
+        for(int at=0;at<text.length();) {
+            int end=Math.min(text.length(),at+maxText);
+            if(end<text.length() && Character.isHighSurrogate(text.charAt(end-1)))end--;
+            String chunk=text.substring(at,end);
+            String id="game-"+(++gameSerial);
+            NvdaDiagnosticLog.record("tts.game.queue","id="+id+"; characters="+chunk.length());
+            tts.speak(chunk,TextToSpeech.QUEUE_ADD,parameters,id);
+            at=end;
+        }
+    }
+    private void directCancel() {
+        if(closed || tts==null)return;
+        NvdaDiagnosticLog.record("tts.game.stop","Stop direct game speech");
+        tts.stop();
+    }
     private void chooseVoice() {
-        NvdaDiagnosticLog.record("tts.voice","Choosing Vietnamese voice");
-        ready=false;voices.clear();
+        NvdaDiagnosticLog.record("tts.voice","Choosing Vietnamese and CJK voices");
+        ready=false;voices.clear();chineseVoice=null;currentVoice=null;currentUsingZhFallback=false;
         int language=tts.setLanguage(new Locale("vi","VN"));
         Voice preferred=tts.getVoice();Set<Voice> available=tts.getVoices();
+        List<Voice> zhVoices=new ArrayList<>();
         if(available!=null)for(Voice v:available) {
-            if("vi".equals(v.getLocale().getLanguage()) && !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))voices.add(v);
+            if(v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
+            String lang=v.getLocale().getLanguage();
+            if("vi".equals(lang))voices.add(v);
+            else if("zh".equals(lang))zhVoices.add(v);
         }
         String saved=preferences.getString("nvda_android_voice","");
         voices.sort(Comparator.comparing((Voice v)->!v.getName().equals(saved)).thenComparing(Voice::isNetworkConnectionRequired)
             .thenComparing(v->!v.equals(preferred)).thenComparing(Comparator.comparingInt(Voice::getQuality).reversed())
             .thenComparingInt(Voice::getLatency).thenComparing(Voice::getName));
-        NvdaDiagnosticLog.record("tts.voices","available="+voices.size());
+        zhVoices.sort(Comparator.comparing((Voice v)->!"CN".equalsIgnoreCase(v.getLocale().getCountry()))
+            .thenComparing(Voice::isNetworkConnectionRequired)
+            .thenComparing(Comparator.comparingInt(Voice::getQuality).reversed())
+            .thenComparingInt(Voice::getLatency).thenComparing(Voice::getName));
+        if(!zhVoices.isEmpty())chineseVoice=zhVoices.get(0);
+        NvdaDiagnosticLog.record("tts.voices","vi="+voices.size()+"; zh="+zhVoices.size());
         if(!voices.isEmpty()) {
             Voice best=voices.get(0);
-            if(tts.setVoice(best)==TextToSpeech.SUCCESS) {voice=best;ready=true;}
+            if(tts.setVoice(best)==TextToSpeech.SUCCESS) {voice=best;currentVoice=best;ready=true;}
         } else if(language>=TextToSpeech.LANG_AVAILABLE && available==null) {voice=null;ready=true;}
     }
     public boolean awaitReady() throws InterruptedException {initialized.await(10,TimeUnit.SECONDS);return ready && !closed;}
@@ -116,7 +184,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     public void selectVoice(int index) {
         if(index>=0 && index<voices.size() && tts.setVoice(voices.get(index))==TextToSpeech.SUCCESS) {
-            voice=voices.get(index);failed=false;changed.run();
+            voice=voices.get(index);currentVoice=voice;currentUsingZhFallback=false;failed=false;changed.run();
             preferences.edit().putString("nvda_android_voice",voice.getName()).apply();
         }
     }
@@ -126,15 +194,41 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         changed.run();
     }
     public void stop() {speech.reset();}
+    private void handleGameClient(Peer client) {
+        try {
+            client.send(new JSONObject().put("type","ready").put("version",1));
+            client.socket.setSoTimeout(60000);
+            NvdaDiagnosticLog.record("tts.game.connected","Authenticated direct game speech client");
+            while(!closed) {
+                JSONObject message=read(client.input);
+                String type=message.optString("type");
+                if(type.equals("ping")) {client.send(new JSONObject().put("type","pong"));continue;}
+                if(type.equals("direct_speak")) {
+                    final String text=message.optString("text","");
+                    if(!text.isEmpty() && text.length()<=16000)main.post(()->directSpeak(text));
+                } else if(type.equals("direct_cancel")) {
+                    main.post(this::directCancel);
+                }
+            }
+        } catch(Exception e) {if(!closed)NvdaDiagnosticLog.error("tts.game.connection",e);}
+        finally {client.close();}
+    }
     private void listen() {
         while(!closed) {
             Peer candidate=null;
+            boolean handedOff=false;
             try {
                 candidate=new Peer(server.accept());candidate.socket.setSoTimeout(2000);
                 JSONObject hello=read(candidate.input);
                 if(!ready || !active || hello.optInt("version")!=1 || !hello.optString("type").equals("hello") ||
                     !MessageDigest.isEqual(token.getBytes(StandardCharsets.US_ASCII),hello.optString("token").getBytes(StandardCharsets.US_ASCII)))
                     throw new IOException("Speech handshake rejected");
+                if("game".equals(hello.optString("client"))) {
+                    final Peer gamePeer=candidate;
+                    handedOff=true;
+                    gameClients.execute(()->handleGameClient(gamePeer));
+                    continue;
+                }
                 final Peer accepted=candidate;CountDownLatch attached=new CountDownLatch(1);
                 main.post(()-> {
                     if(!closed&&active) {NvdaDiagnosticLog.record("tts.connected","Authenticated local NVDA synthesizer");speech.reset();peer=accepted;failed=false;changed.run();}
@@ -153,9 +247,11 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 }
             } catch(Exception e) {if(!closed)NvdaDiagnosticLog.error(active?"tts.connection":"tts.suspended.connection",e);}
             finally {
-                if(candidate!=null)candidate.close();
-                final Peer old=candidate;
-                main.post(()->{if(!closed && peer==old) {speech.reset();peer=null;changed.run();}});
+                if(candidate!=null && !handedOff) {
+                    candidate.close();
+                    final Peer old=candidate;
+                    main.post(()->{if(!closed && peer==old) {speech.reset();peer=null;changed.run();}});
+                }
             }
         }
     }
@@ -183,7 +279,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     @Override public void close() {
         if(closed)return;closed=true;initialized.countDown();
         try {server.close();}catch(IOException ignored) { }
-        if(peer!=null)peer.close();speech.reset();network.shutdownNow();events.shutdownNow();
+        if(peer!=null)peer.close();speech.reset();network.shutdownNow();gameClients.shutdownNow();events.shutdownNow();
         if(tts!=null)tts.shutdown();
     }
 }

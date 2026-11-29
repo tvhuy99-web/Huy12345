@@ -120,6 +120,7 @@ public final class NvdaController implements AutoCloseable {
                 NvdaPackage.write(new File(config,"winlator-android-voice.json"),voiceEndpoint.toString());
                 publishedVoiceEndpoint=voiceEndpoint.toString();
                 copyAsset("nvda/nvda-launcher.exe",new File(base.getParentFile(),"windows/nvda-launcher.exe"),false);
+                deployControllerShims();
                 main.post(() -> {
                     if (closed || session != generation) return;
                     runtime = installed; state.delete();new File(base,"config/winlator-reply.json").delete();
@@ -137,6 +138,24 @@ public final class NvdaController implements AutoCloseable {
     private boolean hasInstalledRuntime() {
         File[] files=base.listFiles((dir,name)->name.startsWith("runtime-"));
         return files!=null && files.length>0;
+    }
+    private void deployControllerShims() {
+        File driveC = base.getParentFile();
+        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient32.dll"));
+        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient.dll"));
+        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(base, "shim/x86/nvdaControllerClient32.dll"));
+        copyAssetIfPresent("nvda/nvdaControllerClient32.dll", new File(base, "shim/x86/nvdaControllerClient.dll"));
+        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(driveC, "windows/system32/nvdaControllerClient64.dll"));
+        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(driveC, "windows/system32/nvdaControllerClient.dll"));
+        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(base, "shim/x64/nvdaControllerClient64.dll"));
+        copyAssetIfPresent("nvda/nvdaControllerClient64.dll", new File(base, "shim/x64/nvdaControllerClient.dll"));
+    }
+    private void copyAssetIfPresent(String asset, File to) {
+        try {
+            File parent = to.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return;
+            copyAsset(asset, to, false);
+        } catch (IOException ignored) { }
     }
     private void copyAsset(String asset, File to, boolean preserve) throws IOException {
         if (preserve && to.isFile()) return;

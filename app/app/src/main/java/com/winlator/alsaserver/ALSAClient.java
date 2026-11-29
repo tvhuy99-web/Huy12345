@@ -1,6 +1,7 @@
 package com.winlator.alsaserver;
 
 import android.content.Context;
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
@@ -115,7 +116,13 @@ public class ALSAClient {
             .setChannelMask(getChannelConfig(channels))
             .build();
 
+        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_GAME)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build();
+
         audioTrack = new AudioTrack.Builder()
+            .setAudioAttributes(audioAttributes)
             .setPerformanceMode(options.performanceMode)
             .setAudioFormat(format)
             .setBufferSizeInBytes(getBufferSizeInBytes())
