@@ -1324,7 +1324,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         finally: self._bridgeSpeech -= 1
             self._trace('feedback.observed', 'trigger=' + trigger + '; elapsedMs=' + str(round((time.monotonic()-started)*1000)))
             self._trace_context('observed after X; trigger=' + trigger, windows=True)
-            self._refresh_edit_prompt()
         except Exception as error:
             self._trace_error('feedback.error', error, trigger=trigger)
 
@@ -1943,31 +1942,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         self._trace_context('heartbeat')
         self._flush_diagnostics()
-        self._write_status()
-        self._timer = wx.CallLater(3000, self._heartbeat)
-
-    def _refresh_edit_prompt(self):
-        try:
-            prompt = active_editable_prompt()
-            if prompt != self._lastEditPrompt:
-                self._lastEditPrompt = prompt
-                self._write_status(prompt)
-        except Exception:
-            pass
-
-    def _write_status(self, edit_prompt=None):
         synth = synthDriverHandler.getSynth()
-        if edit_prompt is None:
-            try:
-                edit_prompt = active_editable_prompt()
-                self._lastEditPrompt = edit_prompt
-            except Exception:
-                edit_prompt = None
+        edit_prompt = None
+        try:
+            edit_prompt = active_editable_prompt()
+        except Exception:
+            edit_prompt = None
         state = {'version': 1, 'pid': os.getpid(), 'heartbeat': int(time.time()), 'state': 'ready',
                  'synth': synth.name if synth else 'silence', 'commandProtocol': 1, 'keyProtocol': 1, 'session': self._session}
         if edit_prompt:
             state['editPrompt'] = edit_prompt
         self._write('winlator-status.json', state)
+        self._timer = wx.CallLater(1500, self._heartbeat)
 
     def terminate(self):
         self._closed = True
