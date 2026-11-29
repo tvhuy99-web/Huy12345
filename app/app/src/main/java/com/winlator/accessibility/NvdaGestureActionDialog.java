@@ -15,6 +15,7 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         void performManual(String action,Presentation presentation);
         boolean sendManualShortcut(String shortcut);
         boolean sendManualText(String text);
+        default boolean sendManualTextAndEnter(String text) { return sendManualText(text); }
         void clearManualModifiers();
         void returnToWindows();
     }
@@ -46,23 +47,38 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         root.setOnShowListener(d->root.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->editor(false)));
         display(root,true);
     }
-    private void editor(boolean text) {
-        EditText input=new EditText(context);input.setId(android.R.id.edit);input.setSingleLine(!text);
-        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+    private void editor(boolean text) { editor(text, false); }
+    private void editor(boolean text, boolean password) {
+        EditText input=new EditText(context);input.setId(android.R.id.edit);input.setSingleLine(!text || password);
+        int inputType = InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if (text && password) inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        input.setInputType(inputType);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(text?256:80)});
         if(!text)input.setHint("Ctrl+C");
         FrameLayout box=new FrameLayout(context);int pad=Math.round(20*context.getResources().getDisplayMetrics().density);
         box.setPadding(pad,0,pad,0);box.addView(input,new FrameLayout.LayoutParams(-1,-2));
-        AlertDialog dialog=new AlertDialog.Builder(context).setTitle(text?R.string.nvda_keyboard:R.string.nvda_gesture_custom)
-            .setView(box).setPositiveButton(R.string.nvda_gesture_send,null).setNegativeButton(android.R.string.cancel,null).create();
-        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            boolean sent=text?executor.sendManualText(input.getText().toString()):executor.sendManualShortcut(input.getText().toString());
-            if(sent)dialog.dismiss();else input.setError(context.getString(R.string.nvda_gesture_invalid_shortcut));
-        }));
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        AlertDialog.Builder builder=new AlertDialog.Builder(context).setTitle(text?R.string.nvda_keyboard:R.string.nvda_gesture_custom)
+            .setView(box).setPositiveButton(R.string.nvda_gesture_send,null).setNegativeButton(android.R.string.cancel,null);
+        if (text) builder.setNeutralButton(R.string.nvda_gesture_send_enter,null);
+        AlertDialog dialog=builder.create();
+        dialog.setOnShowListener(d->{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                boolean sent=text?executor.sendManualText(input.getText().toString()):executor.sendManualShortcut(input.getText().toString());
+                if(sent)dialog.dismiss();else input.setError(context.getString(R.string.nvda_gesture_invalid_shortcut));
+            });
+            if (text) {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                    if(executor.sendManualTextAndEnter(input.getText().toString()))dialog.dismiss();
+                });
+            }
+        });
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
         display(dialog,false);input.requestFocus();
     }
-    public void keyboard() {editor(true);}
+    public void keyboard() {editor(true, false);}
+    public void showTextInput(boolean password) {editor(true, password);}
     public void keys(boolean functions) {
         String[] labels=new String[functions?12:10];
         for(int i=0;i<labels.length;i++)labels[i]=functions?"F"+(i+1):String.valueOf(i);
@@ -93,7 +109,7 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         dialog.setOnDismissListener(d->{dialogs.remove(dialog);if(main)executor.clearManualModifiers();});
         dialog.show();
     }
-    public boolean isShowing() {return root!=null&&root.isShowing();}
+    public boolean isShowing() {return !dialogs.isEmpty();}
     @Override public void close() {
         List<AlertDialog> open=new ArrayList<>(dialogs);Collections.reverse(open);
         for(AlertDialog dialog:open)dialog.dismiss();

@@ -29,7 +29,17 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private final ServerSocket server;
     private volatile Peer peer;
     private volatile boolean closed,ready,active=true,failed;
+    static final String PREF_ENGINE = "nvda_tts_engine";
+    static final String PREF_LANGUAGE = "nvda_tts_language";
+    static final String PREF_VOICE = "nvda_android_voice";
+    static final String PREF_RATE = "nvda_tts_rate";
+    static final String PREF_PITCH = "nvda_tts_pitch";
+    static final String PREF_VOLUME = "nvda_tts_volume";
+    static final String PREF_CUSTOM_PARAMS = "nvda_tts_custom_params";
+
     private TextToSpeech tts;
+    private String activeEngine = "";
+    private Locale primaryLocale = new Locale("vi", "VN");
     private Voice voice;
     private Voice chineseVoice;
     private Voice currentVoice;
@@ -56,31 +66,18 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 NvdaDiagnosticLog.record("tts.queue","id="+id+"; characters="+text.length()+"; ready="+ready+"; active="+active+"; rate="+rate+"; pitch="+pitch+"; volume="+volume);
                 if(!ready || !active || closed)return false;
                 applyVoiceForText(text);
-                tts.setSpeechRate((float)Math.pow(2,(rate-50)/25.0));
-                tts.setPitch((float)Math.pow(2,(pitch-50)/50.0));
+                boolean custom=preferences.getBoolean(PREF_CUSTOM_PARAMS,false);
+                int effRate=custom?getSavedRate():rate;
+                int effPitch=custom?getSavedPitch():pitch;
+                int effVolume=custom?getSavedVolume():volume;
+                tts.setSpeechRate((float)Math.pow(2,(effRate-50)/25.0));
+                tts.setPitch((float)Math.pow(2,(effPitch-50)/50.0));
                 if(text.isEmpty())return tts.playSilentUtterance(1,TextToSpeech.QUEUE_ADD,id)==TextToSpeech.SUCCESS;
-                Bundle parameters=new Bundle();parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,volume/100f);
+                Bundle parameters=new Bundle();parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,effVolume/100f);
                 return tts.speak(text,TextToSpeech.QUEUE_ADD,parameters,id)==TextToSpeech.SUCCESS;
             }
         });
-        tts=new TextToSpeech(context,status->main.post(()-> {
-            if(closed)return;
-            if(status==TextToSpeech.SUCCESS) {
-                tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                    public void onStart(String id) {NvdaDiagnosticLog.record("tts.start",id);main.post(()->{if(!closed) {boolean wasFailed=failed;failed=false;if(wasFailed)changed.run();}});}
-                    public void onDone(String id) {NvdaDiagnosticLog.record("tts.done",id);main.post(()->{if(!closed)speech.finished(id,true);});}
-                    public void onError(String id) {NvdaDiagnosticLog.record("tts.error",id);main.post(()->{if(!closed)speech.finished(id,false);});}
-                    @Override public void onStop(String id,boolean interrupted) {NvdaDiagnosticLog.record("tts.interrupted",id+"; interrupted="+interrupted);main.post(()->{if(!closed)speech.interrupted(id);});}
-                    @Override public void onRangeStart(String id,int start,int end,int frame) {
-                        main.post(()->{if(!closed)speech.range(id,start);});
-                    }
-                });
-                chooseVoice();
-            }
-            initialized.countDown();changed.run();
-        }));
+        initTts(preferences.getString(PREF_ENGINE, ""), true);
         network.execute(this::listen);
     }
     static boolean containsCjk(String text) {
@@ -109,18 +106,53 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             if(voice!=null) {
                 if(tts.setVoice(voice)==TextToSpeech.SUCCESS) {currentVoice=voice;currentUsingZhFallback=false;}
             } else {
-                tts.setLanguage(new Locale("vi","VN"));currentVoice=null;currentUsingZhFallback=false;
+                tts.setLanguage(primaryLocale);currentVoice=null;currentUsingZhFallback=false;
             }
         }
+    }
+    private void initTts(String enginePackage, boolean allowFallback) {
+        String requested = enginePackage == null ? "" : enginePackage.trim();
+        if (tts != null) {
+            try { tts.stop(); } catch (Exception ignored) {}
+            try { tts.shutdown(); } catch (Exception ignored) {}
+            tts = null;
+        }
+        ready = false;
+        activeEngine = requested;
+        TextToSpeech.OnInitListener listener = status -> main.post(() -> {
+            if (closed) return;
+            if (status == TextToSpeech.SUCCESS && tts != null) {
+                tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    public void onStart(String id) {NvdaDiagnosticLog.record("tts.start",id);main.post(()->{if(!closed) {boolean wasFailed=failed;failed=false;if(wasFailed)changed.run();}});}
+                    public void onDone(String id) {NvdaDiagnosticLog.record("tts.done",id);main.post(()->{if(!closed)speech.finished(id,true);});}
+                    public void onError(String id) {NvdaDiagnosticLog.record("tts.error",id);main.post(()->{if(!closed)speech.finished(id,false);});}
+                    @Override public void onStop(String id,boolean interrupted) {NvdaDiagnosticLog.record("tts.interrupted",id+"; interrupted="+interrupted);main.post(()->{if(!closed)speech.interrupted(id);});}
+                    @Override public void onRangeStart(String id,int start,int end,int frame) {
+                        main.post(()->{if(!closed)speech.range(id,start);});
+                    }
+                });
+                chooseVoice();
+                initialized.countDown();
+                changed.run();
+            } else if (allowFallback && !requested.isEmpty()) {
+                initTts("", false);
+            } else {
+                initialized.countDown();
+                changed.run();
+            }
+        });
+        tts = !requested.isEmpty() ? new TextToSpeech(context, listener, requested) : new TextToSpeech(context, listener);
     }
     private void directSpeak(String text) {
         if(!ready || !active || closed || tts==null || text==null || text.isEmpty())return;
         int maxText=Math.min(4000,TextToSpeech.getMaxSpeechInputLength());
         if(maxText<2)return;
         applyVoiceForText(text);
-        tts.setSpeechRate(1.0f);
-        tts.setPitch(1.0f);
-        Bundle parameters=new Bundle();parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,1.0f);
+        tts.setSpeechRate((float)Math.pow(2,(getSavedRate()-50)/25.0));
+        tts.setPitch((float)Math.pow(2,(getSavedPitch()-50)/50.0));
+        Bundle parameters=new Bundle();parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,getSavedVolume()/100f);
         for(int at=0;at<text.length();) {
             int end=Math.min(text.length(),at+maxText);
             if(end<text.length() && Character.isHighSurrogate(text.charAt(end-1)))end--;
@@ -137,19 +169,24 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         tts.stop();
     }
     private void chooseVoice() {
-        NvdaDiagnosticLog.record("tts.voice","Choosing Vietnamese and CJK voices");
+        String langTag = preferences.getString(PREF_LANGUAGE, "vi-VN");
+        primaryLocale = (langTag == null || langTag.isEmpty()) ? new Locale("vi", "VN") : Locale.forLanguageTag(langTag);
+        String targetLang = primaryLocale.getLanguage();
+        NvdaDiagnosticLog.record("tts.voice","Choosing voices; engine="+activeEngine+"; lang="+primaryLocale.toLanguageTag());
         ready=false;voices.clear();chineseVoice=null;currentVoice=null;currentUsingZhFallback=false;
-        int language=tts.setLanguage(new Locale("vi","VN"));
+        int language=tts.setLanguage(primaryLocale);
         Voice preferred=tts.getVoice();Set<Voice> available=tts.getVoices();
         List<Voice> zhVoices=new ArrayList<>();
         if(available!=null)for(Voice v:available) {
             if(v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
             String lang=v.getLocale().getLanguage();
-            if("vi".equals(lang))voices.add(v);
-            else if("zh".equals(lang))zhVoices.add(v);
+            if(targetLang.equalsIgnoreCase(lang))voices.add(v);
+            if("zh".equalsIgnoreCase(lang))zhVoices.add(v);
         }
-        String saved=preferences.getString("nvda_android_voice","");
-        voices.sort(Comparator.comparing((Voice v)->!v.getName().equals(saved)).thenComparing(Voice::isNetworkConnectionRequired)
+        String saved=preferences.getString(PREF_VOICE,"");
+        voices.sort(Comparator.comparing((Voice v)->!v.getName().equals(saved))
+            .thenComparing(v->!v.getLocale().toLanguageTag().equalsIgnoreCase(primaryLocale.toLanguageTag()))
+            .thenComparing(Voice::isNetworkConnectionRequired)
             .thenComparing(v->!v.equals(preferred)).thenComparing(Comparator.comparingInt(Voice::getQuality).reversed())
             .thenComparingInt(Voice::getLatency).thenComparing(Voice::getName));
         zhVoices.sort(Comparator.comparing((Voice v)->!"CN".equalsIgnoreCase(v.getLocale().getCountry()))
@@ -157,11 +194,61 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             .thenComparing(Comparator.comparingInt(Voice::getQuality).reversed())
             .thenComparingInt(Voice::getLatency).thenComparing(Voice::getName));
         if(!zhVoices.isEmpty())chineseVoice=zhVoices.get(0);
-        NvdaDiagnosticLog.record("tts.voices","vi="+voices.size()+"; zh="+zhVoices.size());
+        NvdaDiagnosticLog.record("tts.voices","primary="+voices.size()+"; zh="+zhVoices.size());
         if(!voices.isEmpty()) {
             Voice best=voices.get(0);
             if(tts.setVoice(best)==TextToSpeech.SUCCESS) {voice=best;currentVoice=best;ready=true;}
-        } else if(language>=TextToSpeech.LANG_AVAILABLE && available==null) {voice=null;ready=true;}
+        } else if(language>=TextToSpeech.LANG_AVAILABLE) {voice=null;ready=true;}
+    }
+    public String getEnginePackage() {
+        String saved = preferences.getString(PREF_ENGINE, "");
+        if (!saved.isEmpty()) return saved;
+        return tts != null && tts.getDefaultEngine() != null ? tts.getDefaultEngine() : "";
+    }
+    public String getLanguageTag() {
+        String saved = preferences.getString(PREF_LANGUAGE, "");
+        return saved.isEmpty() ? "vi-VN" : saved;
+    }
+    public String getVoiceName() {
+        if (voice != null) return voice.getName();
+        return preferences.getString(PREF_VOICE, "");
+    }
+    public int getSavedRate() { return Math.max(0, Math.min(100, preferences.getInt(PREF_RATE, 50))); }
+    public int getSavedPitch() { return Math.max(0, Math.min(100, preferences.getInt(PREF_PITCH, 50))); }
+    public int getSavedVolume() { return Math.max(0, Math.min(100, preferences.getInt(PREF_VOLUME, 100))); }
+    public List<TextToSpeech.EngineInfo> getEngines() {
+        if (tts == null) return Collections.emptyList();
+        List<TextToSpeech.EngineInfo> list = tts.getEngines();
+        return list != null ? list : Collections.emptyList();
+    }
+    public void applySettings(String enginePackage, String languageTag, String voiceName, int rate, int pitch, int volume) {
+        String cleanEngine = enginePackage == null ? "" : enginePackage.trim();
+        String cleanLang = (languageTag == null || languageTag.trim().isEmpty()) ? "vi-VN" : languageTag.trim();
+        String cleanVoice = voiceName == null ? "" : voiceName.trim();
+        int cleanRate = Math.max(0, Math.min(100, rate));
+        int cleanPitch = Math.max(0, Math.min(100, pitch));
+        int cleanVolume = Math.max(0, Math.min(100, volume));
+        preferences.edit()
+            .putString(PREF_ENGINE, cleanEngine)
+            .putString(PREF_LANGUAGE, cleanLang)
+            .putString(PREF_VOICE, cleanVoice)
+            .putInt(PREF_RATE, cleanRate)
+            .putInt(PREF_PITCH, cleanPitch)
+            .putInt(PREF_VOLUME, cleanVolume)
+            .putBoolean(PREF_CUSTOM_PARAMS, true)
+            .apply();
+        NvdaDiagnosticLog.record("tts.settings.saved", "engine="+cleanEngine+"; lang="+cleanLang+"; voice="+cleanVoice+"; rate="+cleanRate+"; pitch="+cleanPitch+"; volume="+cleanVolume);
+        main.post(() -> {
+            if (closed) return;
+            String currentPkg = activeEngine.isEmpty() && tts != null && tts.getDefaultEngine() != null ? tts.getDefaultEngine() : activeEngine;
+            if (!cleanEngine.equals(currentPkg) || tts == null) {
+                initTts(cleanEngine, true);
+            } else {
+                chooseVoice();
+                failed = false;
+                changed.run();
+            }
+        });
     }
     public boolean awaitReady() throws InterruptedException {initialized.await(10,TimeUnit.SECONDS);return ready && !closed;}
     public boolean isReady() {return ready && !closed;}

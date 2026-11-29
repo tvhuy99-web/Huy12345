@@ -728,6 +728,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
     public void exitFromNvdaTouch() { exit(); }
     public void showNvdaGestureActions() { if (nvdaTouch != null) nvdaTouch.showManualActions(); }
+    public void showAutoTextInput(boolean password) { if (nvdaTouch != null) nvdaTouch.showAutoTextInput(password); }
     public void exportNvdaDiagnostics() { if (nvdaTouch != null) nvdaTouch.exportDiagnostics(); }
     public void copyNvdaGestureDiagnostics() { if (nvdaTouch != null) nvdaTouch.copyDiagnostics(); }
 

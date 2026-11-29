@@ -396,6 +396,34 @@ def native_tab_targets(root):
     return tabstops or interactive
 
 
+def active_editable_prompt():
+    """Return metadata for an active editable field (or sole visible editable child when stuck on root)."""
+    root, _pid, focus_hwnd = native_focus_identity()
+    if not root:
+        return None
+    if focus_hwnd and focus_hwnd != root:
+        if not USER32.IsWindowVisible(focus_hwnd) or not USER32.IsWindowEnabled(focus_hwnd):
+            return None
+        kind = ctypes.create_unicode_buffer(256)
+        USER32.GetClassNameW(focus_hwnd, kind, len(kind))
+        if control_family(kind.value) != 'edit':
+            return None
+        style = USER32.GetWindowLongW(focus_hwnd, -16)
+        if style & 0x800:  # ES_READONLY
+            return None
+        return dict(hwnd=int(focus_hwnd), root=int(root), password=bool(style & 0x20))
+    inv = native_inventory(root)
+    edits = []
+    for c in inv['controls']:
+        if c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled']:
+            style = USER32.GetWindowLongW(c['hwnd'], -16)
+            if not (style & 0x800):
+                edits.append((c['hwnd'], bool(style & 0x20)))
+    if len(edits) == 1:
+        return dict(hwnd=int(edits[0][0]), root=int(root), password=edits[0][1])
+    return None
+
+
 def dialog_brief(text, previous_registration_failure=False):
     if previous_registration_failure and 'Install finished' in text:
         return 'Ứng dụng báo cài xong, nhưng trước đó đăng ký thư viện .NET đã lỗi. Chưa thể xác nhận cài đặt thành công.'
@@ -936,6 +964,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._speechText = ''
         self._lastContent = ''
         self._lastRootSnapshot = None
+        self._lastEditPrompt = None
         self._controlSpeech = 0
         self._diagnosticEvents = deque()
         self._diagnosticCharacters = 0
@@ -1040,6 +1069,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         except Exception:
             self._diagnosticProtected = None
         self._trace_context('NVDA gainFocus', obj)
+        self._refresh_edit_prompt()
 
     def _flush_diagnostics(self, force=False):
         with self._diagnosticLock:
@@ -1295,6 +1325,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         finally: self._bridgeSpeech -= 1
             self._trace('feedback.observed', 'trigger=' + trigger + '; elapsedMs=' + str(round((time.monotonic()-started)*1000)))
             self._trace_context('observed after X; trigger=' + trigger, windows=True)
+            self._refresh_edit_prompt()
         except Exception as error:
             self._trace_error('feedback.error', error, trigger=trigger)
 
@@ -1691,8 +1722,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 raise RuntimeError('Fallback voice is unavailable')
         elif action == 'focus':
             speech.cancelSpeech(); self._focus()
-        elif action == 'text':
-            if not wfm_text(request.get('text', '')):
+        elif action in ('text', 'text_enter'):
+            payload = request.get('text', '')
+            if not wfm_text(payload):
                 auto_focused = False
                 root_hwnd, _pid, focus_hwnd = native_focus_identity()
                 if root_hwnd and focus_hwnd in (0, root_hwnd):
@@ -1700,9 +1732,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     if len(edits) == 1:
                         auto_focused = focus_native_control(edits[0]['hwnd'], root_hwnd, lambda details: self._trace('accessibility.autofocus.detail', json.dumps(details)))
                         self._trace('accessibility.autofocus', 'reason=text-on-root; target=' + str(edits[0]['hwnd']) + '; focused=' + str(auto_focused))
-                send_text(request.get('text', ''))
-                if auto_focused:
+                if payload:
+                    send_text(payload)
+                if action == 'text_enter':
+                    keyboardHandler.KeyboardInputGesture.fromName('enter').send()
+                elif auto_focused:
                     wx.CallLater(120, self._focus)
+            elif action == 'text_enter':
+                keyboardHandler.KeyboardInputGesture.fromName('enter').send()
         elif action in KEYS:
             started = time.monotonic()
             root = wfm_root() if action in WFM_ACTIONS else None
@@ -1907,11 +1944,31 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         self._trace_context('heartbeat')
         self._flush_diagnostics()
+        self._write_status()
+        self._timer = wx.CallLater(3000, self._heartbeat)
+
+    def _refresh_edit_prompt(self):
+        try:
+            prompt = active_editable_prompt()
+            if prompt != self._lastEditPrompt:
+                self._lastEditPrompt = prompt
+                self._write_status(prompt)
+        except Exception:
+            pass
+
+    def _write_status(self, edit_prompt=None):
         synth = synthDriverHandler.getSynth()
+        if edit_prompt is None:
+            try:
+                edit_prompt = active_editable_prompt()
+                self._lastEditPrompt = edit_prompt
+            except Exception:
+                edit_prompt = None
         state = {'version': 1, 'pid': os.getpid(), 'heartbeat': int(time.time()), 'state': 'ready',
                  'synth': synth.name if synth else 'silence', 'commandProtocol': 1, 'keyProtocol': 1, 'session': self._session}
+        if edit_prompt:
+            state['editPrompt'] = edit_prompt
         self._write('winlator-status.json', state)
-        self._timer = wx.CallLater(3000, self._heartbeat)
 
     def terminate(self):
         self._closed = True

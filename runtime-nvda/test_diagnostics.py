@@ -21,7 +21,7 @@ plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and
 names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets'}]
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
@@ -444,6 +444,46 @@ class DiagnosticTests(unittest.TestCase):
             namespace['focus_native_control'] = old_fnc
             namespace['shortcut_action'] = old_sa
             namespace['USER32'] = old_u32
+
+
+    def test_active_editable_prompt_detects_focused_edit_ignores_readonly_and_detects_sole_root_richedit(self):
+        old_nfi = namespace['native_focus_identity']
+        old_u32 = namespace.get('USER32')
+        old_inv = namespace.get('native_inventory')
+        try:
+            class U32:
+                def __init__(self, styles, classes):
+                    self.styles = styles; self.classes = classes
+                def IsWindowVisible(self, h): return True
+                def IsWindowEnabled(self, h): return True
+                def GetClassNameW(self, h, buf, n): buf.value = self.classes.get(h, '')
+                def GetWindowLongW(self, h, idx): return self.styles.get(h, 0)
+
+            # 1. Focused normal RichEdit20A
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66040)
+            namespace['USER32'] = U32({66040: 0x10000}, {66040: 'RichEdit20A'})
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=False))
+
+            # 2. Focused password Edit
+            namespace['USER32'] = U32({66040: 0x10020}, {66040: 'Edit'})
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=True))
+
+            # 3. Focused read-only Edit must be ignored
+            namespace['USER32'] = U32({66040: 0x10800}, {66040: 'Edit'})
+            self.assertIsNone(namespace['active_editable_prompt']())
+
+            # 4. Focus stuck on root WTWindow with sole visible enabled RichEdit20A
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66014)
+            namespace['USER32'] = U32({66040: 0x10000}, {66040: 'RichEdit20A'})
+            namespace['native_inventory'] = lambda root: dict(hwnd=root, controls=[
+                dict(hwnd=66028, kind='_EL_Label', role='STATICTEXT', text='hi', visible=True, enabled=True, tabstop=False),
+                dict(hwnd=66040, kind='RichEdit20A', role='EDITABLETEXT', text='', visible=True, enabled=True, tabstop=True),
+            ])
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=False))
+        finally:
+            namespace['native_focus_identity'] = old_nfi
+            namespace['USER32'] = old_u32
+            namespace['native_inventory'] = old_inv
 
 
 if __name__ == '__main__':

@@ -95,4 +95,23 @@
     <string name="nvda_control_menu">Menu điều khiển</string>
     <string name="nvda_export_diagnostics">Chia sẻ nhật ký công cụ</string>
     <string name="nvda_resuming">Đang kết nối lại NVDA và giọng Android…</string>
+    <string name="nvda_actions">Thao tác</string>
+    <string name="nvda_voice_menu">Giọng đọc</string>
+    <string name="nvda_settings_menu">Cài đặt</string>
+    <string name="nvda_export_log">Xuất nhật ký</string>
+    <string name="nvda_close_short">Đóng</string>
+    <string name="nvda_auto_edit_dialog">Tự mở hộp thoại khi vào ô nhập liệu</string>
+    <string name="nvda_gesture_send_enter">Gửi và Enter</string>
+    <string name="nvda_voice_engine">Bộ đọc</string>
+    <string name="nvda_voice_language">Ngôn ngữ</string>
+    <string name="nvda_voice_select">Giọng đọc</string>
+    <string name="nvda_voice_rate">Tốc độ: %1$d%%</string>
+    <string name="nvda_voice_pitch">Cao độ: %1$d%%</string>
+    <string name="nvda_voice_volume">Âm lượng: %1$d%%</string>
+    <string name="nvda_voice_preview">Nghe thử</string>
+    <string name="nvda_voice_save">Lưu</string>
+    <string name="nvda_voice_loading">Đang tải…</string>
+    <string name="nvda_voice_sample_vi">Đây là giọng đọc mẫu của Winlator.</string>
+    <string name="nvda_voice_sample_zh">这是 Winlator 的示例语音。</string>
+    <string name="nvda_voice_sample_en">This is a sample voice for Winlator.</string>
 </resources>

@@ -25,6 +25,7 @@ import java.util.concurrent.RejectedExecutionException;
 public final class NvdaController implements AutoCloseable {
     public static final String AUTO_START = "nvda_auto_start";
     public static final String TOUCH_MODE = "nvda_touch_mode";
+    public static final String AUTO_EDIT_DIALOG = "nvda_auto_edit_dialog";
     private final XServerDisplayActivity activity;
     private final SharedPreferences preferences;
     private final NvdaKeySender keySender;
@@ -45,11 +46,13 @@ public final class NvdaController implements AutoCloseable {
     private long deadline, resumeGrace;
     private File runtime, base, state;
     private TextView statusView;
+    private Button toggleButton;
     private Dialog dialog;
     private NvdaAndroidSpeech androidSpeech;
-    private TextView voiceView;
     private boolean androidSynth;
     private volatile String publishedVoiceEndpoint="";
+    private int lastPromptedEditHwnd = 0;
+    private Runnable pendingAutoEdit;
 
     public NvdaController(XServerDisplayActivity activity, SharedPreferences preferences) {
         this.activity = activity; this.preferences = preferences;
@@ -89,6 +92,12 @@ public final class NvdaController implements AutoCloseable {
     private void setStatus(int message) {
         if(status!=message)NvdaDiagnosticLog.record("runtime.status",activity.getString(message));
         status = message; if (statusView != null) statusView.setText(message);
+        updateToggleButton();
+    }
+    private void updateToggleButton() {
+        if (toggleButton != null) {
+            toggleButton.setText((starting || ready) ? R.string.nvda_stop : R.string.nvda_start);
+        }
     }
     public void start() {
         if (closed || starting || ready) return;
@@ -206,16 +215,25 @@ public final class NvdaController implements AutoCloseable {
         if(!active) {main.postDelayed(()->poll(session),2000);return;}
         worker.execute(() -> {
             boolean alive=false, silent=false, isAndroid=false;
+            int editHwnd=0;
+            boolean editPassword=false;
             try {
                 JSONObject object=new JSONObject(NvdaPackage.read(state));
                 long age=System.currentTimeMillis()/1000-object.getLong("heartbeat");
                 alive=object.getInt("version")==1 && object.getString("state").equals("ready") && age>=-5 && age<15;
                 silent=object.optString("synth").equals("silence");
                 isAndroid=object.optString("synth").equals("winlatorAndroid");
+                JSONObject editPrompt=object.optJSONObject("editPrompt");
+                if (editPrompt != null) {
+                    editHwnd = editPrompt.optInt("hwnd", 0);
+                    editPassword = editPrompt.optBoolean("password", false);
+                }
             } catch(Exception ignored) { }
             final boolean healthy=alive;
             final boolean silentSynth=silent;
             final boolean usesAndroid=isAndroid;
+            final int detectedEditHwnd=editHwnd;
+            final boolean detectedEditPassword=editPassword;
             main.post(() -> {
                 if (closed || session!=generation) return;
                 if(!active) {main.postDelayed(()->poll(session),2000);return;}
@@ -223,12 +241,13 @@ public final class NvdaController implements AutoCloseable {
                     starting=false;ready=true;androidSynth=usesAndroid;
                     setStatus(silentSynth ? R.string.nvda_silent:usesAndroid?voiceStatus():R.string.nvda_ready);
                     updateVoiceView();
+                    handleEditPrompt(detectedEditHwnd, detectedEditPassword);
                 }
                 else if (ready && android.os.SystemClock.elapsedRealtime()>resumeGrace
                         || android.os.SystemClock.elapsedRealtime()>deadline) {
                     starting=false;ready=false;setStatus(R.string.nvda_no_response);return;
                 }
-                main.postDelayed(() -> poll(session),2000);
+                main.postDelayed(() -> poll(session), healthy ? 600 : 2000);
             });
         });
     }
@@ -307,9 +326,31 @@ public final class NvdaController implements AutoCloseable {
         if(androidSpeech!=null&&androidSpeech.isConnected())return R.string.nvda_ready;
         return recoveringVoice()?R.string.nvda_resuming:R.string.nvda_android_disconnected;
     }
+    private void handleEditPrompt(int editHwnd, boolean editPassword) {
+        if (editHwnd == 0) {
+            lastPromptedEditHwnd = 0;
+            if (pendingAutoEdit != null) {
+                main.removeCallbacks(pendingAutoEdit);
+                pendingAutoEdit = null;
+            }
+            return;
+        }
+        if (editHwnd == lastPromptedEditHwnd || !preferences.getBoolean(AUTO_EDIT_DIALOG, true)) return;
+        if (!active || closed || (dialog != null && dialog.isShowing())) return;
+        if (pendingAutoEdit != null) main.removeCallbacks(pendingAutoEdit);
+        final int targetHwnd = editHwnd;
+        final boolean targetPassword = editPassword;
+        pendingAutoEdit = () -> {
+            pendingAutoEdit = null;
+            if (closed || !active || !preferences.getBoolean(AUTO_EDIT_DIALOG, true)) return;
+            if (dialog != null && dialog.isShowing()) return;
+            lastPromptedEditHwnd = targetHwnd;
+            activity.showAutoTextInput(targetPassword);
+        };
+        main.postDelayed(pendingAutoEdit, 350);
+    }
     private void updateVoiceView() {
         if(closed)return;
-        if(voiceView!=null)voiceView.setText(androidSpeech==null?activity.getString(R.string.nvda_android_missing):androidSpeech.description());
         if(active&&ready&&androidSynth)setStatus(voiceStatus());
         if(androidSpeech!=null && new File(base,"config").isDirectory()) {
             worker.execute(()-> {
@@ -324,21 +365,42 @@ public final class NvdaController implements AutoCloseable {
             });
         }
     }
-    private void voiceTest() {command("android_voice_test");}
-    private void chooseVoice() {
-        if(androidSpeech==null || !androidSpeech.isReady()) {
+    private void showVoiceSettings() {
+        if(androidSpeech==null) {
             Toast.makeText(activity,R.string.nvda_android_missing,Toast.LENGTH_LONG).show();return;
         }
-        String[] names=androidSpeech.voiceNames();
-        if(names.length==0) {voiceTest();return;}
-        new AlertDialog.Builder(activity).setTitle(R.string.nvda_choose_android_voice).setItems(names,(d,index)-> {
-            androidSpeech.selectVoice(index);voiceTest();
-        }).setNegativeButton(android.R.string.cancel,null).show();
+        new NvdaVoiceSettingsDialog(activity,androidSpeech).show();
+    }
+    private void showAccessibilitySettings() {
+        int pad=Math.round(16*activity.getResources().getDisplayMetrics().density);
+        LinearLayout box=new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad,pad/2,pad,pad/2);
+        CheckBox automatic=new CheckBox(activity);
+        automatic.setText(R.string.nvda_auto_start);
+        automatic.setChecked(autoStart(preferences));
+        automatic.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(AUTO_START,checked).apply());
+        box.addView(automatic);
+        CheckBox touch=new CheckBox(activity);
+        touch.setText(R.string.nvda_touch_mode);
+        touch.setChecked(preferences.getBoolean(TOUCH_MODE,true));
+        touch.setOnCheckedChangeListener((v,checked)-> {
+            preferences.edit().putBoolean(TOUCH_MODE,checked).apply();activity.updateNvdaTouchMode();
+        });
+        box.addView(touch);
+        CheckBox autoEdit=new CheckBox(activity);
+        autoEdit.setText(R.string.nvda_auto_edit_dialog);
+        autoEdit.setChecked(preferences.getBoolean(AUTO_EDIT_DIALOG,true));
+        autoEdit.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply());
+        box.addView(autoEdit);
+        button(box,R.string.gestures,()->new NvdaGestureSettingsDialog(activity,activity.getContainer()).show());
+        new AlertDialog.Builder(activity)
+            .setTitle(R.string.nvda_settings_menu)
+            .setView(box)
+            .setNegativeButton(R.string.nvda_close_short,null)
+            .show();
     }
     public void dismissForTouch() {if(dialog!=null && dialog.isShowing())dialog.dismiss();}
-    private void command(String action) {
-        command(action,"",ok->{if(!ok)Toast.makeText(activity,R.string.nvda_command_failed,Toast.LENGTH_LONG).show();});
-    }
     private Button button(LinearLayout root,int label,Runnable action) {
         Button b=new Button(activity);b.setText(label);b.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));
         root.addView(b,new LinearLayout.LayoutParams(-1,-2));b.setOnClickListener(v->{NvdaDiagnosticLog.record("ui.button",activity.getString(label));action.run();});return b;
@@ -352,31 +414,15 @@ public final class NvdaController implements AutoCloseable {
         ScrollView scroll=new ScrollView(activity);scroll.addView(root);dialog.setContentView(scroll);
         ViewCompat.setAccessibilityPaneTitle(root,activity.getString(R.string.nvda_title));
         statusView=new TextView(activity);statusView.setText(status);statusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(statusView);
-        TextView note=new TextView(activity);note.setText(R.string.nvda_instructions);root.addView(note);
-        voiceView=new TextView(activity);voiceView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(voiceView);
-        updateVoiceView();
-        button(root,R.string.nvda_android_test,this::voiceTest);
-        button(root,R.string.nvda_choose_android_voice,this::chooseVoice);
-        button(root,R.string.nvda_android_settings,()-> {
-            try {activity.startActivity(new android.content.Intent("com.android.settings.TTS_SETTINGS"));}
-            catch(Exception ignored) {activity.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SETTINGS));}
+        toggleButton=button(root,(starting || ready)?R.string.nvda_stop:R.string.nvda_start,()-> {
+            if(starting || ready)stop();else start();
         });
-        CheckBox automatic=new CheckBox(activity);automatic.setText(R.string.nvda_auto_start);automatic.setChecked(autoStart(preferences));root.addView(automatic);
-        automatic.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(AUTO_START,checked).apply());
-        CheckBox touch=new CheckBox(activity);touch.setText(R.string.nvda_touch_mode);
-        touch.setChecked(preferences.getBoolean(TOUCH_MODE,true));root.addView(touch);
-        touch.setOnCheckedChangeListener((v,checked)-> {
-            preferences.edit().putBoolean(TOUCH_MODE,checked).apply();activity.updateNvdaTouchMode();
-        });
-        button(root,R.string.nvda_start,this::start);
-        button(root,R.string.nvda_stop,this::stop);
-        button(root,R.string.nvda_gesture_actions,activity::showNvdaGestureActions);
-        button(root,R.string.nvda_gesture_diagnostics,activity::copyNvdaGestureDiagnostics);
-        button(root,R.string.nvda_export_diagnostics,activity::exportNvdaDiagnostics);
-        button(root,R.string.gestures,()->new NvdaGestureSettingsDialog(activity,activity.getContainer()).show());
-        button(root,R.string.nvda_fallback,()-> {dialog.dismiss();activity.showWindowsAccessibility();});
-        button(root,R.string.nvda_close,()->dialog.dismiss());
-        dialog.setOnDismissListener(d->AccessibilitySupport.restoreFocus(focus));dialog.show();
+        button(root,R.string.nvda_actions,activity::showNvdaGestureActions);
+        button(root,R.string.nvda_voice_menu,this::showVoiceSettings);
+        button(root,R.string.nvda_settings_menu,this::showAccessibilitySettings);
+        button(root,R.string.nvda_export_log,activity::exportNvdaDiagnostics);
+        button(root,R.string.nvda_close_short,()->dialog.dismiss());
+        dialog.setOnDismissListener(d->{toggleButton=null;statusView=null;AccessibilitySupport.restoreFocus(focus);});dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
         AccessibilitySupport.focusDialog(root);
     }

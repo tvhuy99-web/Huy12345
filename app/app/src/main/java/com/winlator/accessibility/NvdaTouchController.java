@@ -127,6 +127,13 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         }catch(IllegalArgumentException e) {modifiers.clear();announce(activity.getString(R.string.nvda_gesture_invalid_shortcut),manual);}
     }
     public void showManualActions() {NvdaDiagnosticLog.record("ui.manual","Mở Thao tác cử chỉ");closeManualActions();manualActions=new NvdaGestureActionDialog(activity,this);manualActions.show();}
+    public void showAutoTextInput(boolean password) {
+        if (manualActions != null && manualActions.isShowing()) return;
+        NvdaDiagnosticLog.record("ui.auto_edit", "password=" + password);
+        closeManualActions();
+        manualActions = new NvdaGestureActionDialog(activity, this);
+        manualActions.showTextInput(password);
+    }
     private void closeManualActions() {if(manualActions!=null)manualActions.close();manualActions=null;}
     @Override public void returnToWindows() {closeManualActions();nvda.dismissForTouch();}
     @Override public void performManual(String action,NvdaGestureActionDialog.Presentation presentation) {
@@ -152,6 +159,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             return sendManualShortcut(text);
         }
         command("text",text,true);return true;
+    }
+    @Override public boolean sendManualTextAndEnter(String text) {
+        command("text_enter",text==null?"":text,true);return true;
     }
     @Override public void clearManualModifiers() {modifiers.clear();}
     private void normal(boolean keepModifiers) {mode=Mode.NORMAL;menuStack.clear();if(!keepModifiers)modifiers.clear();surface.invalidate();}
