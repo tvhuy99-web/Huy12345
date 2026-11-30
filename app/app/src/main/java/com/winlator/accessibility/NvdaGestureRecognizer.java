@@ -19,38 +19,6 @@ public final class NvdaGestureRecognizer {
             maximumMovement=Math.max(maximumMovement,(float)Math.hypot(x-startX,y-startY));
         }
     }
-    private static final class PathTracker {
-        boolean initialized,invalid;
-        float startX,startY,pivotX,pivotY,secondPeak;
-        String first,second;
-        void reset() {initialized=invalid=false;first=second=null;startX=startY=pivotX=pivotY=secondPeak=0;}
-        void update(float x,float y,float distance) {
-            if(!initialized) {initialized=true;startX=x;startY=y;return;}
-            if(first==null) {
-                if(Math.max(Math.abs(x-startX),Math.abs(y-startY))<distance)return;
-                first=direction(x-startX,y-startY);pivotX=x;pivotY=y;return;
-            }
-            float dx=x-pivotX,dy=y-pivotY;
-            if(second==null) {
-                String next=direction(dx,dy);
-                if(first.equals(next)) {pivotX=x;pivotY=y;}
-                else if(next!=null&&Math.max(Math.abs(dx),Math.abs(dy))>=distance*.7f) {
-                    second=next;secondPeak=along(second,dx,dy);
-                }
-            } else {
-                float progress=along(second,dx,dy);secondPeak=Math.max(secondPeak,progress);
-                float cross=second.equals("up")||second.equals("down")?Math.abs(dx):Math.abs(dy);
-                if(secondPeak-progress>distance*.7f||cross>distance)invalid=true;
-            }
-        }
-        String resolve(float x,float y,float distance,boolean requireTwoLegs) {
-            if(invalid||first==null)return null;
-            if(requireTwoLegs&&second==null)return null;
-            if(second==null&&along(first,x-startX,y-startY)<distance*.6f)return null;
-            if(second!=null&&along(second,x-pivotX,y-pivotY)<distance*.6f)return null;
-            return first+(second==null?"":"_"+second);
-        }
-    }
     private final Handler handler;
     private final Listener listener;
     private TapWaitPolicy tapWaitPolicy;
@@ -65,8 +33,8 @@ public final class NvdaGestureRecognizer {
     private int fingers,pendingFingers,taps,primaryId=-1,splitId=-1;
     private boolean session,invalid,released,splitLateJoin,splitTapDone;
     private Runnable pending;
-    private final PathTracker singlePath=new PathTracker();
-    private final PathTracker twoPath=new PathTracker();
+    private final NvdaSwipePath singlePath=new NvdaSwipePath();
+    private final NvdaSwipePath twoPath=new NvdaSwipePath();
 
     public NvdaGestureRecognizer(Handler handler,float density,Listener listener) {
         this.handler=handler;this.listener=listener;this.density=density>0?density:1;distance=48*this.density;slop=18*this.density;
@@ -109,12 +77,9 @@ public final class NvdaGestureRecognizer {
         }
     }
     private static String direction(float dx,float dy) {
-        if(Math.abs(dx)>Math.abs(dy)*1.4f)return dx>0?"right":"left";
-        if(Math.abs(dy)>Math.abs(dx)*1.4f)return dy>0?"down":"up";
+        if(Math.abs(dx)>=Math.abs(dy)*1.35f && dx!=0)return dx>0?"right":"left";
+        if(Math.abs(dy)>=Math.abs(dx)*1.35f && dy!=0)return dy>0?"down":"up";
         return null;
-    }
-    private static float along(String direction,float dx,float dy) {
-        switch(direction) {case "up":return -dy;case "down":return dy;case "left":return -dx;default:return dx;}
     }
     private boolean still() {
         for(Trace trace:traces.values())if(trace.maximumMovement>slop)return false;
@@ -129,12 +94,12 @@ public final class NvdaGestureRecognizer {
                 float x=h<event.getHistorySize()?event.getHistoricalX(i,h):event.getX(i);
                 float y=h<event.getHistorySize()?event.getHistoricalY(i,h):event.getY(i);
                 trace.update(x,y);
-                if(fingers==1)singlePath.update(x,y,distance);
+                if(fingers==1)singlePath.add(x,y);
             }
             if(fingers==2&&active.size()==2) {
-                float sx=0,sy=0;
-                for(Integer id:active) {Trace t=traces.get(id);if(t!=null) {sx+=t.x;sy+=t.y;}}
-                twoPath.update(sx*0.5f,sy*0.5f,distance);
+                // Stable pointer IDs, recorded only while both fingers are down.
+                Trace first=traces.get(primaryId),second=traces.get(splitId);
+                if(first!=null&&second!=null)twoPath.addPair(first.x,first.y,second.x,second.y);
             }
         }
     }
@@ -163,10 +128,9 @@ public final class NvdaGestureRecognizer {
             return null;
         }
         if(duration>SWIPE_MAX) {noteReject("vuốt_quá_chậm");return null;}
-        if(fingers==1&&singlePath.first!=null) {
-            Trace trace=traces.values().iterator().next();
-            String resolved=singlePath.resolve(trace.x,trace.y,distance,false);
-            if(resolved==null)noteReject(singlePath.invalid?"đổi_hướng_quá_2_đoạn":"đoạn_vuốt_quá_ngắn");
+        if(fingers==1) {
+            String resolved=singlePath.resolve(distance);
+            if(resolved==null)noteReject("đường_vuốt_không_rõ");
             return resolved;
         }
         float dx=0,dy=0,totalLength=0;
@@ -183,10 +147,16 @@ public final class NvdaGestureRecognizer {
             if(Math.abs(deltaDist)>=distance&&Math.hypot(dx,dy)<totalLength*AGREEMENT) {
                 return deltaDist<0?"pinch_in":"pinch_out";
             }
-            if(twoPath.first!=null&&twoPath.second!=null) {
-                String turn=twoPath.resolve((t0.x+t1.x)*0.5f,(t0.y+t1.y)*0.5f,distance,true);
-                if(turn!=null)return turn;
+            String shared=twoPath.resolve(distance);
+            if(shared==null) {noteReject("đường_vuốt_hai_ngón_không_rõ");return null;}
+            if(shared.contains("_"))return shared;
+            // Do not reinterpret an ambiguous shared path using just the final
+            // centroid, or let movement after one finger lifts change direction.
+            if(totalLength/fingers<distance||Math.hypot(dx,dy)<totalLength*AGREEMENT
+                    ||!shared.equals(direction(dx,dy))) {
+                noteReject("ngón_lệch_hướng");return null;
             }
+            return shared;
         }
         if(totalLength/fingers<distance) {noteReject("vuốt_quá_ngắn");return null;}
         if(Math.hypot(dx,dy)<totalLength*AGREEMENT) {noteReject("ngón_lệch_hướng");return null;}

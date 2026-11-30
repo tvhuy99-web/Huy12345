@@ -1,0 +1,105 @@
+package com.winlator.accessibility;
+
+import java.util.ArrayList;
+
+/** Classifies a complete one- or two-finger path without committing to an early pivot. */
+final class NvdaSwipePath {
+    private static final int MAX_POINTS = 512;
+    private static final float AXIS_RATIO = 1.35f;
+    private final ArrayList<float[]> points = new ArrayList<>();
+    private boolean overflow;
+
+    void reset() { points.clear(); overflow = false; }
+
+    void add(float x, float y) { append(new float[]{x, y}); }
+
+    void addPair(float x1, float y1, float x2, float y2) {
+        append(new float[]{(x1+x2)*.5f, (y1+y2)*.5f, x1, y1, x2, y2});
+    }
+
+    private void append(float[] point) {
+        if (overflow) return;
+        if (!points.isEmpty() && java.util.Arrays.equals(points.get(points.size()-1), point)) return;
+        if (points.size() >= MAX_POINTS) { overflow = true; return; }
+        points.add(point);
+    }
+
+    private static String cardinal(float dx, float dy, float minimum) {
+        if (Math.abs(dx) >= minimum && Math.abs(dx) >= AXIS_RATIO*Math.abs(dy))
+            return dx < 0 ? "left" : "right";
+        if (Math.abs(dy) >= minimum && Math.abs(dy) >= AXIS_RATIO*Math.abs(dx))
+            return dy < 0 ? "up" : "down";
+        return null;
+    }
+
+    private static float along(String direction, float dx, float dy) {
+        switch (direction) {
+            case "up": return -dy;
+            case "down": return dy;
+            case "left": return -dx;
+            default: return dx;
+        }
+    }
+
+    private boolean fitsLeg(int from, int to, String direction, float distance) {
+        float[] start = points.get(from), end = points.get(to);
+        float dx = end[0]-start[0], dy = end[1]-start[1];
+        float length = (float)Math.hypot(dx,dy);
+        float peak = 0;
+        for (int i=from+1; i<=to; i++) {
+            float[] p = points.get(i);
+            float x = p[0]-start[0], y = p[1]-start[1];
+            float progress = along(direction,x,y);
+            // Allow finger wobble and rounded corners, but reject a real extra leg.
+            if (peak-progress > distance*.55f || progress < -distance*.55f
+                    || Math.abs(dx*y-dy*x)/length > distance*.65f) return false;
+            peak = Math.max(peak,progress);
+        }
+        if (start.length == 6) {
+            // Check both stable pointer traces, not just their centroid. A pinch
+            // or two fingers moving in opposing directions must not invent a turn.
+            for (int i=2; i<=4; i+=2) {
+                float x = end[i]-start[i], y = end[i+1]-start[i+1];
+                float progress = along(direction,x,y);
+                float fingerLength = (float)Math.hypot(x,y);
+                if (progress < distance*.25f || progress < fingerLength*.6f) return false;
+                float fingerPeak = 0;
+                for (int j=from+1; j<=to; j++) {
+                    float[] p = points.get(j);
+                    float px=p[i]-start[i], py=p[i+1]-start[i+1];
+                    float step=along(direction,px,py);
+                    if (fingerPeak-step > distance*.55f || step < -distance*.55f
+                            || Math.abs(x*py-y*px)/fingerLength > distance*.65f) return false;
+                    fingerPeak=Math.max(fingerPeak,step);
+                }
+            }
+        }
+        return true;
+    }
+
+    String resolve(float distance) {
+        if (overflow || points.size()<2) return null;
+        int last = points.size()-1;
+        float[] start = points.get(0), end = points.get(last);
+        String best = null;
+        float score = 0;
+        // Based on Abcd-huy's best-pivot approach, with additional checks on
+        // each full leg to retain Winlator's rejection of three-leg gestures.
+        float legMin = distance*.85f;
+        for (int i=1; i<last; i++) {
+            float[] pivot = points.get(i);
+            float ax=pivot[0]-start[0], ay=pivot[1]-start[1];
+            float bx=end[0]-pivot[0], by=end[1]-pivot[1];
+            String first=cardinal(ax,ay,legMin), second=cardinal(bx,by,legMin);
+            if (first==null || second==null || first.equals(second)) continue;
+            float candidate = Math.min(along(first,ax,ay),along(second,bx,by));
+            if (candidate>score && fitsLeg(0,i,first,distance) && fitsLeg(i,last,second,distance)) {
+                score=candidate;
+                best=first+"_"+second;
+            }
+        }
+        if (best!=null) return best;
+        String straight=cardinal(end[0]-start[0],end[1]-start[1],distance);
+        return straight!=null && fitsLeg(0,last,straight,distance) ? straight : null;
+    }
+}

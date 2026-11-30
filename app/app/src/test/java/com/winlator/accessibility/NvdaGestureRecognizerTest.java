@@ -378,4 +378,76 @@ public class NvdaGestureRecognizerTest {
         tap(1500);
         assertEquals(List.of("1:tap"),commands);
     }
+
+    @Test public void roundedOneFingerCornerIsRecognizedAfterRelease() {
+        int[] ids={7};
+        event(0,MotionEvent.ACTION_DOWN,ids,100,300);
+        event(30,MotionEvent.ACTION_MOVE,ids,100,225);
+        event(60,MotionEvent.ACTION_MOVE,ids,110,165);
+        event(90,MotionEvent.ACTION_MOVE,ids,155,150);
+        event(120,MotionEvent.ACTION_MOVE,ids,195,180);
+        assertTrue(commands.isEmpty());
+        event(150,MotionEvent.ACTION_UP,ids,260,217);
+        assertEquals(List.of("1:up_right"),commands);
+    }
+
+    @Test public void allTwelveTwoFingerTurnsUseStableIdsAndEmitOnce() {
+        String[] names={"up","down","left","right"};
+        float[][] vectors={{0,-100},{0,100},{-100,0},{100,0}};
+        for(int a=0;a<4;a++)for(int b=0;b<4;b++)if(a!=b) {
+            detector.cancel();commands.clear();
+            float x=300,y=300;
+            event(0,MotionEvent.ACTION_DOWN,new int[]{7},x,y);
+            event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},x,y,x+80,y);
+            x+=vectors[a][0];y+=vectors[a][1];
+            event(80,MotionEvent.ACTION_MOVE,new int[]{19,7},x+80,y,x,y);
+            x+=vectors[b][0];y+=vectors[b][1];
+            event(150,MotionEvent.ACTION_MOVE,new int[]{7,19},x,y,x+80,y);
+            event(160,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},x,y,x+80,y);
+            assertTrue(commands.isEmpty());
+            event(170,MotionEvent.ACTION_UP,new int[]{7},x,y);
+            assertEquals(names[a]+" then "+names[b],List.of("2:"+names[a]+"_"+names[b]),commands);
+        }
+    }
+
+    @Test public void roundedTwoFingerCornerDoesNotFallBackToStraightSwipe() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,300);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,300,180,300);
+        event(30,MotionEvent.ACTION_MOVE,new int[]{7,19},100,225,180,225);
+        event(60,MotionEvent.ACTION_MOVE,new int[]{7,19},110,165,190,165);
+        event(90,MotionEvent.ACTION_MOVE,new int[]{7,19},155,150,235,150);
+        event(120,MotionEvent.ACTION_MOVE,new int[]{7,19},195,180,275,180);
+        event(150,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},260,217,340,217);
+        assertTrue(commands.isEmpty());
+        event(160,MotionEvent.ACTION_UP,new int[]{7},260,217);
+        assertEquals(List.of("2:up_right"),commands);
+    }
+
+    @Test public void ambiguousTwoFingerThreeLegPathNeverFallsBackToAnArrow() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},300,300);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},300,300,380,300);
+        event(80,MotionEvent.ACTION_MOVE,new int[]{7,19},400,300,480,300);
+        event(160,MotionEvent.ACTION_MOVE,new int[]{7,19},400,200,480,200);
+        event(240,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},500,200,580,200);
+        event(250,MotionEvent.ACTION_UP,new int[]{7},500,200);
+        assertTrue(commands.isEmpty());
+    }
+
+    @Test public void opposingFingerExcursionsDoNotInventACommonSwipe() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,200);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,200,180,200);
+        event(80,MotionEvent.ACTION_MOVE,new int[]{7,19},100,100,180,300);
+        event(150,MotionEvent.ACTION_MOVE,new int[]{7,19},200,100,280,300);
+        event(160,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},200,100,280,300);
+        event(170,MotionEvent.ACTION_UP,new int[]{7},200,100);
+        // Existing pinch classification may win, but never a common arrow/turn.
+        assertTrue(commands.isEmpty()||commands.equals(List.of("2:pinch_out")));
+    }
+
+    @Test public void modestDiagonalDriftStillAllowsStraightSwipe() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(50,MotionEvent.ACTION_MOVE,new int[]{7},150,129);
+        event(100,MotionEvent.ACTION_UP,new int[]{7},200,172);
+        assertEquals(List.of("1:right"),commands);
+    }
 }
