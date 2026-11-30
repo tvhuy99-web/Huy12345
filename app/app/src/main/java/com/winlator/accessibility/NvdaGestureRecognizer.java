@@ -56,7 +56,7 @@ public final class NvdaGestureRecognizer {
     private TapWaitPolicy tapWaitPolicy;
     private final float distance,slop,density;
     private final ArrayDeque<String> recent=new ArrayDeque<>();
-    private String joins="";
+    private String joins="",rejectReason="";
     private long lastEventTime;
     private int moveFrames,multiMoveFrames,maximumReceivedFingers;
     private final Map<Integer,Trace> traces=new LinkedHashMap<>();
@@ -76,6 +76,7 @@ public final class NvdaGestureRecognizer {
     private void resetSession() {
         session=false;active.clear();traces.clear();
         primaryId=splitId=-1;splitDownTime=splitUpTime=0;splitLateJoin=splitTapDone=false;
+        rejectReason="";
         singlePath.reset();twoPath.reset();
     }
     private String summary(String end,String result,long time) {
@@ -143,26 +144,30 @@ public final class NvdaGestureRecognizer {
         for(int i=0;i<event.getPointerCount();i++)ids.add(event.getPointerId(i));
         return ids.equals(active);
     }
+    private void noteReject(String reason) {if(rejectReason.isEmpty())rejectReason=reason;}
     private String classify(long time) {
         long duration=time-downTime;
-        if(invalid||duration<0||fingers==0)return null;
+        if(invalid||duration<0||fingers==0) {noteReject("chuỗi_không_hợp_lệ");return null;}
         if(fingers==2&&splitTapDone) {
             Trace primary=traces.get(primaryId);
             if(primary!=null&&primary.maximumMovement<=slop&&(splitLateJoin||(time-splitUpTime)>=SPLIT_HOLD_MIN)) {
                 return "split_tap";
             }
         }
-        if(splitLateJoin)return null;
+        if(splitLateJoin) {noteReject("ngón_2_đặt_chậm");return null;}
         if(still()) {
             long tapLimit=fingers==1?TAP_MAX:MULTI_TAP_MAX;
             if(duration<=tapLimit)return "tap";
             if(duration<=HOLD_MAX&&fingers<=3)return "hold";
+            noteReject(fingers>3?"giữ_4_ngón_chưa_hỗ_trợ":"giữ_quá_lâu");
             return null;
         }
-        if(duration>SWIPE_MAX)return null;
+        if(duration>SWIPE_MAX) {noteReject("vuốt_quá_chậm");return null;}
         if(fingers==1&&singlePath.first!=null) {
             Trace trace=traces.values().iterator().next();
-            return singlePath.resolve(trace.x,trace.y,distance,false);
+            String resolved=singlePath.resolve(trace.x,trace.y,distance,false);
+            if(resolved==null)noteReject(singlePath.invalid?"đổi_hướng_quá_2_đoạn":"đoạn_vuốt_quá_ngắn");
+            return resolved;
         }
         float dx=0,dy=0,totalLength=0;
         for(Trace trace:traces.values()) {
@@ -183,13 +188,18 @@ public final class NvdaGestureRecognizer {
                 if(turn!=null)return turn;
             }
         }
-        if(totalLength/fingers<distance||Math.hypot(dx,dy)<totalLength*AGREEMENT)return null;
+        if(totalLength/fingers<distance) {noteReject("vuốt_quá_ngắn");return null;}
+        if(Math.hypot(dx,dy)<totalLength*AGREEMENT) {noteReject("ngón_lệch_hướng");return null;}
         // A hand swipe need not move every finger the same distance. Use its common vector.
         if(fingers>=3)return Math.abs(dx)>=Math.abs(dy)?(dx>0?"right":"left"):(dy>0?"down":"up");
-        return direction(dx,dy);
+        String dir=direction(dx,dy);
+        if(dir==null)noteReject("vuốt_chéo");
+        return dir;
     }
     private void finish(long time) {
-        int count=fingers;String kind=classify(time);record("UP",kind==null?"bỏ":kind,time);resetSession();
+        int count=fingers;String kind=classify(time);
+        String outcome=kind!=null?kind:(rejectReason.isEmpty()?"bỏ":"bỏ("+rejectReason+")");
+        record("UP",outcome,time);resetSession();
         if("tap".equals(kind)) {
             if(pending!=null&&pendingFingers==count&&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
                 taps++;
@@ -240,9 +250,10 @@ public final class NvdaGestureRecognizer {
             boolean allowLateSplit=!released&&!active.contains(id)&&active.size()==1&&splitId==-1
                 &&primaryId!=-1&&traces.get(primaryId)!=null&&traces.get(primaryId).maximumMovement<=slop
                 &&elapsed>JOIN_MAX&&elapsed<=HOLD_MAX;
-            if(released||active.contains(id)||active.size()>=4||(elapsed>JOIN_MAX&&!allowLateSplit)) {
-                invalid=true;
-            }
+            if(released) {invalid=true;noteReject("thêm_ngón_sau_nhả");}
+            else if(active.size()>=4) {invalid=true;noteReject("quá_4_ngón");}
+            else if(active.contains(id)) {invalid=true;noteReject("trùng_id_ngón");}
+            else if(elapsed>JOIN_MAX&&!allowLateSplit) {invalid=true;noteReject("đặt_ngón_quá_chậm");}
             if(action==MotionEvent.ACTION_DOWN) {
                 primaryId=id;
             } else if(!released&&active.size()==1&&splitId==-1) {

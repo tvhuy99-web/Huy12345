@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
@@ -212,6 +213,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String graphicsDriverConfig = container.getGraphicsDriverConfig();
             audioDriverConfig = new KeyValueSet(container.getAudioDriverConfig());
             skipGraphicsRendering = container.isSkipGraphicsRendering();
+            applyScreenOrientation(container.getScreenOrientation());
             screenInfo = resolveScreenInfo(container.getScreenSize());
 
             if (shortcut != null) {
@@ -320,6 +322,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     public void setOpenFileCallback(Callback<Uri> openFileCallback) {
         this.openFileCallback = openFileCallback;
+    }
+
+    private void applyScreenOrientation(String orientation) {
+        if (Container.SCREEN_ORIENTATION_LANDSCAPE.equals(orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        }
+        else if (Container.SCREEN_ORIENTATION_AUTO.equals(orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        }
+        else {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        }
     }
 
     @Override

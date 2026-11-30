@@ -48,7 +48,11 @@ public class Container {
     private String desktopTheme = WineThemeManager.DEFAULT_DESKTOP_THEME;
     private String box64Preset = Box64Preset.DEFAULT;
     private String lcAll = "";
+    public static final String SCREEN_ORIENTATION_PORTRAIT = "portrait";
+    public static final String SCREEN_ORIENTATION_LANDSCAPE = "landscape";
+    public static final String SCREEN_ORIENTATION_AUTO = "auto";
     private boolean skipGraphicsRendering = true;
+    private String screenOrientation = SCREEN_ORIENTATION_PORTRAIT;
     private File rootDir;
     private JSONObject extraData;
 
@@ -215,6 +219,17 @@ public class Container {
         this.skipGraphicsRendering = skipGraphicsRendering;
     }
 
+    public String getScreenOrientation() {
+        return screenOrientation != null ? screenOrientation : SCREEN_ORIENTATION_PORTRAIT;
+    }
+
+    public void setScreenOrientation(String screenOrientation) {
+        if (SCREEN_ORIENTATION_LANDSCAPE.equals(screenOrientation) || SCREEN_ORIENTATION_AUTO.equals(screenOrientation)) {
+            this.screenOrientation = screenOrientation;
+        }
+        else this.screenOrientation = SCREEN_ORIENTATION_PORTRAIT;
+    }
+
     public File getRootDir() {
         return rootDir;
     }
@@ -329,6 +344,7 @@ public class Container {
             data.put("desktopTheme", desktopTheme);
             if (lcAll != null && !lcAll.isEmpty()) data.put("lcAll", lcAll);
             data.put("skipGraphicsRendering", skipGraphicsRendering);
+            data.put("screenOrientation", getScreenOrientation());
             data.put("extraData", extraData);
 
             if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
@@ -416,6 +432,9 @@ public class Container {
                     break;
                 case "skipGraphicsRendering" :
                     setSkipGraphicsRendering(data.getBoolean(key));
+                    break;
+                case "screenOrientation" :
+                    setScreenOrientation(data.getString(key));
                     break;
             }
         }

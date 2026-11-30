@@ -35,6 +35,19 @@
                 android:text="@string/skip_graphics_rendering"
                 android:checked="true" />
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/screen_orientation"
+                android:id="@+id/a11y_label_screen_orientation"
+                android:labelFor="@id/SScreenOrientation" />
+
+            <Spinner
+                style="@style/ComboBox"
+                android:layout_width="match_parent"
+                android:id="@+id/SScreenOrientation"
+                android:entries="@array/screen_orientation_entries" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

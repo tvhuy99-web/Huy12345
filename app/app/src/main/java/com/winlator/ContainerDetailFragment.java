@@ -171,6 +171,10 @@ public class ContainerDetailFragment extends Fragment {
         final CheckBox cbSkipGraphicsRendering = view.findViewById(R.id.CBSkipGraphicsRendering);
         cbSkipGraphicsRendering.setChecked(!isEditMode() || container.isSkipGraphicsRendering());
 
+        final Spinner sScreenOrientation = view.findViewById(R.id.SScreenOrientation);
+        String currentOrientation = isEditMode() ? container.getScreenOrientation() : Container.SCREEN_ORIENTATION_PORTRAIT;
+        sScreenOrientation.setSelection(Container.SCREEN_ORIENTATION_LANDSCAPE.equals(currentOrientation) ? 1 : (Container.SCREEN_ORIENTATION_AUTO.equals(currentOrientation) ? 2 : 0));
+
         final Spinner sBox64Preset = view.findViewById(R.id.SBox64Preset);
         Box64PresetManager.loadSpinner(sBox64Preset, isEditMode() ? container.getBox64Preset() : preferences.getString("box64_preset", Box64Preset.DEFAULT));
 
@@ -210,6 +214,8 @@ public class ContainerDetailFragment extends Fragment {
                 String desktopTheme = getDesktopTheme(view);
                 String lcAll = LocaleHelper.getContainerLocaleByIndex(sWineLocale.getSelectedItemPosition());
                 boolean skipGraphicsRendering = cbSkipGraphicsRendering.isChecked();
+                int orientationPos = sScreenOrientation.getSelectedItemPosition();
+                String screenOrientation = orientationPos == 1 ? Container.SCREEN_ORIENTATION_LANDSCAPE : (orientationPos == 2 ? Container.SCREEN_ORIENTATION_AUTO : Container.SCREEN_ORIENTATION_PORTRAIT);
 
                 if (isEditMode()) {
                     container.setName(name);
@@ -231,6 +237,7 @@ public class ContainerDetailFragment extends Fragment {
                     container.setDesktopTheme(desktopTheme);
                     container.setLCAll(lcAll);
                     container.setSkipGraphicsRendering(skipGraphicsRendering);
+                    container.setScreenOrientation(screenOrientation);
                     container.saveData();
 
                     saveWineRegistryKeys(view);
@@ -261,6 +268,7 @@ public class ContainerDetailFragment extends Fragment {
                     data.put("desktopTheme", desktopTheme);
                     if (!lcAll.isEmpty()) data.put("lcAll", lcAll);
                     data.put("skipGraphicsRendering", skipGraphicsRendering);
+                    data.put("screenOrientation", screenOrientation);
 
                     if (wineInfos.size() > 1) {
                         data.put("wineVersion", wineInfos.get(sWineVersion.getSelectedItemPosition()).identifier());

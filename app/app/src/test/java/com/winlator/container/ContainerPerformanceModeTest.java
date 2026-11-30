@@ -6,6 +6,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -47,5 +48,10 @@ public class ContainerPerformanceModeTest {
 
         container.loadData(legacyJson);
         assertTrue(container.isSkipGraphicsRendering());
+        assertEquals(Container.SCREEN_ORIENTATION_PORTRAIT, container.getScreenOrientation());
+
+        legacyJson.put("screenOrientation", Container.SCREEN_ORIENTATION_LANDSCAPE);
+        container.loadData(legacyJson);
+        assertEquals(Container.SCREEN_ORIENTATION_LANDSCAPE, container.getScreenOrientation());
     }
 }
