@@ -69,7 +69,9 @@ public final class NvdaController implements AutoCloseable {
         state = new File(base,"config/winlator-status.json");
         channel=new NvdaCommandChannel(new File(base,"config"));
         feedback=new NvdaFeedbackScheduler(main,(id,finished)->commandReply("external_feedback",id,reply->{
-            NvdaDiagnosticLog.record("feedback.result","trigger="+id+"; acknowledged="+(reply!=null&&reply.optBoolean("ok"))+"; key was already dispatched");
+            NvdaDiagnosticLog.record("feedback.result","trigger="+id+"; acknowledged="+(reply!=null&&reply.optBoolean("ok"))
+                    +"; effect="+(reply==null?"unavailable":reply.optString("effect","unknown"))
+                    +"; acknowledgement is not proof of speech playback or application change");
             finished.run();
         }));
         try {androidSpeech=new NvdaAndroidSpeech(activity,preferences,this::updateVoiceView);}
@@ -298,7 +300,11 @@ public final class NvdaController implements AutoCloseable {
             if(reply==null||!reply.optBoolean("ok",false)) {callback.done(false);return;}
             String id=reply.optString("id","");
             NvdaDiagnosticLog.record("shortcut.route","id="+id+"; effect="+reply.optString("effect")+"; "+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
-            if(!"external".equals(reply.optString("effect"))) {callback.done(true);return;}
+            if(!"external".equals(reply.optString("effect"))) {
+                NvdaDiagnosticLog.record("shortcut.outcome","id="+id+"; nativeEffect="+reply.optString("effect","unknown")
+                        +"; pending is not completion");
+                callback.done(true);return;
+            }
             int session=generation,epoch=inputEpoch;
             boolean queued=keySender.send(shortcut,()->{
                 if(!closed&&active&&session==generation&&epoch==inputEpoch) {
@@ -321,6 +327,7 @@ public final class NvdaController implements AutoCloseable {
         });
     }
     public boolean hasSpeech() { return ready && status==R.string.nvda_ready; }
+    public boolean isStarting() { return starting; }
     private boolean recoveringVoice() {return active&&android.os.SystemClock.elapsedRealtime()<resumeGrace;}
     private int voiceStatus() {
         if(androidSpeech!=null&&androidSpeech.isConnected())return R.string.nvda_ready;

@@ -62,7 +62,7 @@ final class NvdaGestureSensitivityControls {
         SeekBar bar=new SeekBar(context);
         bar.setMax(2);
         bar.setProgress(level);
-        bar.setMinHeight(Math.round(48*context.getResources().getDisplayMetrics().density));
+        bar.setMinimumHeight(Math.round(48*context.getResources().getDisplayMetrics().density));
         bar.setFocusable(true);
         parent.addView(bar,new LinearLayout.LayoutParams(-1,-2));
         updateLabel(context,label,bar,format,choices,level);

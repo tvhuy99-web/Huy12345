@@ -499,4 +499,42 @@ public class NvdaGestureRecognizerTest {
             assertTrue(commands.isEmpty());
         }
     }
+
+    @Test public void rapidAlternatingSwipesAreIndependentAndNeverBecomeTaps() {
+        for(int i=0;i<20;i++) {
+            long time=i*130L;
+            event(time,MotionEvent.ACTION_DOWN,new int[]{7},200,200);
+            event(time+25,MotionEvent.ACTION_MOVE,new int[]{7},i%2==0?260:140,203);
+            event(time+80,MotionEvent.ACTION_UP,new int[]{7},i%2==0?310:90,208);
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        assertEquals(20,commands.size());
+        for(int i=0;i<20;i++)assertEquals(i%2==0?"1:right":"1:left",commands.get(i));
+    }
+    @Test public void shortWobbleDoesNotInventAnotherLegOrTap() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(20,MotionEvent.ACTION_MOVE,new int[]{7},145,105);
+        event(40,MotionEvent.ACTION_MOVE,new int[]{7},153,118);
+        event(60,MotionEvent.ACTION_MOVE,new int[]{7},147,113);
+        event(80,MotionEvent.ACTION_UP,new int[]{7},220,110);
+        assertEquals(List.of("1:right"),commands);
+    }
+    @Test public void canceledRoundedStrokeNeverExecutesEvenWithFlexibleTuning() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(0,2,2));
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,300);
+        event(30,MotionEvent.ACTION_MOVE,new int[]{7},100,225);
+        event(60,MotionEvent.ACTION_MOVE,new int[]{7},110,165);
+        event(90,MotionEvent.ACTION_MOVE,new int[]{7},155,150);
+        event(120,MotionEvent.ACTION_CANCEL,new int[]{7},260,217);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertTrue(commands.isEmpty());
+    }
+    @Test public void swipeTuningDoesNotChangeStaggeredThreeAndFourFingerTaps() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(0,0,2));
+        for(int count=3;count<=4;count++) {
+            detector.cancel();commands.clear();multiTap(count,0);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(361));
+            assertEquals(List.of(count+":tap"),commands);
+        }
+    }
 }

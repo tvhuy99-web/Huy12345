@@ -953,6 +953,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._bridgeSpeech = 0
         self._lastNaturalSpeech = 0
         self._naturalSpeechFocus = None
+        self._naturalSpeechOwner = None
+        self._observedExternalKeys = deque(maxlen=128)
         self._objects = []
         self._objectRoot = None
         self._objectIndex = -1
@@ -1093,6 +1095,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if not self._controlSpeech and not self._bridgeSpeech:
                 self._lastNaturalSpeech = self._lastSpeech
                 self._naturalSpeechFocus = native_focus_identity()
+                # Attribute a natural speech event to at most one recent
+                # route. This is a correlation, not proof of key delivery.
+                with self._requestLock:
+                    latest = self._externalKeys[-1] if self._externalKeys else None
+                    self._naturalSpeechOwner = (latest['id'] if latest
+                        and latest['id'] not in self._observedExternalKeys
+                        and 0 <= self._lastSpeech-latest['started'] <= 2.0
+                        and (not latest.get('keyChannel') or self._latestKeyId == latest['id'])
+                        else None)
             self._speechText = ' '.join(part for part in speechSequence if isinstance(part, str))[:2048]
             if not self._controlSpeech:
                 self._lastContent = self._speechText
@@ -1179,8 +1190,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._trace(kind, json.dumps(context, ensure_ascii=False))
 
     def _remember_external_key(self, request):
-        self._externalKeys.append(dict(id=request['id'], started=time.monotonic(),
-                                      shortcut=request.get('text', ''), focus=native_focus_identity()))
+        focus = native_focus_identity()
+        with self._requestLock:
+            self._externalKeys.append(dict(id=request['id'], started=time.monotonic(),
+                                          shortcut=request.get('text', ''), focus=focus,
+                                          keyChannel=bool(request.get('_keyChannel'))))
 
     def _control_message(self, text):
         self._controlSpeech += 1
@@ -1229,11 +1243,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 # Do not include exception text: file paths can contain private user content.
                 pass
 
-    def _external_feedback(self, trigger, serial):
-        if self._closed or serial != self._feedbackSerial:
+    def _external_feedback(self, trigger, serial, require_key=False):
+        if self._closed:
+            return
+        if serial != self._feedbackSerial:
+            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-observation')
             return
         started = time.monotonic()
-        key = next((entry for entry in reversed(tuple(self._externalKeys)) if entry['id'] == trigger), None)
+        with self._requestLock:
+            key = next((entry for entry in reversed(self._externalKeys) if entry['id'] == trigger), None)
+            if require_key and trigger and not key:
+                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=unknown-key')
+                return
+            if key:
+                if trigger in self._observedExternalKeys:
+                    self._trace('feedback.duplicate', 'trigger=' + trigger)
+                    return
+                if (self._externalKeys[-1]['id'] != trigger
+                        or (key.get('keyChannel') and self._latestKeyId != trigger)):
+                    self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-key')
+                    return
+                self._observedExternalKeys.append(trigger)
         natural_start = key['started'] if key else started
         try:
             snapshot = native_window_snapshot()
@@ -1260,16 +1290,34 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._announce_feedback(content + ('. ' + focused if focused else ''))
                 announced = True
             self._lastDialog = signature
-            if not announced and not control_action('focus'):
-                if self._lastNaturalSpeech > natural_start and self._naturalSpeechFocus == native_focus_identity():
+            if not announced:
+                if (key and self._naturalSpeechOwner == trigger
+                        and self._lastNaturalSpeech > natural_start
+                        and self._naturalSpeechFocus == native_focus_identity()):
+                    self._naturalSpeechOwner = None
                     self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=natural-speech-for-current-focus')
                     self._trace_context('natural speech after X; trigger=' + trigger)
+                    return
+                # Bridge-generated reads cannot count as natural speech.
+                self._bridgeSpeech += 1
+                try:
+                    control_read = control_action('focus')
+                finally:
+                    self._bridgeSpeech -= 1
+                if control_read:
+                    self._trace('feedback.observed', 'trigger=' + trigger + '; source=nvda-control')
                     return
                 edit_action = shortcut_action(key['shortcut']) if key else None
                 if edit_action in ('tab', 'shift_tab') and snapshot['hwnd']:
                     root_hwnd, _pid, focus_hwnd = native_focus_identity()
                     same_focus = bool(key and key.get('focus') == (root_hwnd, _pid, focus_hwnd))
-                    if root_hwnd == snapshot['hwnd'] and (focus_hwnd in (0, root_hwnd) or same_focus):
+                    # Never apply Tab fallback to a replacement window or to
+                    # an observation superseded by a newer routed key.
+                    with self._requestLock:
+                        latest = bool(key and self._externalKeys and self._externalKeys[-1]['id'] == trigger
+                                      and (not key.get('keyChannel') or self._latestKeyId == trigger))
+                    if (latest and key.get('focus', ())[:2] == (root_hwnd, _pid)
+                            and root_hwnd == snapshot['hwnd'] and (focus_hwnd in (0, root_hwnd) or same_focus)):
                         targets = native_tab_targets(root_hwnd)
                         if targets:
                             current_idx = next((i for i, c in enumerate(targets) if c['hwnd'] == focus_hwnd), -1)
@@ -1666,7 +1714,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
             serial = self._feedbackSerial
             self._reply(request, True, 'scheduled')
-            wx.CallLater(40, self._external_feedback, trigger, serial)
+            wx.CallLater(40, self._external_feedback, trigger, serial, True)
             return
         if action == 'window':
             snapshot = native_window_snapshot()

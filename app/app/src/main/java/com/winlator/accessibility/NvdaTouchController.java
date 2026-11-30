@@ -112,7 +112,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private void failure(boolean manual) {
         long now=SystemClock.uptimeMillis();if(now-lastFailureNotice<1500)return;lastFailureNotice=now;
         if(manual)android.widget.Toast.makeText(activity,R.string.nvda_command_failed,android.widget.Toast.LENGTH_SHORT).show();
-        else if(isEnabled())rescue(activity.getString(R.string.nvda_command_failed));
+        else if(isEnabled())rescue(activity.getString(nvda.isStarting()?R.string.nvda_starting:R.string.nvda_command_failed));
     }
     private void key(String value) {key(value,false);}
     private void key(String value,boolean manual) {

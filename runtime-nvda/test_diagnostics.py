@@ -41,6 +41,7 @@ class DiagnosticTests(unittest.TestCase):
         obj._key_cancelled=lambda request: False;obj._clean_key_cancellations=lambda: None
         obj._session = 'a'*32; obj._controlSpeech = 0; obj._speechText = ''; obj._lastContent = ''
         obj._bridgeSpeech=0;obj._lastNaturalSpeech=0;obj._naturalSpeechFocus=None;obj._externalKeys=deque(maxlen=128)
+        obj._naturalSpeechOwner=None;obj._observedExternalKeys=deque(maxlen=128)
         obj._lastDialog=None;obj._feedbackSerial=0;obj._unchangedCount=0;obj._unchangedFocus=None;obj._launchWatch={}
         obj._protected_focus = lambda: False
         obj.saved = []
@@ -293,8 +294,8 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_external_feedback_does_not_interrupt_natural_line_speech_for_the_same_focus(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None
-        obj._externalKeys.append(dict(id='line-down',started=time.monotonic()-1,shortcut='down'))
-        obj._lastNaturalSpeech=time.monotonic();obj._naturalSpeechFocus=(77,123,88)
+        obj._remember_external_key(dict(id='line-down',text='down'))
+        obj._spoke(['FIRST LINE'])
         namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
         namespace['control_action']=lambda action:False
         namespace['native_focus_text']=lambda *args:(_ for _ in ()).throw(AssertionError('Natural speech must not trigger a second document read'))
@@ -303,8 +304,8 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_external_feedback_still_reads_when_natural_speech_belongs_to_another_focus(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None
-        obj._externalKeys.append(dict(id='new-focus',started=time.monotonic()-1,shortcut='down'))
-        obj._lastNaturalSpeech=time.monotonic();obj._naturalSpeechFocus=(77,123,99)
+        obj._remember_external_key(dict(id='new-focus',text='down'))
+        obj._spoke(['OTHER LINE']);obj._naturalSpeechFocus=(77,123,99)
         namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
         namespace['control_action']=lambda action:False
         namespace['native_focus_text']=lambda action:'SECOND LINE'
@@ -490,6 +491,71 @@ class DiagnosticTests(unittest.TestCase):
             namespace['native_focus_identity'] = old_nfi
             namespace['USER32'] = old_u32
             namespace['native_inventory'] = old_inv
+
+
+    def test_old_natural_speech_cannot_silence_the_next_key_and_duplicate_is_ignored(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        obj._remember_external_key(dict(id='first',text='down'))
+        obj._spoke(['FIRST LINE'])
+        obj._remember_external_key(dict(id='second',text='down'))
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
+        namespace['control_action']=lambda action:False
+        namespace['native_focus_text']=lambda action:'SECOND LINE'
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:None)
+        spoken=[];namespace['ui']=types.SimpleNamespace(message=spoken.append)
+        namespace['speech']=types.SimpleNamespace(cancelSpeech=lambda:None)
+        obj._external_feedback('first',0)
+        self.assertEqual(obj._diagnosticEvents[-1]['kind'],'feedback.superseded')
+        obj._external_feedback('second',0)
+        obj._external_feedback('second',0)
+        self.assertEqual(spoken,['SECOND LINE'])
+        self.assertEqual(obj._diagnosticEvents[-1]['kind'],'feedback.duplicate')
+
+    def test_natural_speech_is_owned_by_the_latest_key_only(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        obj._remember_external_key(dict(id='first',text='left'))
+        obj._remember_external_key(dict(id='second',text='left'))
+        obj._spoke(['CURRENT SELECTION'])
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
+        namespace['native_focus_text']=lambda *args:self.fail('Current natural speech should suffice')
+        obj._external_feedback('first',0)
+        obj._external_feedback('second',0)
+        self.assertEqual([e['kind'] for e in obj._diagnosticEvents][-2:],
+                         ['feedback.superseded','feedback.suppressed'])
+        self.assertIsNone(obj._naturalSpeechOwner)
+
+    def test_feedback_for_unknown_or_superseded_route_never_reads_or_moves_focus(self):
+        obj=self.subject();obj._latestKeyId='old'
+        obj._remember_external_key(dict(id='old',text='tab',_keyChannel=True))
+        obj._latestKeyId='new'
+        namespace['native_window_snapshot']=lambda:self.fail('Stale feedback must not query a window')
+        obj._external_feedback('old',0,True)
+        obj._external_feedback('unknown',0,True)
+        self.assertEqual([e['kind'] for e in obj._diagnosticEvents][-2:],
+                         ['feedback.superseded','feedback.unavailable'])
+
+    def test_control_and_bridge_speech_do_not_claim_natural_key_feedback(self):
+        obj=self.subject()
+        obj._remember_external_key(dict(id='key',text='right'))
+        obj._controlSpeech=1;obj._spoke(['CONTROL'])
+        obj._controlSpeech=0;obj._bridgeSpeech=1;obj._spoke(['BRIDGE'])
+        self.assertIsNone(obj._naturalSpeechOwner)
+        self.assertEqual(obj._lastNaturalSpeech,0)
+
+    def test_tab_fallback_never_moves_focus_in_a_replacement_window(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        obj._externalKeys.append(dict(id='old-tab',started=time.monotonic()-1,shortcut='tab',focus=(66,123,66)))
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
+        namespace['control_action']=lambda action:False
+        old_targets=namespace['native_tab_targets']
+        self.addCleanup(lambda:namespace.__setitem__('native_tab_targets',old_targets))
+        namespace['native_tab_targets']=lambda root:self.fail('Must not enumerate fallback targets in a replacement window')
+        namespace['native_focus_text']=lambda action:'NEW WINDOW'
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:None)
+        spoken=[];namespace['ui']=types.SimpleNamespace(message=spoken.append)
+        namespace['speech']=types.SimpleNamespace(cancelSpeech=lambda:None)
+        obj._external_feedback('old-tab',0)
+        self.assertEqual(spoken,['NEW WINDOW'])
 
 
 if __name__ == '__main__':

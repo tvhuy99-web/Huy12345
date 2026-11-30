@@ -134,8 +134,15 @@ jobs:
           results = [E.parse(p).getroot() for p in glob.glob('app/app/build/test-results/testDebugUnitTest/TEST-*.xml')]
           tests = sum(int(x.get('tests', 0)) for x in results)
           failures = sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in results)
-          assert tests >= 123 and failures == 0, (tests, failures)
-          print(f'{tests} automated tests passed; {failures} failures')
+          skipped = sum(int(x.get('skipped', 0)) for x in results)
+          required = {'NvdaGestureRecognizerTest': 47, 'NvdaFeedbackSchedulerTest': 6,
+                      'NvdaGestureSensitivityControlsTest': 2}
+          suites = {x.get('name', '').rsplit('.', 1)[-1]: int(x.get('tests', 0)) for x in results}
+          assert tests >= 160 and failures == 0 and skipped == 0, (tests, failures, skipped)
+          for suite, minimum in required.items():
+              assert suites.get(suite, 0) >= minimum, (suite, suites.get(suite, 0))
+          print(f'{tests} automated tests passed; {failures} failures; {skipped} skipped')
+          print('Required gesture, feedback and settings suites:', {k: suites[k] for k in required})
           PYTEST
       - name: Verify that the APK includes the tested Windows helper
         run: |
@@ -156,6 +163,7 @@ jobs:
               assert wfm_meta['commandProtocol'] == 3
               assert not any('winlatorTestGuard' in name or 'test_no_injection_plugin' in name or 'wfm-delayed-test' in name for name in apk.namelist())
               assert b'class SynthDriver' in apk.read('assets/nvda/winlatorAndroid.py')
+              assert apk.read('assets/nvda/winlatorStartup.py') == pathlib.Path('runtime-nvda/winlatorStartup.py').read_bytes()
           assert helper.startswith(b'MZ') and packaged == helper
           print('APK includes the tested Windows helper:', hashlib.sha256(helper).hexdigest())
           PYAPK
@@ -183,6 +191,8 @@ jobs:
           sha256sum Winlator-VI-NVDA.apk > Winlator-VI-NVDA.apk.sha256
           tag="nvda-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           cat > /tmp/preview-notes.md <<'NOTES'
+          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Android CANCEL vẫn được loại bỏ an toàn; chưa xác nhận độ nhạy trên thiết bị thật.
+
           Bản 48 sửa phản hồi đọc sau thao tác: ưu tiên lời đọc tự nhiên của NVDA tại đúng tiêu điểm; đọc bổ sung chỉ lấy dòng hoặc ký tự hiện tại trong ô văn bản, không đọc lại cả tài liệu. Khôi phục thêm mẫu UTF-8 bị giải mã nhầm thành Windows-1252 đã có trong nhật ký; không đổi nội dung tệp hoặc bảng mã toàn môi trường.
 
           Alt+F4 trong bộ điều khiển dùng yêu cầu đóng chuẩn Windows (SC_CLOSE), theo dõi cửa sổ gốc và giữ hộp hỏi lưu của ứng dụng. Không gửi lại tổ hợp X sau yêu cầu đóng, không buộc kết thúc tiến trình và không đóng cửa sổ mới nếu tiêu điểm đã thay đổi trong khi chờ.
@@ -195,4 +205,4 @@ jobs:
 
           Android 8 trở lên, ARM64, cùng chữ ký bản trước. Đóng môi trường cũ, cài cập nhật rồi mở lại; không cần xóa dữ liệu. Người dùng tự tắt TalkBack khi dùng NVDA. Nhấn Quay lại để mở menu điều khiển.
           NOTES
-          gh release create "$tag" Winlator-VI-NVDA.apk Winlator-VI-NVDA.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Winlator — sửa đóng cửa sổ, đọc văn bản và theo dõi khởi động game' --notes-file /tmp/preview-notes.md
+          gh release create "$tag" Winlator-VI-NVDA.apk Winlator-VI-NVDA.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Winlator — cải tiến cử chỉ, độ nhạy và phản hồi NVDA' --notes-file /tmp/preview-notes.md

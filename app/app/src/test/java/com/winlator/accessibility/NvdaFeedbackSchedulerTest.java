@@ -32,4 +32,34 @@ public class NvdaFeedbackSchedulerTest {
         queue.request("stale");queue.cancel();callbacks.get(0).run();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
         assertEquals(List.of("beforePause"),ids);
     }
+
+    @Test public void duplicateCompletionCannotReleaseTheNextInFlightRequest() {
+        List<String> ids=new ArrayList<>();List<Runnable> callbacks=new ArrayList<>();
+        NvdaFeedbackScheduler queue=new NvdaFeedbackScheduler(new Handler(Looper.getMainLooper()),(id,done)->{ids.add(id);callbacks.add(done);});
+        queue.request("one");shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        queue.request("two");callbacks.get(0).run();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        queue.request("three");callbacks.get(0).run();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertEquals(List.of("one","two"),ids);
+        callbacks.get(1).run();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        assertEquals(List.of("one","two","three"),ids);
+    }
+    @Test public void readerExceptionDoesNotPermanentlyBlockLaterFeedback() {
+        List<String> ids=new ArrayList<>();
+        NvdaFeedbackScheduler queue=new NvdaFeedbackScheduler(new Handler(Looper.getMainLooper()),(id,done)->{
+            ids.add(id);if(id.equals("failed"))throw new IllegalStateException("test failure");done.run();
+        });
+        queue.request("failed");shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        queue.request("next");shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        assertEquals(List.of("failed","next"),ids);
+    }
+    @Test public void duplicateRequestsAndLateCallbacksDoNotReplayObservations() {
+        List<String> ids=new ArrayList<>();List<Runnable> callbacks=new ArrayList<>();
+        NvdaFeedbackScheduler queue=new NvdaFeedbackScheduler(new Handler(Looper.getMainLooper()),(id,done)->{ids.add(id);callbacks.add(done);});
+        queue.request("old");queue.request("old");shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        queue.request("old");queue.cancel();queue.request("new");
+        callbacks.get(0).run();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        assertEquals(List.of("old","new"),ids);
+        queue.request("new");callbacks.get(1).run();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertEquals(List.of("old","new"),ids);
+    }
 }
