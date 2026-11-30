@@ -12,6 +12,7 @@ public class ALSAClientConnectionHandler implements ConnectionHandler {
 
     @Override
     public void handleNewConnection(ConnectedClient client) {
+        AudioDiagnosticState.recordAlsaConnection();
         client.setTag(new ALSAClient(options));
     }
 

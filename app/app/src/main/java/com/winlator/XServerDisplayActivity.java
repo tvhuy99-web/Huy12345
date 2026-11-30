@@ -585,6 +585,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
         environment.addComponent(new NetworkInfoUpdateComponent());
 
+        com.winlator.alsaserver.AudioDiagnosticState.recordConfig(audioDriver, audioDriverConfig != null ? audioDriverConfig.toString() : "", wincomponents);
         if (audioDriver.equals(AudioDrivers.ALSA)) {
             envVars.put("ANDROID_ALSA_SERVER", rootPath+UnixSocketConfig.ALSA_SERVER_PATH);
             envVars.put("ANDROID_ASERVER_USE_SHM", ALSAClient.USE_SHARED_MEMORY ? "true" : "false");

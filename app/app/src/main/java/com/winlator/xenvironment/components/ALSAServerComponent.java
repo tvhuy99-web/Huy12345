@@ -3,6 +3,7 @@ package com.winlator.xenvironment.components;
 import com.winlator.alsaserver.ALSAClient;
 import com.winlator.alsaserver.ALSAClientConnectionHandler;
 import com.winlator.alsaserver.ALSARequestHandler;
+import com.winlator.alsaserver.AudioDiagnosticState;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xconnector.XConnectorEpoll;
 import com.winlator.xenvironment.EnvironmentComponent;
@@ -24,6 +25,7 @@ public class ALSAServerComponent extends EnvironmentComponent {
         connector = new XConnectorEpoll(socketConfig, new ALSAClientConnectionHandler(options), new ALSARequestHandler());
         connector.setMultithreadedClients(true);
         connector.start();
+        AudioDiagnosticState.recordAlsaServerStarted();
     }
 
     @Override

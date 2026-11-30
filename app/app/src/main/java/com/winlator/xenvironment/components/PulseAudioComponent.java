@@ -28,6 +28,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
         synchronized (lock) {
             stop();
             pid = execPulseAudio();
+            com.winlator.alsaserver.AudioDiagnosticState.recordPulseAudioStarted(pid);
         }
     }
 
