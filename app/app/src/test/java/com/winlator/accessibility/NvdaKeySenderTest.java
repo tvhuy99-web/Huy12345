@@ -92,11 +92,21 @@ public class NvdaKeySenderTest {
     }
 
 
+    @Test public void coordinateKeyRemainsPressedForFortyMilliseconds() {
+        Output out=new Output();List<Integer> done=new ArrayList<>();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        assertTrue(sender.send(NvdaShortcut.parse("Z"),()->done.add(1)));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(39));
+        assertEquals(List.of("+KEY_Z"),out.events);assertTrue(out.held.contains(XKeycode.KEY_Z));assertTrue(done.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("+KEY_Z","-KEY_Z"),out.events);assertEquals(List.of(1),done);
+    }
+
     @Test public void fastPhysicalKeysRetainEveryPressAndReleaseInOrder() {
         Output out=new Output();List<Integer> completed=new ArrayList<>();
         NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
         for(int i=0;i<5;i++){final int index=i;assertTrue(sender.send(NvdaShortcut.parse("Right"),()->completed.add(index)));}
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertEquals(List.of(0,1,2,3,4),completed);
         assertEquals(10,out.events.size());
         for(int i=0;i<10;i++)assertEquals(i%2==0?"+KEY_RIGHT":"-KEY_RIGHT",out.events.get(i));

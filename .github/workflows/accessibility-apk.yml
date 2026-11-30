@@ -186,10 +186,10 @@ jobs:
           tests = sum(int(x.get('tests', 0)) for x in results)
           failures = sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in results)
           skipped = sum(int(x.get('skipped', 0)) for x in results)
-          required = {'NvdaGestureRecognizerTest': 58, 'NvdaAndroidSpeechLanguageTest': 2, 'NvdaFeedbackSchedulerTest': 7, 'NvdaGestureBindingsTest': 7, 'NvdaTouchDispatcherTest': 10,
+          required = {'NvdaGestureRecognizerTest': 58, 'NvdaAndroidSpeechLanguageTest': 2, 'NvdaKeySenderTest': 10, 'NvdaFeedbackSchedulerTest': 7, 'NvdaGestureBindingsTest': 7, 'NvdaTouchDispatcherTest': 10,
                       'NvdaGestureSensitivityControlsTest': 3}
           suites = {x.get('name', '').rsplit('.', 1)[-1]: int(x.get('tests', 0)) for x in results}
-          assert tests >= 178 and failures == 0 and skipped == 0, (tests, failures, skipped)
+          assert tests >= 179 and failures == 0 and skipped == 0, (tests, failures, skipped)
           for suite, minimum in required.items():
               assert suites.get(suite, 0) >= minimum, (suite, suites.get(suite, 0))
           print(f'{tests} automated tests passed; {failures} failures; {skipped} skipped')
@@ -245,7 +245,7 @@ jobs:
           sha256sum Winlator-VI-NVDA.apk > Winlator-VI-NVDA.apk.sha256
           tag="nvda-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           cat > /tmp/preview-notes.md <<'NOTES'
-          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Vuốt gấp khúc một ngón có dung sai theo độ dài. Chạm ba/bốn ngón bị Android hủy có thể khôi phục lệnh tùy chỉnh khi ngữ cảnh vẫn phù hợp; các lệnh có nguy cơ xóa dữ liệu cần bật tùy chọn riêng. Các chuỗi vuốt bị hủy vẫn bị loại. Đọc bổ sung khi mở mục ưu tiên tiêu điểm thật; giọng đọc theo thiết lập của người dùng, không tự chuyển Việt–Trung. Chưa xác nhận độ nhạy trên thiết bị thật.
+          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Vuốt gấp khúc một ngón có dung sai theo độ dài. Chạm ba/bốn ngón bị Android hủy có thể khôi phục lệnh tùy chỉnh khi ngữ cảnh vẫn phù hợp; các lệnh có nguy cơ xóa dữ liệu cần bật tùy chọn riêng. Các chuỗi vuốt bị hủy vẫn bị loại. Bỏ tự đọc tiêu điểm khi mở mục; lệnh game và phím tùy chỉnh dùng lời đọc tự nhiên, không tự đọc lại tiêu đề hay mục cũ. Giữ phím X trong 40 ms như bản trước. Giọng đọc theo thiết lập của người dùng, không tự chuyển Việt–Trung. Chưa xác nhận độ nhạy trên thiết bị thật.
 
           Bản 48 sửa phản hồi đọc sau thao tác: ưu tiên lời đọc tự nhiên của NVDA tại đúng tiêu điểm; đọc bổ sung chỉ lấy dòng hoặc ký tự hiện tại trong ô văn bản, không đọc lại cả tài liệu. Khôi phục thêm mẫu UTF-8 bị giải mã nhầm thành Windows-1252 đã có trong nhật ký; không đổi nội dung tệp hoặc bảng mã toàn môi trường.
 
