@@ -60,4 +60,20 @@ public class NvdaGestureBindingsTest {
             fail("Expected invalid JSON to throw");
         } catch(IllegalArgumentException expected) { }
     }
+
+    @Test public void cancelledTapRecoveryOnlyPermitsKnownNonKeyActions() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        assertTrue(b.safeCancelledTap(3,"tap"));
+        assertTrue(b.safeCancelledTap(3,"double"));
+        assertFalse(b.safeCancelledTap(4,"tap"));
+        assertFalse(b.safeCancelledTap(2,"tap"));
+        for(String action:new String[]{"key:Ctrl+Delete","key:Ctrl+Enter","key:Ctrl+Tab","enter","delete","close_window","exit","object_activate","restart"}) {
+            b.set("3:tap",action);
+            assertFalse(action,b.safeCancelledTap(3,"tap"));
+            assertEquals(action,b.action("3:tap"));
+        }
+        b.set("4:triple","focus");
+        assertTrue(b.safeCancelledTap(4,"triple"));
+        assertFalse(b.safeCancelledTap(4,"hold"));
+    }
 }

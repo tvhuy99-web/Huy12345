@@ -45,6 +45,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         this.activity=activity;this.nvda=nvda;
         gestures=new NvdaGestureRecognizer(main,activity.getResources().getDisplayMetrics().density,this::gesture);
         gestures.setTapWaitPolicy(this::shouldWaitForMultiTap);
+        gestures.setCancelledTapPolicy(this::allowCancelledTap);
         windowTouch=new NvdaWindowTouchInterceptor(activity.getWindow());
         touchInput=new NvdaTouchDispatcher(gestures,windowTouch::request);
         surface=new Surface();surface.setVisibility(View.GONE);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -181,6 +182,15 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(mode!=Mode.NORMAL)return true;
         syncBindings();
         return bindings.needsMultiTapWait(fingers);
+    }
+    private boolean allowCancelledTap(int fingers,String kind) {
+        if(!isEnabled()||!activity.hasWindowFocus()||activity.isFinishing()||mode!=Mode.NORMAL||modifiers.isHeld())return false;
+        syncBindings();
+        // An Android CANCEL cannot prove intent. Only known non-key,
+        // non-destructive actions may be recovered automatically.
+        boolean allowed=bindings.safeCancelledTap(fingers,kind);
+        if(!allowed)rescue("Android đã hủy chạm "+fingers+" ngón. Không gửi phím để tránh thao tác nhầm.");
+        return allowed;
     }
     private void gesture(int fingers,String kind) {
         if(!isEnabled())return;

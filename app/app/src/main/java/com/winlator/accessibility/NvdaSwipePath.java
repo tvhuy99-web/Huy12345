@@ -40,10 +40,15 @@ final class NvdaSwipePath {
         }
     }
 
-    private boolean fitsLeg(int from, int to, String direction, float distance) {
+    private boolean fitsLeg(int from, int to, String direction, float distance, boolean turn) {
         float[] start = points.get(from), end = points.get(to);
         float dx = end[0]-start[0], dy = end[1]-start[1];
         float length = (float)Math.hypot(dx,dy);
+        // A long rounded one-finger corner needs proportionally more room
+        // than a short stroke. Retain the stricter two-finger agreement and
+        // straight-stroke checks; do not accept a third substantial reversal.
+        float deviation=distance*.65f;
+        if(turn && start.length==2) deviation=Math.max(deviation,length*.28f);
         float peak = 0;
         for (int i=from+1; i<=to; i++) {
             float[] p = points.get(i);
@@ -51,7 +56,7 @@ final class NvdaSwipePath {
             float progress = along(direction,x,y);
             // Allow finger wobble and rounded corners, but reject a real extra leg.
             if (peak-progress > distance*.55f || progress < -distance*.55f
-                    || Math.abs(dx*y-dy*x)/length > distance*.65f) return false;
+                    || Math.abs(dx*y-dy*x)/length > deviation) return false;
             peak = Math.max(peak,progress);
         }
         if (start.length == 6) {
@@ -76,6 +81,20 @@ final class NvdaSwipePath {
         return true;
     }
 
+    /** Bounded relative stroke shape, never screen coordinates or input text. */
+    String relativeShape(float density) {
+        if(points.isEmpty())return "empty";
+        int last=points.size()-1, samples=Math.min(12,points.size());
+        float[] start=points.get(0);
+        StringBuilder out=new StringBuilder("samples=").append(points.size()).append("; relativeDp=");
+        for(int i=0;i<samples;i++) {
+            float[] point=points.get(samples==1?0:i*last/(samples-1));
+            if(i>0)out.append('>');
+            out.append(Math.round((point[0]-start[0])/density)).append(',').append(Math.round((point[1]-start[1])/density));
+        }
+        return out.toString();
+    }
+
     String resolve(float distance, float axisRatio) {
         if (overflow || points.size()<2) return null;
         int last = points.size()-1;
@@ -91,14 +110,14 @@ final class NvdaSwipePath {
             float bx=end[0]-pivot[0], by=end[1]-pivot[1];
             String first=cardinal(ax,ay,legMin,axisRatio), second=cardinal(bx,by,legMin,axisRatio);
             if (first==null || second==null || first.equals(second)) continue;
-            float candidate = Math.min(along(first,ax,ay),along(second,bx,by));
-            if (candidate>score && fitsLeg(0,i,first,distance) && fitsLeg(i,last,second,distance)) {
+            float candidate = (float)Math.min(Math.hypot(ax,ay),Math.hypot(bx,by));
+            if (candidate>score && fitsLeg(0,i,first,distance,true) && fitsLeg(i,last,second,distance,true)) {
                 score=candidate;
                 best=first+"_"+second;
             }
         }
         if (best!=null) return best;
         String straight=cardinal(end[0]-start[0],end[1]-start[1],distance,axisRatio);
-        return straight!=null && fitsLeg(0,last,straight,distance) ? straight : null;
+        return straight!=null && fitsLeg(0,last,straight,distance,false) ? straight : null;
     }
 }

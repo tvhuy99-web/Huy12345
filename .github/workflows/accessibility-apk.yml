@@ -135,10 +135,10 @@ jobs:
           tests = sum(int(x.get('tests', 0)) for x in results)
           failures = sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in results)
           skipped = sum(int(x.get('skipped', 0)) for x in results)
-          required = {'NvdaGestureRecognizerTest': 48, 'NvdaFeedbackSchedulerTest': 7,
+          required = {'NvdaGestureRecognizerTest': 55, 'NvdaFeedbackSchedulerTest': 7, 'NvdaGestureBindingsTest': 7,
                       'NvdaGestureSensitivityControlsTest': 2}
           suites = {x.get('name', '').rsplit('.', 1)[-1]: int(x.get('tests', 0)) for x in results}
-          assert tests >= 163 and failures == 0 and skipped == 0, (tests, failures, skipped)
+          assert tests >= 171 and failures == 0 and skipped == 0, (tests, failures, skipped)
           for suite, minimum in required.items():
               assert suites.get(suite, 0) >= minimum, (suite, suites.get(suite, 0))
           print(f'{tests} automated tests passed; {failures} failures; {skipped} skipped')
@@ -191,7 +191,7 @@ jobs:
           sha256sum Winlator-VI-NVDA.apk > Winlator-VI-NVDA.apk.sha256
           tag="nvda-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           cat > /tmp/preview-notes.md <<'NOTES'
-          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Android CANCEL vẫn được loại bỏ an toàn; chưa xác nhận độ nhạy trên thiết bị thật.
+          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Vuốt gấp khúc một ngón có dung sai theo độ dài. Chạm ba/bốn ngón bị Android hủy chỉ khôi phục cho lệnh đọc hoặc bảng điều khiển an toàn, không gửi phím tùy chỉnh; các chuỗi vuốt bị hủy vẫn bị loại. Chưa xác nhận độ nhạy trên thiết bị thật.
 
           Bản 48 sửa phản hồi đọc sau thao tác: ưu tiên lời đọc tự nhiên của NVDA tại đúng tiêu điểm; đọc bổ sung chỉ lấy dòng hoặc ký tự hiện tại trong ô văn bản, không đọc lại cả tài liệu. Khôi phục thêm mẫu UTF-8 bị giải mã nhầm thành Windows-1252 đã có trong nhật ký; không đổi nội dung tệp hoặc bảng mã toàn môi trường.
 

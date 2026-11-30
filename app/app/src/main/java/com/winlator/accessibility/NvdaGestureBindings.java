@@ -57,6 +57,16 @@ public final class NvdaGestureBindings {
         catch(Exception e) {throw new IllegalArgumentException("Invalid JSON",e);}
     }
     public String action(String id) {return overrides.containsKey(id)?overrides.get(id):DEFAULTS.getOrDefault(id,"none");}
+    /** Recovered contacts may read or open local panels, never inject a key. */
+    boolean safeCancelledTap(int fingers,String kind) {
+        if(fingers<3||fingers>4||!Arrays.asList("tap","double","triple").contains(kind))return false;
+        switch(action(id(fingers,kind))) {
+            case "menu":case "focus":case "window":case "repeat_last":case "read_all":
+            case "silence":case "help":case "function_keys":case "digit_keys":case "keyboard":
+                return true;
+            default:return false;
+        }
+    }
     public boolean needsMultiTapWait(int fingers) {
         if(!"none".equals(action(id(fingers,"double"))))return true;
         if(!"none".equals(action(id(fingers,"triple"))))return true;
