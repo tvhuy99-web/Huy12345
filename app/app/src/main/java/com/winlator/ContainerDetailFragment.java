@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -167,6 +168,9 @@ public class ContainerDetailFragment extends Fragment {
         final Spinner sWineLocale = view.findViewById(R.id.SWineLocale);
         sWineLocale.setSelection(LocaleHelper.getContainerLocaleIndex(isEditMode() ? container.getLCAll() : ""));
 
+        final CheckBox cbSkipGraphicsRendering = view.findViewById(R.id.CBSkipGraphicsRendering);
+        cbSkipGraphicsRendering.setChecked(!isEditMode() || container.isSkipGraphicsRendering());
+
         final Spinner sBox64Preset = view.findViewById(R.id.SBox64Preset);
         Box64PresetManager.loadSpinner(sBox64Preset, isEditMode() ? container.getBox64Preset() : preferences.getString("box64_preset", Box64Preset.DEFAULT));
 
@@ -205,6 +209,7 @@ public class ContainerDetailFragment extends Fragment {
                 String box64Preset = Box64PresetManager.getSpinnerSelectedId(sBox64Preset);
                 String desktopTheme = getDesktopTheme(view);
                 String lcAll = LocaleHelper.getContainerLocaleByIndex(sWineLocale.getSelectedItemPosition());
+                boolean skipGraphicsRendering = cbSkipGraphicsRendering.isChecked();
 
                 if (isEditMode()) {
                     container.setName(name);
@@ -225,6 +230,7 @@ public class ContainerDetailFragment extends Fragment {
                     container.setBox64Preset(box64Preset);
                     container.setDesktopTheme(desktopTheme);
                     container.setLCAll(lcAll);
+                    container.setSkipGraphicsRendering(skipGraphicsRendering);
                     container.saveData();
 
                     saveWineRegistryKeys(view);
@@ -254,6 +260,7 @@ public class ContainerDetailFragment extends Fragment {
                     data.put("box64Preset", box64Preset);
                     data.put("desktopTheme", desktopTheme);
                     if (!lcAll.isEmpty()) data.put("lcAll", lcAll);
+                    data.put("skipGraphicsRendering", skipGraphicsRendering);
 
                     if (wineInfos.size() > 1) {
                         data.put("wineVersion", wineInfos.get(sWineVersion.getSelectedItemPosition()).identifier());

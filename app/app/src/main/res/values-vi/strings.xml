@@ -57,6 +57,7 @@
     <string name="disabled">Đã tắt</string>
     <string name="container">Môi trường</string>
     <string name="screen_size">Kích thước màn hình</string>
+    <string name="skip_graphics_rendering">Tắt hiển thị hình ảnh (Tối ưu hiệu năng)</string>
     <string name="new_environment_variable">Biến môi trường mới</string>
     <string name="environment_variables">Biến môi trường</string>
     <string name="value">Giá trị</string>

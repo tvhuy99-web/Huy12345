@@ -153,6 +153,28 @@ public abstract class WineUtils {
         }
     }
 
+    public static void applyVisualPerformanceTweaks(Container container, boolean skipGraphicsRendering) {
+        if (container == null) return;
+        File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
+        if (!userRegFile.isFile()) return;
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+            if (skipGraphicsRendering) {
+                registryEditor.setStringValue("Control Panel\\Desktop", "MenuShowDelay", "0");
+                registryEditor.setStringValue("Control Panel\\Desktop", "DragFullWindows", "0");
+                registryEditor.setStringValue("Control Panel\\Desktop", "FontSmoothing", "0");
+                registryEditor.setDwordValue("Control Panel\\Desktop", "FontSmoothingType", 0);
+                registryEditor.setStringValue("Control Panel\\Desktop\\WindowMetrics", "MinAnimate", "0");
+            }
+            else {
+                registryEditor.setStringValue("Control Panel\\Desktop", "MenuShowDelay", "400");
+                registryEditor.setStringValue("Control Panel\\Desktop", "DragFullWindows", "1");
+                registryEditor.setStringValue("Control Panel\\Desktop", "FontSmoothing", "2");
+                registryEditor.setDwordValue("Control Panel\\Desktop", "FontSmoothingType", 2);
+                registryEditor.setStringValue("Control Panel\\Desktop\\WindowMetrics", "MinAnimate", "1");
+            }
+        }
+    }
+
     public static void changeBrowsersRegistryKey(Container container, boolean useAndroidBrowser) {
         File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
 

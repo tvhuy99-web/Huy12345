@@ -57,6 +57,7 @@
     <string name="disabled">Disabled</string>
     <string name="container">Container</string>
     <string name="screen_size">Screen Size</string>
+    <string name="skip_graphics_rendering">Skip graphics rendering (Performance mode)</string>
     <string name="new_environment_variable">New Environment Variable</string>
     <string name="environment_variables">Environment Variables</string>
     <string name="value">Value</string>

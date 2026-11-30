@@ -48,6 +48,7 @@ public class Container {
     private String desktopTheme = WineThemeManager.DEFAULT_DESKTOP_THEME;
     private String box64Preset = Box64Preset.DEFAULT;
     private String lcAll = "";
+    private boolean skipGraphicsRendering = true;
     private File rootDir;
     private JSONObject extraData;
 
@@ -206,6 +207,14 @@ public class Container {
         return parsed.has("LC_ALL") ? parsed.get("LC_ALL") : "";
     }
 
+    public boolean isSkipGraphicsRendering() {
+        return skipGraphicsRendering;
+    }
+
+    public void setSkipGraphicsRendering(boolean skipGraphicsRendering) {
+        this.skipGraphicsRendering = skipGraphicsRendering;
+    }
+
     public File getRootDir() {
         return rootDir;
     }
@@ -319,6 +328,7 @@ public class Container {
             data.put("box64Preset", box64Preset);
             data.put("desktopTheme", desktopTheme);
             if (lcAll != null && !lcAll.isEmpty()) data.put("lcAll", lcAll);
+            data.put("skipGraphicsRendering", skipGraphicsRendering);
             data.put("extraData", extraData);
 
             if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
@@ -403,6 +413,9 @@ public class Container {
                     break;
                 case "lcAll" :
                     setLCAll(data.getString(key));
+                    break;
+                case "skipGraphicsRendering" :
+                    setSkipGraphicsRendering(data.getBoolean(key));
                     break;
             }
         }

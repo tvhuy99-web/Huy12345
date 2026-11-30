@@ -26,6 +26,15 @@
                 android:inputType="textCapSentences"
                 android:hint="@string/name" />
 
+            <CheckBox
+                android:id="@+id/CBSkipGraphicsRendering"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="4dp"
+                android:text="@string/skip_graphics_rendering"
+                android:checked="true" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
