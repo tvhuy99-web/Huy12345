@@ -133,13 +133,55 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
                 data=json.loads((config/'winlator-test-observed.json').read_text())
                 return data if data.get('id')==request['id'] else None
             return wait(result)
-        wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
-        assert fixture.poll() is None,'System close bypassed the save/confirmation dialog'
+        def focus_confirmation():
+            # Win32 foreground can change before Xvfb has delivered keyboard
+            # focus to the new modal. Synchronize the actual X target before
+            # replaying the physical key, as for the editor fixture above.
+            wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
+            def visible_modal():
+                found=subprocess.run(['xdotool','search','--onlyvisible','--name','^NVDA close confirmation
+        print('PASS: real multiline Edit reads the caret line; Alt+F4 keeps the confirmation dialog and Cancel retains the document',flush=True)
+        (base/'touch-fixture.json').unlink(missing_ok=True)
+        custom_start=len(log.read_text(errors='replace'))
+        fixture=subprocess.Popen([wine,str(Path(__file__).with_name('touch-fixture.exe')),'custom'],env=env,stdout=output,stderr=output)
+        wait(lambda:snapshot()['focus']==0)
+        windows=subprocess.check_output(['xdotool','search','--onlyvisible','--name','^ÓïÒô¿âÅäÖÃ$'],env=env,text=True).splitlines()
+        assert windows,'No X window for the custom root-focus fixture'
+        subprocess.run(['xdotool','windowfocus','--sync',windows[-1]],env=env,stdout=output,stderr=output,timeout=5,check=True)
+        # Each fixture starts with no held synthetic keys from the preceding Alt+F4 test.
+        for modifier in ('Control_L','Control_R','Alt_L','Alt_R','Shift_L','Shift_R','Super_L','Super_R'):
+            subprocess.run(['xdotool','keyup',modifier],env=env,stdout=output,stderr=output,timeout=5,check=True)
+        # This fixture intentionally ignores Tab, like the root-only-focus symptom in the phone log.
+        physical('tab');wait(lambda:snapshot()['lastKey']==9);assert snapshot()['focus']==0,snapshot()
+        command('inspect_controls');command('object_activate');wait(lambda:snapshot()['focus']==101)
+        physical('down');wait(lambda:snapshot()['selected']==1)
+        command('object_next')
+        activated=snapshot()['activated'];command('object_activate');wait(lambda:snapshot()['activated']==activated+1)
+        command('focus')
+        wait(lambda:'语音库配置' in log.read_text(errors='replace')[custom_start:])
+        command('close_window');wait(lambda:fixture.poll() is not None)
+        print('PASS: WTWindow root-only focus ignores Tab but real controls remain reviewable/activatable; known broken Chinese title is recovered',flush=True)
+    finally:
+        print('Shortcut final state: '+str(snapshot()),flush=True)
+        print('Shortcut blocked injection attempts: '+(attempts.read_text() if attempts.exists() else 'none'),flush=True)
+        (config/'winlator-test-block-injection').unlink(missing_ok=True)
+        fixture.terminate()
+        try:fixture.wait(timeout=5)
+        except subprocess.TimeoutExpired:fixture.kill()
+],
+                                     env=env,text=True,capture_output=True,timeout=5)
+                return found.stdout.splitlines() if found.returncode==0 else None
+            modal=wait(visible_modal)[-1]
+            subprocess.run(['xdotool','windowfocus','--sync',modal],env=env,stdout=output,stderr=output,timeout=5,check=True)
+            wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
+            assert fixture.poll() is None,'System close bypassed the save/confirmation dialog'
+
+        focus_confirmation()
         physical('escape')
         wait(lambda:confirmation().get('foregroundClass')=='NvdaTouchFixture')
         assert fixture.poll() is None,'Cancel should retain the original document window'
-        fast_command('alt+f4')
-        wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
+        reply=fast_command('alt+f4');assert reply['effect']=='pending',reply
+        focus_confirmation()
         physical('enter');wait(lambda:fixture.poll() is not None)
         print('PASS: real multiline Edit reads the caret line; Alt+F4 keeps the confirmation dialog and Cancel retains the document',flush=True)
         (base/'touch-fixture.json').unlink(missing_ok=True)
