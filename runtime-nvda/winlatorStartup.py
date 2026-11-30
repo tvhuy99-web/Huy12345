@@ -522,6 +522,80 @@ def native_edit_text(hwnd, action=None):
     return (text or 'Dòng trống') + ('. Ô nhập liệu.' if action is None else '')
 
 
+def game_list_sample(identity):
+    """Read the real game list/speech surface, without moving focus or reading edit values.
+    This is a bounded, Win32-only observation; safe to call on the key mailbox thread.
+    None means no trustworthy sample, not an empty list.
+    """
+    root, pid, focus = identity
+    if not root or not focus or pid == os.getpid():
+        return None
+    kind = ctypes.create_unicode_buffer(256)
+    USER32.GetClassNameW(root, kind, len(kind))
+    if kind.value != 'WTWindow':
+        return None
+    USER32.GetClassNameW(focus, kind, len(kind))
+    if control_family(kind.value) != 'listbox':
+        return None
+    if USER32.GetAncestor(focus, 2) != root or not USER32.IsWindowVisible(focus):
+        return None
+    style = USER32.GetWindowLongW(focus, -16)
+    # Owner-drawn lists without strings return item data, not text.
+    if style & 0x2000 or (style & 0x30 and not style & 0x40):
+        return None
+    count = _message(focus, 0x18B, timeout=25)  # LB_GETCOUNT
+    index = _message(focus, 0x188, timeout=25)  # LB_GETCURSEL
+    if count < 0 or index >= count:
+        return None
+    item = None
+    if index >= 0 or (index == -1 and count == 1):
+        # An unselected one-row speech surface has exactly one possible
+        # payload. It is NOT a selected first item. Only a real change in
+        # that payload after a key may be announced.
+        row = index if index >= 0 else 0
+        length = _message(focus, 0x18A, row, timeout=25)
+        if not 0 <= length <= 2048:
+            return None
+        # LB_GETTEXT has no capacity parameter; allow substantial headroom
+        # instead of a length-sized allocation that races changing content.
+        value = ctypes.create_unicode_buffer(32769)
+        copied = _message(focus, 0x189, row, ctypes.addressof(value), timeout=25)
+        if not 0 <= copied <= 2048:
+            return None
+        if _message(focus, 0x188, timeout=25) != index:
+            return None
+        item = (index, recover_legacy_text(value.value).strip())
+    snapshot = native_window_snapshot()
+    if snapshot['hwnd'] != root or snapshot['kind'] != 'WTWindow' or native_focus_identity() != identity:
+        return None
+    # Only actual static labels; never combine a window title with old text.
+    labels = {c['hwnd']: recover_legacy_text(c['text']).strip()
+              for c in snapshot['controls'] if c['family'] == 'static'}
+    return dict(identity=identity, count=count, item=item, labels=labels,
+                title=recover_legacy_text(snapshot.get('title', '')).strip())
+
+
+def game_content_change(before, after):
+    """Return only newly observed content, never a guessed first selection."""
+    if before is None or after is None or before['identity'] != after['identity']:
+        return None
+    def useful(text):
+        value = text.strip(' .。').casefold()
+        title = after['title'].strip(' .。').casefold()
+        if not value or value in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
+            return False
+        # Ignore a title and title+version banner.
+        return not (title and (value == title or re.fullmatch(re.escape(title)+r'\s*[v版本]?\s*\d+(?:\.\d+)*', value)))
+    item = after['item']
+    if item is not None and item != before['item'] and useful(item[1]):
+        return item[1]
+    # Existing visible label changed; don't substitute a new window title,
+    # a collection of unrelated controls or an ambiguous set of changes.
+    changed = [value for hwnd, value in after['labels'].items()
+               if hwnd in before['labels'] and before['labels'][hwnd] != value and useful(value)]
+    return changed[0] if len(changed) == 1 else None
+
+
 def native_focus_text(edit_action=None):
     """Real Win32 selection when Wine MSAA events/roles are incomplete. Bounded calls only."""
     menu = native_menu_text()
@@ -1191,10 +1265,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _remember_external_key(self, request):
         focus = native_focus_identity()
+        sample = None
+        try:
+            if not self._protected_focus():
+                sample = game_list_sample(focus)
+        except Exception as error:
+            self._trace_error('feedback.baseline.error', error, trigger=request['id'])
         with self._requestLock:
             self._externalKeys.append(dict(id=request['id'], started=time.monotonic(),
-                                          shortcut=request.get('text', ''), focus=focus,
+                                          shortcut=request.get('text', ''), focus=focus, gameSample=sample,
                                           keyChannel=bool(request.get('_keyChannel'))))
+        if sample is not None:
+            self._trace('feedback.baseline', 'trigger=' + request['id'] + '; count=' + str(sample['count'])
+                        + '; selected=' + str(sample['item'][0] if sample['item'] else -1)
+                        + '; labels=' + str(len(sample['labels'])))
 
     def _control_message(self, text):
         self._controlSpeech += 1
@@ -1243,6 +1327,56 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 # Do not include exception text: file paths can contain private user content.
                 pass
 
+    def _game_observation_current(self, key, serial):
+        if self._closed or serial != self._feedbackSerial or native_focus_identity() != key['focus']:
+            return False
+        with self._requestLock:
+            return bool(self._externalKeys and self._externalKeys[-1]['id'] == key['id']
+                        and (not key.get('keyChannel') or self._latestKeyId == key['id']))
+
+    def _game_list_feedback(self, key, serial, retry=False):
+        trigger = key['id']
+        if not self._game_observation_current(key, serial):
+            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed')
+            return
+        if self._protected_focus():
+            return
+        try:
+            sample = game_list_sample(key['focus'])
+            text = game_content_change(key['gameSample'], sample)
+            if not self._game_observation_current(key, serial):
+                return
+            if sample is None:
+                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-sample-unavailable')
+                return
+            # The natural speech may arrive before or during observation.
+            # Do not cancel it. Role-only announcements are not content.
+            if (self._lastNaturalSpeech > key['started'] and self._naturalSpeechFocus == key['focus']
+                    and self._lastSpeech == self._lastNaturalSpeech):
+                natural = self._speechText.strip(' .。').casefold()
+                title = sample['title'].strip(' .。').casefold()
+                if title and natural.startswith(title):
+                    natural = natural[len(title):].strip(' .。')
+                if natural and natural not in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
+                    self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-natural-content')
+                    return
+            if text:
+                self._bridgeSpeech += 1
+                try:
+                    ui.message(text)  # append; never cancel game speech
+                finally:
+                    self._bridgeSpeech -= 1
+                self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; retry=' + str(retry))
+            elif not retry:
+                # At most one delayed check, only for this specific key.
+                # No timer on entry/focus/heartbeat, no key replay.
+                wx.CallLater(150, self._game_list_feedback, key, serial, True)
+                self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
+            else:
+                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-content-unchanged')
+        except Exception as error:
+            self._trace_error('feedback.error', error, trigger=trigger)
+
     def _external_feedback(self, trigger, serial, require_key=False):
         if self._closed:
             return
@@ -1266,8 +1400,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._observedExternalKeys.append(trigger)
         natural_start = key['started'] if key else started
         try:
-            # Custom shortcuts may speak independently of accessibility focus.
-            # Never replace their response with a synthetic focus read.
+            # For the game's list/speech surface compare actual before/after
+            # content, including custom keys. Do not synthesize a focus read.
+            if key and key.get('gameSample') is not None:
+                self._game_list_feedback(key, serial)
+                return
             edit_action = shortcut_action(key['shortcut']) if key else None
             if key and edit_action is None:
                 self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=custom-key-natural-only')
@@ -1276,7 +1413,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             # WTWindow often exposes a speech surface, not a reliable new
             # selection. Preserve natural speech instead of reading stale rows.
             if key and snapshot.get('kind') == 'WTWindow' and not snapshot['dialog']:
-                self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=game-natural-only')
+                self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=game-no-safe-baseline')
                 return
             signature = (snapshot['hwnd'], native_window_text(snapshot)) if snapshot['dialog'] else None
             announced = False

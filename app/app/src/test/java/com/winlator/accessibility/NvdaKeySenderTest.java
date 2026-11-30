@@ -46,6 +46,8 @@ public class NvdaKeySenderTest {
         Keyboard keyboard=Keyboard.createKeyboard(null);
         int[] all=keyboard.getKeysyms(8,248);assertEquals(496,all.length);
         assertArrayEquals(new int[]{99,67},keyboard.getKeysyms(Byte.toUnsignedInt(XKeycode.KEY_C.id),1));
+        assertEquals(52,Byte.toUnsignedInt(XKeycode.KEY_Z.id));
+        assertArrayEquals(new int[]{122,90},keyboard.getKeysyms(Byte.toUnsignedInt(XKeycode.KEY_Z.id),1));
         assertArrayEquals(new int[]{65515,0},keyboard.getKeysyms(Byte.toUnsignedInt(XKeycode.KEY_SUPER_L.id),1));
         keyboard.setKeysyms((byte)255,1234,5678);
         assertArrayEquals(new int[]{1234,5678},keyboard.getKeysyms(255,1));

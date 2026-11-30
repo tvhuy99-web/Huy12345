@@ -24,14 +24,19 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
-namespace = dict(time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt'}]
+namespace = dict(game_list_sample=lambda identity:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'game_content_change', 'game_list_sample'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
 class DiagnosticTests(unittest.TestCase):
+    def setUp(self):
+        old=namespace['game_list_sample']
+        self.addCleanup(lambda:namespace.__setitem__('game_list_sample',old))
+        namespace['game_list_sample']=lambda identity:None
+
     def subject(self):
         obj = namespace['Trace']()
         obj._diagnosticEvents = deque(); obj._diagnosticCharacters = 0
@@ -654,6 +659,91 @@ class DiagnosticTests(unittest.TestCase):
         self.assertFalse(names.intersection({'_observe_entry_focus','_entry_focus_feedback','_game_fallback_text'}))
         heartbeat=next(node for node in plugin.body if isinstance(node,ast.FunctionDef) and node.name=='_heartbeat')
         self.assertFalse(any(isinstance(node,ast.Attribute) and node.attr in ('_focus','_external_feedback','_observe_entry_focus') for node in ast.walk(heartbeat)))
+
+    def sample(self, item=(0,'Old item'), labels=None, identity=(77,123,88), count=1):
+        return dict(identity=identity, count=count, item=item,
+                    labels={91:'长生界6.02'} if labels is None else labels, title='长生界')
+
+    def game_change_subject(self, before, after, key='z'):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['game_list_sample']=lambda identity:before
+        obj._remember_external_key(dict(id='game-key',text=key))
+        namespace['game_list_sample']=lambda identity:after
+        return obj,spoken,cancelled,scheduled
+
+    def test_selected_game_item_changed_reads_new_content_without_cancel(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),self.sample((1,'读取游戏'),count=2),'down')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['读取游戏'])
+        self.assertEqual((cancelled,scheduled),([],[]))
+
+    def test_z_can_read_changed_unselected_single_row_without_calling_it_first_item(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample((-1,'Old location')),self.sample((-1,'坐标 x6 y1 z0')))
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['坐标 x6 y1 z0'])
+        self.assertEqual(cancelled,[])
+
+    def test_z_can_read_one_changed_static_label_not_title(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(
+            self.sample(None,{91:'长生界6.02',92:'old'}),self.sample(None,{91:'长生界6.02',92:'坐标 x6 y1 z0'}))
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['坐标 x6 y1 z0'])
+        self.assertEqual(cancelled,[])
+
+    def test_no_changed_content_means_no_old_menu_or_title_and_one_retry(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'enter')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
+        delay,func,args=scheduled.pop()
+        self.assertEqual(delay,150);func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+        self.assertIn('game-content-unchanged',obj._diagnosticEvents[-1]['details'])
+
+    def test_late_changed_row_reads_once_without_replaying_key(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+        obj._external_feedback('game-key',0)
+        namespace['game_list_sample']=lambda identity:self.sample((0,'New item'))
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))
+
+    def test_late_natural_speech_takes_priority_over_changed_row(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+        obj._external_feedback('game-key',0)
+        obj._spoke(['New item'])
+        namespace['game_list_sample']=lambda identity:self.sample((0,'New item'))
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+
+    def test_generic_role_does_not_prevent_reading_changed_row(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),self.sample((1,'读取游戏'),count=2),'down')
+        obj._spoke(['danh sách'])
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['读取游戏'])
+
+    def test_game_observation_cannot_survive_new_key_or_changed_focus(self):
+        for change in ('key','focus','serial'):
+            before=self.sample()
+            obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+            obj._external_feedback('game-key',0)
+            if change=='key':obj._remember_external_key(dict(id='new',text='right'))
+            elif change=='focus':namespace['native_focus_identity']=lambda:(99,123,100)
+            else:obj._feedbackSerial+=1
+            namespace['game_list_sample']=lambda identity:self.fail('Superseded observation must not query list')
+            delay,func,args=scheduled.pop();func(*args)
+            self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+
+    def test_game_content_change_rejects_banner_empty_and_ambiguous_labels(self):
+        change=namespace['game_content_change']
+        before=self.sample(None,{91:'old',92:'old2'},count=0)
+        self.assertIsNone(change(before,self.sample(None,{91:'长生界6.02',92:'old2'},count=0)))
+        self.assertIsNone(change(before,self.sample(None,{91:'new',92:'new2'},count=0)))
+        self.assertIsNone(change(before,self.sample(None,{93:'new window label'},count=0)))
+        self.assertIsNone(change(None,self.sample()))
+        self.assertIsNone(change(before,self.sample((0,'New'),identity=(99,123,100))))
+        self.assertIsNone(change(before,self.sample((-1,'Danh sách. Chưa chọn mục nào.'))))
 
 if __name__ == '__main__':
     unittest.main()
