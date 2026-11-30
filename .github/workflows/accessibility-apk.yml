@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 70
     env:
       WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/.preview-signing/debug.keystore
+      WINLATOR_ROBOLECTRIC_SDK_DIR: ${{ github.workspace }}/.ci-robolectric-sdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -137,6 +138,23 @@ jobs:
           # This workflow runs on trusted pushes/dispatches, not pull requests.
           # Allow the preview branch to retain downloaded dependencies.
           cache-read-only: false
+      - name: Restore predownloaded Robolectric SDKs
+        id: robolectric-sdk
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.WINLATOR_ROBOLECTRIC_SDK_DIR }}
+          key: robolectric-sdk-v1-${{ runner.os }}-4.14.1-api28-api35-i7
+      - name: Prepare and verify Robolectric Android SDK jars
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          bash .github/scripts/prepare-robolectric-sdk.sh
+      - name: Cache verified Robolectric SDKs before running tests
+        if: steps.robolectric-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.WINLATOR_ROBOLECTRIC_SDK_DIR }}
+          key: ${{ steps.robolectric-sdk.outputs.cache-primary-key }}
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
