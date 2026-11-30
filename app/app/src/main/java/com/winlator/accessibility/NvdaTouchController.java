@@ -221,7 +221,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         String shortcut=NvdaGestureBindings.shortcutFor(action);
         if(shortcut!=null) {key(shortcut,manual);return;}
         switch(action) {
-            case "none":return;
+            case "none":announce(activity.getString(R.string.nvda_gesture_no_command),manual);return;
             case "menu":openMenu("phép gán "+currentGesture);return;
             case "cancel_modifiers":modifiers.clear();announce(activity.getString(R.string.nvda_modifiers_cleared),manual);return;
             case "keyboard":mode=Mode.KEYBOARD;group=character=0;surface.invalidate();speakCharacter();return;

@@ -136,4 +136,5 @@
     <string name="nvda_swipe_angle_flexible">Linh hoạt</string>
     <string name="nvda_swipe_reset">Khôi phục độ nhạy mặc định</string>
     <string name="nvda_swipe_reset_done">Đã khôi phục độ nhạy cử chỉ</string>
+    <string name="nvda_gesture_no_command">Chưa có lệnh.</string>
 </resources>

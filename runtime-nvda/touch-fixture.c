@@ -25,49 +25,54 @@ static void snapshot(HWND window) {
     MoveFileExW(L"C:\\winlator-nvda\\touch-fixture.json.tmp",L"C:\\winlator-nvda\\touch-fixture.json",MOVEFILE_REPLACE_EXISTING);
     (void)window;
 }
-/* Use a real Win32 modal dialog with explicit results for the editor close
- * contract. The separate audit question still exercises native MessageBoxW.
- * A dialog creation failure must never be interpreted as permission to close. */
-static INT_PTR CALLBACK close_dialog_proc(HWND dialog,UINT msg,WPARAM wp,LPARAM lp) {
-    (void)lp;
-    if(msg==WM_INITDIALOG) {
+/* Real owned Win32 confirmation window, with the owner disabled while open.
+ * Avoid Wine's intermittently crashing indirect-dialog teardown in this test
+ * fixture. Actual system MessageBox/file dialogs are still exercised by audit. */
+static int modal_result;
+static LRESULT CALLBACK close_dialog_proc(HWND dialog,UINT msg,WPARAM wp,LPARAM lp) {
+    if(msg==WM_CREATE) {
+        HINSTANCE instance=((LPCREATESTRUCTW)lp)->hInstance;
         RECT rect; GetClientRect(dialog,&rect);
-        HINSTANCE instance=(HINSTANCE)GetWindowLongPtrW(dialog,GWLP_HINSTANCE);
         HWND label=CreateWindowW(L"Static",L"Keep this unsaved test document?",
             WS_CHILD|WS_VISIBLE,12,12,rect.right-24,40,dialog,NULL,instance,NULL);
         HWND ok=CreateWindowW(L"Button",L"OK",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
             rect.right-184,rect.bottom-36,80,26,dialog,(HMENU)(INT_PTR)IDOK,instance,NULL);
         HWND cancel=CreateWindowW(L"Button",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
             rect.right-92,rect.bottom-36,80,26,dialog,(HMENU)(INT_PTR)IDCANCEL,instance,NULL);
-        if(!label || !ok || !cancel) { EndDialog(dialog,-1); return TRUE; }
-        SendMessageW(dialog,DM_SETDEFID,IDOK,0);
-        SetFocus(ok);
-        return FALSE;
+        if(!label || !ok || !cancel)return -1;
+        return 0;
     }
     if(msg==WM_COMMAND && (LOWORD(wp)==IDOK || LOWORD(wp)==IDCANCEL)) {
-        EndDialog(dialog,LOWORD(wp)); return TRUE;
+        modal_result=LOWORD(wp);return 0;
     }
-    if(msg==WM_CLOSE) { EndDialog(dialog,IDCANCEL); return TRUE; }
-    return FALSE;
+    if(msg==WM_CLOSE) {modal_result=IDCANCEL;return 0;}
+    return DefWindowProcW(dialog,msg,wp,lp);
 }
 
-#pragma pack(push,2)
-typedef struct {
-    DLGTEMPLATE dialog;
-    WORD menu, window_class;
-    WCHAR title[sizeof(L"NVDA close confirmation")/sizeof(WCHAR)];
-} CloseDialogTemplate;
-#pragma pack(pop)
-
 static INT_PTR ask_close(HWND owner) {
-    /* DialogBoxIndirectParam requires a DWORD-aligned template. */
-    union { DWORD alignment; CloseDialogTemplate data; } storage={0};
-    CloseDialogTemplate *t=&storage.data;
-    t->dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
-    t->dialog.cx=200; t->dialog.cy=80;
-    memcpy(t->title,L"NVDA close confirmation",sizeof(t->title));
-    return DialogBoxIndirectParamW((HINSTANCE)GetWindowLongPtrW(owner,GWLP_HINSTANCE),
-        &t->dialog,owner,close_dialog_proc,0);
+    HINSTANCE instance=(HINSTANCE)GetWindowLongPtrW(owner,GWLP_HINSTANCE);
+    WNDCLASSW cls={0};cls.hInstance=instance;cls.lpfnWndProc=close_dialog_proc;
+    cls.lpszClassName=L"NvdaCloseConfirmation";cls.hCursor=LoadCursor(NULL,IDC_ARROW);
+    if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return -1;
+    modal_result=0;
+    HWND dialog=CreateWindowExW(WS_EX_DLGMODALFRAME,cls.lpszClassName,L"NVDA close confirmation",
+        WS_POPUP|WS_CAPTION|WS_SYSMENU,80,80,420,150,owner,NULL,instance,NULL);
+    if(!dialog)return -1;
+    EnableWindow(owner,FALSE);
+    ShowWindow(dialog,SW_SHOW);SetForegroundWindow(dialog);SetFocus(GetDlgItem(dialog,IDOK));
+    MSG msg;BOOL status=1;
+    while(!modal_result&&(status=GetMessageW(&msg,NULL,0,0))>0) {
+        if(msg.message==WM_KEYDOWN&&(msg.hwnd==dialog||IsChild(dialog,msg.hwnd))) {
+            if(msg.wParam==VK_ESCAPE) {modal_result=IDCANCEL;break;}
+            if(msg.wParam==VK_RETURN) {modal_result=GetDlgCtrlID(GetFocus())==IDCANCEL?IDCANCEL:IDOK;break;}
+            if(msg.wParam==VK_TAB) {SetFocus(GetDlgItem(dialog,GetDlgCtrlID(GetFocus())==IDOK?IDCANCEL:IDOK));continue;}
+        }
+        TranslateMessage(&msg);DispatchMessageW(&msg);
+    }
+    EnableWindow(owner,TRUE);DestroyWindow(dialog);
+    SetForegroundWindow(owner);SetFocus(edit);
+    if(status==0)PostQuitMessage((int)msg.wParam);
+    return modal_result?modal_result:-1;
 }
 
 static LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {

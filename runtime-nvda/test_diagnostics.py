@@ -558,5 +558,43 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(spoken,['NEW WINDOW'])
 
 
+    def test_game_empty_list_feedback_does_not_interrupt_natural_speech(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        old={name:namespace.get(name) for name in ('native_window_snapshot','native_focus_text','control_action','api','ui','speech')}
+        self.addCleanup(lambda:namespace.update(old))
+        spoken=[];cancelled=[]
+        namespace['control_action']=lambda action:False
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:None)
+        namespace['ui']=types.SimpleNamespace(message=spoken.append)
+        namespace['speech']=types.SimpleNamespace(cancelSpeech=lambda:cancelled.append(True))
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='WTWindow',dialog=False)
+        namespace['native_focus_text']=lambda action:'Danh sách. Chưa chọn mục nào.'
+        obj._remember_external_key(dict(id='game-empty',text='w'))
+        obj._external_feedback('game-empty',0)
+        self.assertEqual(spoken,[]);self.assertEqual(cancelled,[])
+        self.assertIn('game-empty-fallback',obj._diagnosticEvents[-1]['details'])
+        namespace['native_focus_text']=lambda action:'Nhiệm vụ. Mục 2.'
+        obj._remember_external_key(dict(id='game-selected',text='down'))
+        obj._external_feedback('game-selected',0)
+        self.assertEqual(spoken,['Nhiệm vụ. Mục 2.'])
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='OtherWindow',dialog=False)
+        namespace['native_focus_text']=lambda action:'Danh sách. Chưa chọn mục nào.'
+        obj._remember_external_key(dict(id='normal-empty',text='down'))
+        obj._external_feedback('normal-empty',0)
+        self.assertEqual(spoken[-1],'Danh sách. Chưa chọn mục nào.')
+
+    def test_game_custom_key_without_readable_text_has_no_generic_fallback(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        old={name:namespace.get(name) for name in ('native_window_snapshot','native_focus_text','control_action','shortcut_action')}
+        self.addCleanup(lambda:namespace.update(old))
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='WTWindow',dialog=False)
+        namespace['native_focus_text']=lambda action:None
+        namespace['control_action']=lambda action:False
+        namespace['shortcut_action']=lambda text:None
+        obj._focus=lambda *a:self.fail('Uninformative game fallback must not read the root')
+        obj._remember_external_key(dict(id='game-letter',text='w'))
+        obj._external_feedback('game-letter',0)
+        self.assertIn('game-empty-fallback',obj._diagnosticEvents[-1]['details'])
+
 if __name__ == '__main__':
     unittest.main()

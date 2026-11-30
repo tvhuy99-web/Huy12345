@@ -136,4 +136,5 @@
     <string name="nvda_swipe_angle_flexible">Flexible</string>
     <string name="nvda_swipe_reset">Reset gesture sensitivity</string>
     <string name="nvda_swipe_reset_done">Gesture sensitivity reset</string>
+    <string name="nvda_gesture_no_command">Chưa có lệnh.</string>
 </resources>

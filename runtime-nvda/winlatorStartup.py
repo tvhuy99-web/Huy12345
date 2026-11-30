@@ -1338,6 +1338,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                     self._unchangedFocus = None; self._unchangedCount = 0
                                     self._lastRootSnapshot = None
                 text = native_focus_text(edit_action)
+                # WTWindow games often use an empty ListBox as a speech surface.
+                # Suppress only automatic, uninformative fallback; never suppress
+                # natural game speech, explicit focus reads or dialog messages.
+                if snapshot.get('kind') == 'WTWindow' and not snapshot['dialog'] and (
+                        text == 'Danh sách. Chưa chọn mục nào.' or
+                        (not text and key and edit_action is None)):
+                    self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-empty-fallback')
+                    return
                 focus = api.getFocusObject()
                 if not text and focus and focus.role in (controlTypes.Role.PANE, controlTypes.Role.WINDOW, controlTypes.Role.UNKNOWN):
                     root_text = native_window_text(snapshot, include_buttons=True)
