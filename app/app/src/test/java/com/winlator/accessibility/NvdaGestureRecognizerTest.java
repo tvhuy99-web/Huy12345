@@ -450,4 +450,53 @@ public class NvdaGestureRecognizerTest {
         event(100,MotionEvent.ACTION_UP,new int[]{7},200,172);
         assertEquals(List.of("1:right"),commands);
     }
+
+    @Test public void swipeDistanceSettingsChangeRecognitionAtNextDown() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(0,2,1));
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        detector.setSwipeSettings(new NvdaGesturePreferences(2,2,1));
+        event(100,MotionEvent.ACTION_UP,new int[]{7},140,100);
+        assertEquals(List.of("1:right"),commands);
+        commands.clear();
+        event(300,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(400,MotionEvent.ACTION_UP,new int[]{7},140,100);
+        assertTrue(commands.isEmpty());
+    }
+
+    @Test public void swipeDurationSettingsRejectSlowStrokesButNotTaps() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(1,0,1));
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(600,MotionEvent.ACTION_UP,new int[]{7},200,100);
+        assertTrue(commands.isEmpty());
+        detector.setSwipeSettings(new NvdaGesturePreferences(1,1,1));
+        event(1000,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(1600,MotionEvent.ACTION_UP,new int[]{7},200,100);
+        assertEquals(List.of("1:right"),commands);
+        commands.clear();
+        tap(2000);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(361));
+        assertEquals(List.of("1:tap"),commands);
+    }
+
+    @Test public void angleToleranceChangesOneAndTwoFingerSwipesButNotExactDiagonals() {
+        for(int level=0;level<3;level++) {
+            detector.cancel();commands.clear();
+            detector.setSwipeSettings(new NvdaGesturePreferences(1,2,level));
+            event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+            event(100,MotionEvent.ACTION_UP,new int[]{7},200,180);
+            if(level==2)assertEquals(List.of("1:right"),commands);
+            else assertTrue(commands.isEmpty());
+            commands.clear();
+            event(200,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+            event(210,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,100,180,100);
+            event(300,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},200,180,280,180);
+            event(310,MotionEvent.ACTION_UP,new int[]{7},200,180);
+            if(level==2)assertEquals(List.of("2:right"),commands);
+            else assertTrue(commands.isEmpty());
+            commands.clear();
+            event(400,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+            event(500,MotionEvent.ACTION_UP,new int[]{7},200,200);
+            assertTrue(commands.isEmpty());
+        }
+    }
 }

@@ -394,9 +394,13 @@ public final class NvdaController implements AutoCloseable {
         autoEdit.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply());
         box.addView(autoEdit);
         button(box,R.string.gestures,()->new NvdaGestureSettingsDialog(activity,activity.getContainer()).show());
+        NvdaGestureSensitivityControls.add(activity,box,preferences);
+        ScrollView scroll=new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.addView(box);
         new AlertDialog.Builder(activity)
             .setTitle(R.string.nvda_settings_menu)
-            .setView(box)
+            .setView(scroll)
             .setNegativeButton(R.string.nvda_close_short,null)
             .show();
     }

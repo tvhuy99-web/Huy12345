@@ -120,4 +120,20 @@
     <string name="nvda_voice_sample_vi">Đây là giọng đọc mẫu của Winlator.</string>
     <string name="nvda_voice_sample_zh">这是 Winlator 的示例语音。</string>
     <string name="nvda_voice_sample_en">This is a sample voice for Winlator.</string>
+    <string name="nvda_swipe_tuning_title">Độ nhạy cử chỉ</string>
+    <string name="nvda_swipe_tuning_help">Thay đổi áp dụng từ cử chỉ tiếp theo trong mọi môi trường, không đổi phím đã gán. Dung sai góc áp dụng cho vuốt một và hai ngón.</string>
+    <string name="nvda_swipe_distance_value">Khoảng cách vuốt: %1$s</string>
+    <string name="nvda_swipe_distance_short">Ngắn, 32 dp</string>
+    <string name="nvda_swipe_distance_standard">Tiêu chuẩn, 48 dp</string>
+    <string name="nvda_swipe_distance_long">Dài, 72 dp</string>
+    <string name="nvda_swipe_duration_value">Thời gian vuốt tối đa: %1$s</string>
+    <string name="nvda_swipe_duration_quick">Nhanh, 450 ms</string>
+    <string name="nvda_swipe_duration_standard">Tiêu chuẩn, 750 ms</string>
+    <string name="nvda_swipe_duration_deliberate">Chậm, 1200 ms</string>
+    <string name="nvda_swipe_angle_value">Dung sai góc vuốt: %1$s</string>
+    <string name="nvda_swipe_angle_strict">Chặt</string>
+    <string name="nvda_swipe_angle_standard">Tiêu chuẩn</string>
+    <string name="nvda_swipe_angle_flexible">Linh hoạt</string>
+    <string name="nvda_swipe_reset">Khôi phục độ nhạy mặc định</string>
+    <string name="nvda_swipe_reset_done">Đã khôi phục độ nhạy cử chỉ</string>
 </resources>

@@ -67,7 +67,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     public void setActive(boolean active,boolean exploration) {this.active=active;if(!active)closeManualActions();update(exploration);if(!active)modifiers.clear();}
     public boolean dispatchTouchEvent(MotionEvent event) {
-        return touchInput.dispatch(event,isEnabled()&&activity.hasWindowFocus()&&!activity.isFinishing());
+        boolean available=isEnabled()&&activity.hasWindowFocus()&&!activity.isFinishing();
+        if(available&&event.getActionMasked()==MotionEvent.ACTION_DOWN) {
+            gestures.setSwipeSettings(NvdaGesturePreferences.read(activity.getPreferences()));
+        }
+        return touchInput.dispatch(event,available);
     }
     public void cancelTouchInput() {touchInput.cancel();if(manualActions==null||!manualActions.isShowing())modifiers.clear();}
     public void openMenu() {openMenu("nút Quay lại");}
@@ -260,6 +264,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private String diagnosticDetails() {
         android.view.accessibility.AccessibilityManager accessibility=(android.view.accessibility.AccessibilityManager)activity.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE);
         String details="Cử chỉ đang bật: "+isEnabled()+"; khám phá bằng chạm: "+(accessibility!=null&&accessibility.isTouchExplorationEnabled())
+            +"\nĐộ nhạy cử chỉ: "+NvdaGesturePreferences.read(activity.getPreferences()).diagnostics()
             +"\nCử chỉ nhiều ngón gần nhất: "+lastMultiGesture+"; phép gán: "+lastMultiAction
             +"\nNguồn mở menu: "+(menuSources.isEmpty()?"chưa mở":String.join(" -> ",menuSources))+"\n"+touchInput.diagnostics()+"\n"+windowTouch.diagnostics()+"\n"+gestures.diagnostics();
         return details;

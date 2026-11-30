@@ -8,7 +8,7 @@ import java.util.*;
 public final class NvdaGestureRecognizer {
     public interface Listener { void onGesture(int fingers, String gesture); }
     public interface TapWaitPolicy { boolean shouldWaitForMultiTap(int fingers); }
-    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, HOLD_MAX=3000, TAP_GAP=360, JOIN_MAX=300, SWIPE_MAX=1200, SPLIT_HOLD_MIN=140;
+    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, HOLD_MAX=3000, TAP_GAP=360, JOIN_MAX=300, SPLIT_HOLD_MIN=140;
     private static final float AGREEMENT=.72f;
     private static final class Trace {
         final float startX,startY;
@@ -22,7 +22,10 @@ public final class NvdaGestureRecognizer {
     private final Handler handler;
     private final Listener listener;
     private TapWaitPolicy tapWaitPolicy;
-    private final float distance,slop,density;
+    private final float slop,density;
+    private NvdaGesturePreferences swipeSettings=NvdaGesturePreferences.defaults();
+    private float distance,axisRatio;
+    private long swipeMax;
     private final ArrayDeque<String> recent=new ArrayDeque<>();
     private String joins="",rejectReason="";
     private long lastEventTime;
@@ -37,9 +40,11 @@ public final class NvdaGestureRecognizer {
     private final NvdaSwipePath twoPath=new NvdaSwipePath();
 
     public NvdaGestureRecognizer(Handler handler,float density,Listener listener) {
-        this.handler=handler;this.listener=listener;this.density=density>0?density:1;distance=48*this.density;slop=18*this.density;
+        this.handler=handler;this.listener=listener;this.density=density>0?density:1;slop=18*this.density;
     }
     public void setTapWaitPolicy(TapWaitPolicy policy) {this.tapWaitPolicy=policy;}
+    // Freeze the tuning at ACTION_DOWN so an in-progress gesture never changes rules.
+    void setSwipeSettings(NvdaGesturePreferences settings) {swipeSettings=Objects.requireNonNull(settings);}
     public void cancel() {record("LOCAL_CANCEL","bỏ",lastEventTime);clearPending();resetSession();}
     private void resetSession() {
         session=false;active.clear();traces.clear();
@@ -76,9 +81,9 @@ public final class NvdaGestureRecognizer {
             listener.onGesture(count,number==1?"tap":"double");
         }
     }
-    private static String direction(float dx,float dy) {
-        if(Math.abs(dx)>=Math.abs(dy)*1.35f && dx!=0)return dx>0?"right":"left";
-        if(Math.abs(dy)>=Math.abs(dx)*1.35f && dy!=0)return dy>0?"down":"up";
+    private String direction(float dx,float dy) {
+        if(Math.abs(dx)>=Math.abs(dy)*axisRatio && dx!=0)return dx>0?"right":"left";
+        if(Math.abs(dy)>=Math.abs(dx)*axisRatio && dy!=0)return dy>0?"down":"up";
         return null;
     }
     private boolean still() {
@@ -127,9 +132,9 @@ public final class NvdaGestureRecognizer {
             noteReject(fingers>3?"giữ_4_ngón_chưa_hỗ_trợ":"giữ_quá_lâu");
             return null;
         }
-        if(duration>SWIPE_MAX) {noteReject("vuốt_quá_chậm");return null;}
+        if(duration>swipeMax) {noteReject("vuốt_quá_chậm");return null;}
         if(fingers==1) {
-            String resolved=singlePath.resolve(distance);
+            String resolved=singlePath.resolve(distance,axisRatio);
             if(resolved==null)noteReject("đường_vuốt_không_rõ");
             return resolved;
         }
@@ -147,7 +152,7 @@ public final class NvdaGestureRecognizer {
             if(Math.abs(deltaDist)>=distance&&Math.hypot(dx,dy)<totalLength*AGREEMENT) {
                 return deltaDist<0?"pinch_in":"pinch_out";
             }
-            String shared=twoPath.resolve(distance);
+            String shared=twoPath.resolve(distance,axisRatio);
             if(shared==null) {noteReject("đường_vuốt_hai_ngón_không_rõ");return null;}
             if(shared.contains("_"))return shared;
             // Do not reinterpret an ambiguous shared path using just the final
@@ -209,6 +214,9 @@ public final class NvdaGestureRecognizer {
         if(action==MotionEvent.ACTION_DOWN) {
             record("NEW_DOWN","bỏ",lastEventTime);resetSession();if(pending!=null)handler.removeCallbacks(pending);
             session=true;fingers=0;invalid=released=false;
+            distance=swipeSettings.distanceDp()*density;
+            swipeMax=swipeSettings.durationMs();
+            axisRatio=swipeSettings.axisRatio();
             downTime=event.getEventTime();
             joins="";moveFrames=multiMoveFrames=0;
         } else if(!session)return true;

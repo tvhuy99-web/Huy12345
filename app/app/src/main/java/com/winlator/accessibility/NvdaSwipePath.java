@@ -5,7 +5,6 @@ import java.util.ArrayList;
 /** Classifies a complete one- or two-finger path without committing to an early pivot. */
 final class NvdaSwipePath {
     private static final int MAX_POINTS = 512;
-    private static final float AXIS_RATIO = 1.35f;
     private final ArrayList<float[]> points = new ArrayList<>();
     private boolean overflow;
 
@@ -24,10 +23,10 @@ final class NvdaSwipePath {
         points.add(point);
     }
 
-    private static String cardinal(float dx, float dy, float minimum) {
-        if (Math.abs(dx) >= minimum && Math.abs(dx) >= AXIS_RATIO*Math.abs(dy))
+    private static String cardinal(float dx, float dy, float minimum, float axisRatio) {
+        if (Math.abs(dx) >= minimum && Math.abs(dx) >= axisRatio*Math.abs(dy))
             return dx < 0 ? "left" : "right";
-        if (Math.abs(dy) >= minimum && Math.abs(dy) >= AXIS_RATIO*Math.abs(dx))
+        if (Math.abs(dy) >= minimum && Math.abs(dy) >= axisRatio*Math.abs(dx))
             return dy < 0 ? "up" : "down";
         return null;
     }
@@ -77,7 +76,7 @@ final class NvdaSwipePath {
         return true;
     }
 
-    String resolve(float distance) {
+    String resolve(float distance, float axisRatio) {
         if (overflow || points.size()<2) return null;
         int last = points.size()-1;
         float[] start = points.get(0), end = points.get(last);
@@ -90,7 +89,7 @@ final class NvdaSwipePath {
             float[] pivot = points.get(i);
             float ax=pivot[0]-start[0], ay=pivot[1]-start[1];
             float bx=end[0]-pivot[0], by=end[1]-pivot[1];
-            String first=cardinal(ax,ay,legMin), second=cardinal(bx,by,legMin);
+            String first=cardinal(ax,ay,legMin,axisRatio), second=cardinal(bx,by,legMin,axisRatio);
             if (first==null || second==null || first.equals(second)) continue;
             float candidate = Math.min(along(first,ax,ay),along(second,bx,by));
             if (candidate>score && fitsLeg(0,i,first,distance) && fitsLeg(i,last,second,distance)) {
@@ -99,7 +98,7 @@ final class NvdaSwipePath {
             }
         }
         if (best!=null) return best;
-        String straight=cardinal(end[0]-start[0],end[1]-start[1],distance);
+        String straight=cardinal(end[0]-start[0],end[1]-start[1],distance,axisRatio);
         return straight!=null && fitsLeg(0,last,straight,distance) ? straight : null;
     }
 }

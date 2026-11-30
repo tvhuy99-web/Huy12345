@@ -120,4 +120,20 @@
     <string name="nvda_voice_sample_vi">Đây là giọng đọc mẫu của Winlator.</string>
     <string name="nvda_voice_sample_zh">这是 Winlator 的示例语音。</string>
     <string name="nvda_voice_sample_en">This is a sample voice for Winlator.</string>
+    <string name="nvda_swipe_tuning_title">Gesture sensitivity</string>
+    <string name="nvda_swipe_tuning_help">Changes apply to the next gesture in all environments. These settings do not change your assigned shortcuts. Angle tolerance applies to one- and two-finger swipes.</string>
+    <string name="nvda_swipe_distance_value">Swipe distance: %1$s</string>
+    <string name="nvda_swipe_distance_short">Short, 32 dp</string>
+    <string name="nvda_swipe_distance_standard">Standard, 48 dp</string>
+    <string name="nvda_swipe_distance_long">Long, 72 dp</string>
+    <string name="nvda_swipe_duration_value">Maximum swipe time: %1$s</string>
+    <string name="nvda_swipe_duration_quick">Quick, 450 ms</string>
+    <string name="nvda_swipe_duration_standard">Standard, 750 ms</string>
+    <string name="nvda_swipe_duration_deliberate">Slow, 1200 ms</string>
+    <string name="nvda_swipe_angle_value">Swipe angle tolerance: %1$s</string>
+    <string name="nvda_swipe_angle_strict">Strict</string>
+    <string name="nvda_swipe_angle_standard">Standard</string>
+    <string name="nvda_swipe_angle_flexible">Flexible</string>
+    <string name="nvda_swipe_reset">Reset gesture sensitivity</string>
+    <string name="nvda_swipe_reset_done">Gesture sensitivity reset</string>
 </resources>
