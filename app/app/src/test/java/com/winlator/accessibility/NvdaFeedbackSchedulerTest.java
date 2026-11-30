@@ -62,4 +62,19 @@ public class NvdaFeedbackSchedulerTest {
         queue.request("new");callbacks.get(1).run();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
         assertEquals(List.of("old","new"),ids);
     }
+
+    @Test public void fastFeedbackUsesOnlyLatestAndDoesNotWaitBetweenReads() {
+        List<String> ids=new ArrayList<>();List<Runnable> callbacks=new ArrayList<>();
+        NvdaFeedbackScheduler queue=new NvdaFeedbackScheduler(new Handler(Looper.getMainLooper()),(id,done)->{ids.add(id);callbacks.add(done);});
+        queue.request("first");queue.request("latest");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(19));
+        assertTrue(ids.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("latest"),ids);
+        queue.request("old");queue.discardPending();queue.request("new");
+        callbacks.get(0).run();shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of("latest","new"),ids);
+        callbacks.get(1).run();shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of("latest","new"),ids);
+    }
 }

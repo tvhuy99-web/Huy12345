@@ -184,6 +184,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     private void gesture(int fingers,String kind) {
         if(!isEnabled())return;
+        // Valid new gesture replaces old speech, not the ordered key events.
+        voiceGeneration++;pendingRescue=null;
+        if(rescueReady&&rescueVoice.isSpeaking())rescueVoice.stop();
+        nvda.discardSpeechFeedback();
         NvdaDiagnosticLog.record("gesture.recognized","fingers="+fingers+"; kind="+kind+"; mode="+mode);
         currentGesture=NvdaGestureBindings.id(fingers,kind);
         if(mode!=Mode.NORMAL) {overlay(fingers,kind);return;}

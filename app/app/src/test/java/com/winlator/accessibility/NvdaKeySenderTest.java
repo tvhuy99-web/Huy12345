@@ -91,4 +91,15 @@ public class NvdaKeySenderTest {
         assertEquals(0,keyboard.getModifiersMask().getBits());
     }
 
+
+    @Test public void fastPhysicalKeysRetainEveryPressAndReleaseInOrder() {
+        Output out=new Output();List<Integer> completed=new ArrayList<>();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        for(int i=0;i<5;i++){final int index=i;assertTrue(sender.send(NvdaShortcut.parse("Right"),()->completed.add(index)));}
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        assertEquals(List.of(0,1,2,3,4),completed);
+        assertEquals(10,out.events.size());
+        for(int i=0;i<10;i++)assertEquals(i%2==0?"+KEY_RIGHT":"-KEY_RIGHT",out.events.get(i));
+        assertTrue(out.held.isEmpty());
+    }
 }

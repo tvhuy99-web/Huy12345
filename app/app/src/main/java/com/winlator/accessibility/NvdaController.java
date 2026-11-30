@@ -36,6 +36,8 @@ public final class NvdaController implements AutoCloseable {
     private final ThreadPoolExecutor commands = new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(16));
     private final ThreadPoolExecutor keyCommands=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(16));
     private volatile int inputEpoch;
+    private volatile int speechEpoch;
+    private Runnable queuedMessage;
     private final java.util.concurrent.ScheduledExecutorService diagnosticWorker=Executors.newSingleThreadScheduledExecutor();
     private final NvdaRuntimeDiagnostics runtimeDiagnostics=new NvdaRuntimeDiagnostics();
     private volatile boolean closed;
@@ -271,30 +273,49 @@ public final class NvdaController implements AutoCloseable {
     public void command(String action,String text,CommandResult callback) {
         commandReply(action,text,reply->{if(callback!=null)callback.done(reply!=null && reply.optBoolean("ok",false));});
     }
+    // Only speech is replaceable: never clear the key or general command queue.
+    public void discardSpeechFeedback() {
+        speechEpoch++;
+        if(queuedMessage!=null)commands.remove(queuedMessage);
+        queuedMessage=null;feedback.discardPending();
+    }
     private void commandReply(String action,String text,ReplyResult callback) {
-        boolean key=action.equals("shortcut");ThreadPoolExecutor queue=key?keyCommands:commands;
+        boolean key=action.equals("shortcut"),message=action.equals("message");
+        boolean replaceable=message||action.equals("external_feedback");
+        if(message)discardSpeechFeedback();
+        final int speechTicket=speechEpoch;
+        ThreadPoolExecutor queue=key?keyCommands:commands;
         NvdaDiagnosticLog.record("command.queue",NvdaDiagnosticLog.action(action,text)+"; pool="+(key?"keys":"control")+"; queued="+queue.getQueue().size());
         if(closed||!active) {NvdaDiagnosticLog.record("command.rejected","closed="+closed+"; active="+active);callback.done(null);return;}
         final int session=generation,epoch=inputEpoch;final long queued=android.os.SystemClock.elapsedRealtime();
         try {
-            queue.execute(()->{
+            Runnable task=()->{
                 JSONObject result=null;long started=android.os.SystemClock.elapsedRealtime();
+                if(replaceable&&speechTicket!=speechEpoch) {
+                    // Complete feedback bookkeeping without submitting a stale read.
+                    main.post(()->callback.done(null));return;
+                }
                 try {
                     if(!closed&&active&&session==generation&&epoch==inputEpoch&&started-queued<(key?1500:4000)) {
                         long recovery=Math.max(0,Math.min(key?1500:6000,resumeGrace-started));
                         result=channel.exchange(action,text,()->!closed&&active&&session==generation&&epoch==inputEpoch
+                            &&(!replaceable||speechTicket==speechEpoch)
                             &&(!key||android.os.SystemClock.elapsedRealtime()-queued<3000),recovery);
                     }else NvdaDiagnosticLog.record("command.expired",action+"; queueWaitMs="+(started-queued));
                 }catch(Exception e) {NvdaDiagnosticLog.error("command.error",e);}
                 final JSONObject reply=result;
                 main.post(()->{
-                    if(!closed&&active&&session==generation&&epoch==inputEpoch)callback.done(reply);
+                    if(!closed&&active&&session==generation&&epoch==inputEpoch)
+                        callback.done(replaceable&&speechTicket!=speechEpoch?null:reply);
                     else NvdaDiagnosticLog.record("command.callback.discarded",action+"; lifecycle changed");
                 });
-            });
+            };
+            if(message)queuedMessage=task;
+            queue.execute(task);
         }catch(RejectedExecutionException e) {NvdaDiagnosticLog.error("command.queue.full",e);callback.done(null);}
     }
     public void shortcut(NvdaShortcut shortcut,CommandResult callback) {
+        final int speechTicket=speechEpoch;
         commandReply("shortcut",shortcut.canonical(),reply->{
             if(reply!=null&&"busy".equals(reply.optString("effect"))) {NvdaDiagnosticLog.record("shortcut.busy","not executed; previous file operation pending");callback.busy();return;}
             if(reply==null||!reply.optBoolean("ok",false)) {callback.done(false);return;}
@@ -309,7 +330,8 @@ public final class NvdaController implements AutoCloseable {
             boolean queued=keySender.send(shortcut,()->{
                 if(!closed&&active&&session==generation&&epoch==inputEpoch) {
                     NvdaDiagnosticLog.record("shortcut.dispatched","id="+id+"; X events completed; application change not yet confirmed");
-                    callback.done(true);feedback.request(id);
+                    callback.done(true);
+                    if(speechTicket==speechEpoch)feedback.request(id);
                 }
             },()->callback.done(false));
             if(!queued)callback.done(false);

@@ -1714,7 +1714,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
             serial = self._feedbackSerial
             self._reply(request, True, 'scheduled')
-            wx.CallLater(40, self._external_feedback, trigger, serial, True)
+            wx.CallLater(20, self._external_feedback, trigger, serial, True)
             return
         if action == 'window':
             snapshot = native_window_snapshot()

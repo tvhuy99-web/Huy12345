@@ -537,4 +537,14 @@ public class NvdaGestureRecognizerTest {
             assertEquals(List.of(count+":tap"),commands);
         }
     }
+
+    @Test public void fastTapWindowIs250msAndStillRecognizesTripleTap() {
+        tap(0);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(249));
+        assertTrue(commands.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("1:tap"),commands);
+        commands.clear();tap(1000);tap(1160);tap(1320);
+        assertEquals(List.of("1:triple"),commands);
+    }
 }

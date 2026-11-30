@@ -14,7 +14,7 @@ public final class NvdaFeedbackScheduler {
         if(triggerId==null||triggerId.isEmpty()||triggerId.equals(latest)||triggerId.equals(inFlight))return;
         if(latest!=null)NvdaDiagnosticLog.record("feedback.superseded","trigger="+latest+"; replacement="+triggerId+"; stage=waiting");
         latest=triggerId;handler.removeCallbacks(start);
-        if(inFlight==null)handler.postDelayed(start,160);
+        if(inFlight==null)handler.postDelayed(start,20);
     }
     private void start() {
         if(inFlight!=null||latest==null)return;
@@ -30,7 +30,11 @@ public final class NvdaFeedbackScheduler {
     private void complete(long ticket,String id) {
         if(ticket!=serial||!id.equals(inFlight))return;
         inFlight=null;
-        if(latest!=null)handler.postDelayed(start,60);
+        if(latest!=null)handler.post(start);
+    }
+    /** Drop only unsent observations. The outstanding read releases its slot on completion. */
+    public void discardPending() {
+        latest=null;handler.removeCallbacks(start);
     }
     public void cancel() {
         serial++;
