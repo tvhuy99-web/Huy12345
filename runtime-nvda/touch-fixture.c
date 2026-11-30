@@ -10,20 +10,66 @@
 
 static int activated,last_key,control_seen,custom_mode,editor_mode,confirm_mode;
 static HWND list, edit, check, combo, radio, slider;
+static int close_in_progress, close_attempts, close_result;
 static void snapshot(HWND window) {
-    WCHAR text[80]; GetWindowTextW(edit,text,80);
+    WCHAR text[80]={0}; GetWindowTextW(edit,text,80);
     if(editor_mode)text[0]=0; /* Multiline fixture contents are inspected through the real Edit API. */
-    char utf8[400]; WideCharToMultiByte(CP_UTF8,0,text,-1,utf8,sizeof(utf8),NULL,NULL);
+    char utf8[400]={0}; WideCharToMultiByte(CP_UTF8,0,text,-1,utf8,sizeof(utf8),NULL,NULL);
     /* Fixture input is a fixed test string, never user data. */
     FILE *out=fopen("C:\\winlator-nvda\\touch-fixture.json.tmp","w");
     if (!out) return;
-    fprintf(out,"{\"selected\":%d,\"focus\":%d,\"activated\":%d,\"checked\":%d,\"text\":\"%s\",\"lastKey\":%d,\"controlSeen\":%d}",
+    fprintf(out,"{\"selected\":%d,\"focus\":%d,\"activated\":%d,\"checked\":%d,\"text\":\"%s\",\"lastKey\":%d,\"controlSeen\":%d,\"closeAttempts\":%d,\"closeResult\":%d}",
         (int)SendMessageW(list,LB_GETCURSEL,0,0),GetDlgCtrlID(GetFocus()),activated,
-        SendMessageW(check,BM_GETCHECK,0,0)==BST_CHECKED,utf8,last_key,control_seen);
+        SendMessageW(check,BM_GETCHECK,0,0)==BST_CHECKED,utf8,last_key,control_seen,close_attempts,close_result);
     fclose(out);
     MoveFileExW(L"C:\\winlator-nvda\\touch-fixture.json.tmp",L"C:\\winlator-nvda\\touch-fixture.json",MOVEFILE_REPLACE_EXISTING);
     (void)window;
 }
+/* Use a real Win32 modal dialog with explicit results for the editor close
+ * contract. The separate audit question still exercises native MessageBoxW.
+ * A dialog creation failure must never be interpreted as permission to close. */
+static INT_PTR CALLBACK close_dialog_proc(HWND dialog,UINT msg,WPARAM wp,LPARAM lp) {
+    (void)lp;
+    if(msg==WM_INITDIALOG) {
+        RECT rect; GetClientRect(dialog,&rect);
+        HINSTANCE instance=(HINSTANCE)GetWindowLongPtrW(dialog,GWLP_HINSTANCE);
+        HWND label=CreateWindowW(L"Static",L"Keep this unsaved test document?",
+            WS_CHILD|WS_VISIBLE,12,12,rect.right-24,40,dialog,NULL,instance,NULL);
+        HWND ok=CreateWindowW(L"Button",L"OK",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
+            rect.right-184,rect.bottom-36,80,26,dialog,(HMENU)(INT_PTR)IDOK,instance,NULL);
+        HWND cancel=CreateWindowW(L"Button",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
+            rect.right-92,rect.bottom-36,80,26,dialog,(HMENU)(INT_PTR)IDCANCEL,instance,NULL);
+        if(!label || !ok || !cancel) { EndDialog(dialog,-1); return TRUE; }
+        SendMessageW(dialog,DM_SETDEFID,IDOK,0);
+        SetFocus(ok);
+        return FALSE;
+    }
+    if(msg==WM_COMMAND && (LOWORD(wp)==IDOK || LOWORD(wp)==IDCANCEL)) {
+        EndDialog(dialog,LOWORD(wp)); return TRUE;
+    }
+    if(msg==WM_CLOSE) { EndDialog(dialog,IDCANCEL); return TRUE; }
+    return FALSE;
+}
+
+#pragma pack(push,2)
+typedef struct {
+    DLGTEMPLATE dialog;
+    WORD menu, window_class;
+    WCHAR title[sizeof(L"NVDA close confirmation")/sizeof(WCHAR)];
+} CloseDialogTemplate;
+#pragma pack(pop)
+
+static INT_PTR ask_close(HWND owner) {
+    /* DialogBoxIndirectParam requires a DWORD-aligned template. */
+    union { DWORD alignment; CloseDialogTemplate data; } storage={0};
+    CloseDialogTemplate *t=&storage.data;
+    t->dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
+    t->dialog.cx=200; t->dialog.cy=80;
+    memcpy(t->title,L"NVDA close confirmation",sizeof(t->title));
+    return DialogBoxIndirectParamW((HINSTANCE)GetWindowLongPtrW(owner,GWLP_HINSTANCE),
+        &t->dialog,owner,close_dialog_proc,0);
+}
+
 static LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     if(msg==WM_CREATE) {
         HINSTANCE instance=((LPCREATESTRUCT)lp)->hInstance;
@@ -84,7 +130,13 @@ static LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     if(msg==WM_TIMER) {snapshot(w);return 0;}
     if(msg==WM_CLOSE && confirm_mode) {
-        if(MessageBoxW(w,L"Keep this unsaved test document?",L"NVDA close confirmation",MB_OKCANCEL)==IDCANCEL)return 0;
+        if(close_in_progress)return 0;
+        close_in_progress=1;
+        close_attempts++;
+        close_result=(int)ask_close(w);
+        close_in_progress=0;
+        snapshot(w);
+        if(close_result!=IDOK)return 0;
     }
     if(msg==WM_DESTROY) {PostQuitMessage(0);return 0;}
     return DefWindowProcW(w,msg,wp,lp);

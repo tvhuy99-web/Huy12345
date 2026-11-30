@@ -156,6 +156,14 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
         physical('escape', target=focus_confirmation())
         # Require the real modal to disappear and the original document to
         # survive. Xvfb has no window manager to restore owner focus reliably.
+        def cancelled():
+            assert fixture.poll() is None, ('Fixture exited during Cancel', fixture.returncode, snapshot())
+            state=snapshot()
+            if state['closeAttempts']==1 and state['closeResult']!=0:
+                assert state['closeResult']==2, ('Expected IDCANCEL (2)', state)
+                return state
+            return None
+        wait(cancelled)
         wait(lambda:not visible_windows(modal_title))
         assert fixture.poll() is None,'Cancel should retain the original document window'
         assert owner in visible_windows(owner_title),'Cancel destroyed the original document window'
@@ -164,6 +172,9 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
         reply=fast_command('alt+f4');assert reply['effect']=='pending',reply
         physical('enter', target=focus_confirmation())
         wait(lambda:fixture.poll() is not None)
+        assert fixture.returncode==0, ('Fixture crashed during OK', fixture.returncode, snapshot())
+        final_state=snapshot()
+        assert final_state['closeAttempts']==2 and final_state['closeResult']==1, ('Expected explicit IDOK (1)',final_state)
         print('PASS: real multiline Edit reads the caret line; Alt+F4 keeps the confirmation dialog and Cancel retains the document',flush=True)
         (base/'touch-fixture.json').unlink(missing_ok=True)
         custom_start=len(log.read_text(errors='replace'))
