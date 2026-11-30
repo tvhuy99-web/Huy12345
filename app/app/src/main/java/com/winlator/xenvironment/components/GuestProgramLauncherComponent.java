@@ -101,6 +101,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir+UnixSocketConfig.SYSVSHM_SERVER_PATH);
 
         if (this.envVars != null) envVars.putAll(this.envVars);
+        if (envVars.has("LC_ALL") && !LocaleHelper.isCompiledGlibcLocale(envVars.get("LC_ALL"))) {
+            LocaleHelper.applyWineLocaleEnvVars(envVars, envVars.get("LC_ALL"));
+        }
 
         File shmDir = new File(rootDir, "/tmp/shm");
         if (!shmDir.isDirectory()) shmDir.mkdirs();

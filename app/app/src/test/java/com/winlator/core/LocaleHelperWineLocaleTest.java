@@ -44,10 +44,12 @@ public class LocaleHelperWineLocaleTest {
     @Test
     public void appliesWineLocaleEnvironmentVariables() {
         EnvVars envVars = new EnvVars();
+        envVars.put("LC_ALL", "zh_CN.UTF-8");
         LocaleHelper.applyWineLocaleEnvVars(envVars, "zh_CN.UTF-8");
-        assertEquals("zh_CN.UTF-8", envVars.get("LC_ALL"));
+        assertEquals("", envVars.get("LC_ALL"));
         assertEquals("zh_CN.UTF-8", envVars.get("LANG"));
-        assertEquals("zh_CN.UTF-8", envVars.get("LC_CTYPE"));
+        assertEquals("zh_CN.UTF-8", envVars.get("LC_MESSAGES"));
+        assertEquals("en_US.UTF-8", envVars.get("LC_CTYPE"));
         assertEquals("zh_CN:zh", envVars.get("LANGUAGE"));
     }
 

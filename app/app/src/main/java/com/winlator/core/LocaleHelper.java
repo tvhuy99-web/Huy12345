@@ -139,11 +139,23 @@ public class LocaleHelper {
         return new WineLocaleSpec("en_US.UTF-8", "en_US:en", "1252", "437", "10000", "0409", "00000409", "en-US", "ENU", "United States", "1");
     }
 
+    public static boolean isCompiledGlibcLocale(String locale) {
+        if (locale == null) return false;
+        String trimmed = locale.trim();
+        return trimmed.equalsIgnoreCase("en_US.UTF-8")
+            || trimmed.equalsIgnoreCase("pt_BR.UTF-8")
+            || trimmed.equalsIgnoreCase("ru_RU.UTF-8")
+            || trimmed.equalsIgnoreCase("C.UTF-8");
+    }
+
     public static void applyWineLocaleEnvVars(EnvVars envVars, String locale) {
         WineLocaleSpec spec = resolveWineLocaleSpec(locale);
-        envVars.put("LC_ALL", spec.locale);
+        // Never force LC_ALL to a locale missing from rootfs glibc (e.g. zh_CN.UTF-8),
+        // or glibc falls back to 7-bit C/ASCII and Wine corrupts UTF-8 filenames on Android storage.
+        envVars.remove("LC_ALL");
+        envVars.put("LC_CTYPE", isCompiledGlibcLocale(spec.locale) ? spec.locale : "en_US.UTF-8");
         envVars.put("LANG", spec.locale);
-        envVars.put("LC_CTYPE", spec.locale);
+        envVars.put("LC_MESSAGES", spec.locale);
         envVars.put("LANGUAGE", spec.languageTag);
     }
 
