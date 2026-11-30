@@ -35,7 +35,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
         MENUS.put("reading",new String[]{"focus","window","read_all","inspect_controls","object_next","object_previous","object_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","start_menu","close_window"});
-        MENUS.put("tools",new String[]{"help","export_diagnostics","restart","disable"});
+        MENUS.put("tools",new String[]{"help","toggle_display","export_diagnostics","restart","disable"});
     }
     private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",
         "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ",
@@ -214,6 +214,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "exit":modifiers.clear();mode=Mode.EXIT;surface.invalidate();announce(activity.getString(R.string.nvda_exit_confirm));return;
             case "restart":modifiers.clear();nvda.restart();announce(activity.getString(R.string.nvda_starting),manual);return;
             case "help":announce(activity.getString(R.string.nvda_touch_help),manual);return;
+            case "toggle_display":announce(activity.toggleGuestDisplay(),manual);return;
             case "disable":
                 modifiers.clear();announce(activity.getString(R.string.nvda_touch_disabled),manual);
                 activity.getPreferences().edit().putBoolean(NvdaController.TOUCH_MODE,false).apply();main.postDelayed(activity::updateNvdaTouchMode,1800);return;

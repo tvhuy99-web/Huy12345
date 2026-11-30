@@ -58,6 +58,21 @@
     <string name="container">Môi trường</string>
     <string name="screen_size">Kích thước màn hình</string>
     <string name="skip_graphics_rendering">Tắt hiển thị hình ảnh (Tối ưu hiệu năng)</string>
+    <string name="graphics_performance_mode">Chế độ hiển thị và hiệu năng</string>
+    <string name="graphics_mode_normal">Hiển thị bình thường</string>
+    <string name="graphics_mode_compatible">Tắt hình ảnh – Tương thích cao (khuyên dùng)</string>
+    <string name="graphics_mode_maximum">Tắt hình ảnh – Hiệu năng tối đa</string>
+    <string name="graphics_mode_normal_hint">Hiển thị đầy đủ và giữ các thành phần đồ họa.</string>
+    <string name="graphics_mode_compatible_hint">Ẩn hình ảnh, giữ độ phân giải, DirectX và driver đồ họa. Có thể bật lại hình ảnh trong Công cụ của NVDA.</string>
+    <string name="graphics_mode_maximum_hint">Giảm màn hình Windows xuống tối đa 640 × 480 (hoặc 480 × 640), tắt hiệu ứng và bỏ qua dịch vụ đồ họa tùy chọn. Một số game có thể không chạy. Đổi chế độ và khởi động lại môi trường nếu gặp lỗi.</string>
+    <string name="graphics_display_hidden">Đã tắt hiển thị hình ảnh.</string>
+    <string name="graphics_display_visible">Đã bật hiển thị hình ảnh.</string>
+    <string name="graphics_mode_restart_required">Chế độ tối đa cần đổi chế độ trong cấu hình môi trường rồi khởi động lại.</string>
+    <string-array name="graphics_performance_entries">
+        <item>@string/graphics_mode_normal</item>
+        <item>@string/graphics_mode_compatible</item>
+        <item>@string/graphics_mode_maximum</item>
+    </string-array>
     <string name="screen_orientation">Hướng màn hình</string>
     <string name="new_environment_variable">Biến môi trường mới</string>
     <string name="environment_variables">Biến môi trường</string>

@@ -26,14 +26,24 @@
                 android:inputType="textCapSentences"
                 android:hint="@string/name" />
 
-            <CheckBox
-                android:id="@+id/CBSkipGraphicsRendering"
-                android:layout_width="match_parent"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:layout_marginBottom="4dp"
-                android:text="@string/skip_graphics_rendering"
-                android:checked="true" />
+                android:text="@string/graphics_performance_mode"
+                android:labelFor="@id/SGraphicsPerformance" />
+            <Spinner
+                style="@style/ComboBox"
+                android:layout_width="match_parent"
+                android:id="@+id/SGraphicsPerformance"
+                android:entries="@array/graphics_performance_entries" />
+            <TextView
+                android:id="@+id/TVGraphicsPerformanceHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:accessibilityLiveRegion="polite"
+                android:text="@string/graphics_mode_compatible_hint" />
 
             <TextView
                 android:layout_width="wrap_content"

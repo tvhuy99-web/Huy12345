@@ -56,7 +56,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     protected boolean viewportNeedsUpdate = true;
     private boolean cursorVisible = true;
     private volatile boolean renderingDisabled = false;
-    private boolean clearedBlack = false;
     private float cursorScale = 1.0f;
     private int cursorBackColor = 0xffffff;
     private int cursorForeColor = 0x000000;
@@ -101,7 +100,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     public void setRenderingDisabled(boolean renderingDisabled) {
         this.renderingDisabled = renderingDisabled;
-        this.clearedBlack = false;
+        if (!renderingDisabled) xServerView.queueEvent(() -> {
+            GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            viewportNeedsUpdate = true;
+            updateScene();
+        });
         xServerView.requestRender();
     }
 
@@ -115,17 +118,15 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         surfaceHeight = (short)height;
         viewTransformation.update(width, height, xServer.screenInfo.width, xServer.screenInfo.height);
         viewportNeedsUpdate = true;
-        clearedBlack = false;
     }
 
     @Override
     public void onDrawFrame(GL10 gl) {
         if (renderingDisabled) {
-            if (!clearedBlack) {
-                GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-                clearedBlack = true;
-            }
+            // EGL buffers need not retain previous contents.
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             return;
         }
 
@@ -381,7 +382,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     public void setCursorVisible(boolean cursorVisible) {
         this.cursorVisible = cursorVisible;
-        xServerView.requestRender();
+        if (!renderingDisabled) xServerView.requestRender();
     }
 
     public boolean isCursorVisible() {
@@ -456,6 +457,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     public void takeWindowScreenshot(final Drawable drawable, final Callback<Bitmap> callback) {
+        if (renderingDisabled) { callback.call(null); return; }
         xServerView.queueEvent(() -> {
             synchronized (drawable.renderLock) {
                 Texture texture = drawable.getTexture();

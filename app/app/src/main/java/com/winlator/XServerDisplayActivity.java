@@ -35,6 +35,7 @@ import com.winlator.container.Container;
 import com.winlator.container.ContainerManager;
 import com.winlator.container.DXWrappers;
 import com.winlator.container.GraphicsDrivers;
+import com.winlator.container.GraphicsPerformanceMode;
 import com.winlator.container.Shortcut;
 import com.winlator.contentdialog.ActiveWindowsDialog;
 import com.winlator.contentdialog.AudioDriverConfigDialog;
@@ -120,7 +121,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private Callback<Uri> openFileCallback;
     private Shortcut shortcut;
     private String[] graphicsDriver = {GraphicsDrivers.DEFAULT_VULKAN_DRIVER, GraphicsDrivers.DEFAULT_OPENGL_DRIVER};
-    private boolean skipGraphicsRendering = false;
+    private GraphicsPerformanceMode graphicsPerformanceMode = GraphicsPerformanceMode.NORMAL;
+    private volatile boolean skipGraphicsRendering = false;
     private String audioDriver = Container.DEFAULT_AUDIO_DRIVER;
     private String dxwrapper = Container.DEFAULT_DXWRAPPER;
     private ScreenInfo screenInfo = new ScreenInfo(Container.DEFAULT_SCREEN_SIZE);
@@ -212,7 +214,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String dxwrapperConfig = container.getDXWrapperConfig();
             String graphicsDriverConfig = container.getGraphicsDriverConfig();
             audioDriverConfig = new KeyValueSet(container.getAudioDriverConfig());
-            skipGraphicsRendering = container.isSkipGraphicsRendering();
+            graphicsPerformanceMode = container.getGraphicsPerformanceMode();
+            skipGraphicsRendering = graphicsPerformanceMode.hidesDisplay();
             applyScreenOrientation(container.getScreenOrientation());
             screenInfo = resolveScreenInfo(container.getScreenSize());
 
@@ -236,9 +239,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (intent.hasExtra("exec_path")) win32AppWorkarounds.applyStartupWorkarounds(FileUtils.getName(intent.getStringExtra("exec_path")));
             }
 
-            if (skipGraphicsRendering && screenInfo.width * screenInfo.height > 800 * 600) {
-                screenInfo = new ScreenInfo("800x600");
-            }
+            int[] limitedSize = graphicsPerformanceMode.limitSize(screenInfo.width, screenInfo.height);
+            screenInfo = new ScreenInfo(limitedSize[0], limitedSize[1]);
+            com.winlator.accessibility.NvdaDiagnosticLog.record("graphics.mode", "mode="+graphicsPerformanceMode.id+"; desktop="+screenInfo);
 
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
@@ -255,7 +258,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
             public void onUpdateWindowContent(Window window) {
-                if (window.id == frameRatingWindowId) frameRating.update();
+                if (!skipGraphicsRendering && frameRating != null && window.id == frameRatingWindowId) frameRating.update();
             }
 
             @Override
@@ -291,7 +294,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         Executors.newSingleThreadExecutor().execute(() -> {
             if (!isGenerateWineprefix()) {
                 setupWineSystemFiles();
-                if (!skipGraphicsRendering) extractGraphicsDriverFiles();
+                if (!graphicsPerformanceMode.isMaximum()) extractGraphicsDriverFiles();
                 changeWineAudioDriver();
             }
             setupXEnvironment();
@@ -525,7 +528,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (verifyUserRegistry()) containerDataChanged = true;
-        if (!skipGraphicsRendering && extractDXWrapperFiles()) containerDataChanged = true;
+        if (!graphicsPerformanceMode.isMaximum() && extractDXWrapperFiles()) containerDataChanged = true;
 
         if (!wincomponents.equals(container.getExtra("wincomponents"))) {
             extractWinComponentFiles();
@@ -567,10 +570,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             containerDataChanged = true;
         }
 
-        String visualPerfTweaksStr = skipGraphicsRendering ? "t" : "f";
-        if (!visualPerfTweaksStr.equals(container.getExtra("visualPerfTweaks")) || wineprefixWasUpdated) {
-            WineUtils.applyVisualPerformanceTweaks(container, skipGraphicsRendering);
-            container.putExtra("visualPerfTweaks", visualPerfTweaksStr);
+        if (WineUtils.applyVisualPerformanceTweaks(container, graphicsPerformanceMode.isMaximum(), wineprefixWasUpdated)) {
             containerDataChanged = true;
         }
 
@@ -646,7 +646,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             environment.addComponent(pulseAudioComponent);
         }
 
-        if (!skipGraphicsRendering) {
+        if (!graphicsPerformanceMode.isMaximum()) {
             if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK)) {
                 VortekRendererComponent.Options options = VortekRendererComponent.Options.fromKeyValueSet(this, graphicsDriverConfig[0]);
                 VortekRendererComponent vortekRendererComponent = new VortekRendererComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.VORTEK_SERVER_PATH), options);
@@ -772,6 +772,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
     public void exitFromNvdaTouch() { exit(); }
     public void showNvdaGestureActions() { if (nvdaTouch != null) nvdaTouch.showManualActions(); }
+
+    /** Temporary display switch; maximum mode must restart to load omitted drivers. */
+    public String toggleGuestDisplay() {
+        if (graphicsPerformanceMode.isMaximum() || xServerView == null)
+            return getString(R.string.graphics_mode_restart_required);
+        skipGraphicsRendering = !skipGraphicsRendering;
+        xServerView.getRenderer().setRenderingDisabled(skipGraphicsRendering);
+        if (frameRating != null) {
+            if (skipGraphicsRendering) {
+                frameRatingWindowId = -1;
+                frameRating.setVisibility(View.GONE);
+            }
+            else frameRating.reset();
+        }
+        com.winlator.accessibility.NvdaDiagnosticLog.record("graphics.display", "hidden="+skipGraphicsRendering);
+        return getString(skipGraphicsRendering ? R.string.graphics_display_hidden : R.string.graphics_display_visible);
+    }
     public void showAutoTextInput(boolean password) { if (nvdaTouch != null) nvdaTouch.showAutoTextInput(password); }
     public void exportNvdaDiagnostics() { if (nvdaTouch != null) nvdaTouch.exportDiagnostics(); }
     public void copyNvdaGestureDiagnostics() { if (nvdaTouch != null) nvdaTouch.copyDiagnostics(); }
@@ -1247,7 +1264,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     public void changeFrameRatingVisibility(Window window, boolean visible) {
-        if (frameRating == null) return;
+        if (frameRating == null || skipGraphicsRendering) return;
         if (visible) {
             if (window.id == frameRatingWindowId) return;
             Window child = window.getChildAt(0);

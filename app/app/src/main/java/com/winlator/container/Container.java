@@ -51,7 +51,7 @@ public class Container {
     public static final String SCREEN_ORIENTATION_PORTRAIT = "portrait";
     public static final String SCREEN_ORIENTATION_LANDSCAPE = "landscape";
     public static final String SCREEN_ORIENTATION_AUTO = "auto";
-    private boolean skipGraphicsRendering = true;
+    private GraphicsPerformanceMode graphicsPerformanceMode = GraphicsPerformanceMode.COMPATIBLE;
     private String screenOrientation = SCREEN_ORIENTATION_PORTRAIT;
     private File rootDir;
     private JSONObject extraData;
@@ -211,12 +211,21 @@ public class Container {
         return parsed.has("LC_ALL") ? parsed.get("LC_ALL") : "";
     }
 
-    public boolean isSkipGraphicsRendering() {
-        return skipGraphicsRendering;
+    public GraphicsPerformanceMode getGraphicsPerformanceMode() {
+        return graphicsPerformanceMode;
     }
 
-    public void setSkipGraphicsRendering(boolean skipGraphicsRendering) {
-        this.skipGraphicsRendering = skipGraphicsRendering;
+    public void setGraphicsPerformanceMode(GraphicsPerformanceMode mode) {
+        graphicsPerformanceMode = mode != null ? mode : GraphicsPerformanceMode.COMPATIBLE;
+    }
+
+    public boolean isSkipGraphicsRendering() {
+        return graphicsPerformanceMode.hidesDisplay();
+    }
+
+    // Compatibility with old callers and container files.
+    public void setSkipGraphicsRendering(boolean hidden) {
+        setGraphicsPerformanceMode(hidden ? GraphicsPerformanceMode.COMPATIBLE : GraphicsPerformanceMode.NORMAL);
     }
 
     public String getScreenOrientation() {
@@ -343,7 +352,8 @@ public class Container {
             data.put("box64Preset", box64Preset);
             data.put("desktopTheme", desktopTheme);
             if (lcAll != null && !lcAll.isEmpty()) data.put("lcAll", lcAll);
-            data.put("skipGraphicsRendering", skipGraphicsRendering);
+            data.put("graphicsPerformanceMode", graphicsPerformanceMode.id);
+            data.put("skipGraphicsRendering", isSkipGraphicsRendering());
             data.put("screenOrientation", getScreenOrientation());
             data.put("extraData", extraData);
 
@@ -360,6 +370,8 @@ public class Container {
         audioDriverConfig = "";
 
         checkObsoleteOrMissingProperties(data);
+        graphicsPerformanceMode = GraphicsPerformanceMode.fromConfig(
+                data.optString("graphicsPerformanceMode", ""), data.optBoolean("skipGraphicsRendering", true));
 
         for (Iterator<String> it = data.keys(); it.hasNext(); ) {
             String key = it.next();
@@ -431,7 +443,7 @@ public class Container {
                     setLCAll(data.getString(key));
                     break;
                 case "skipGraphicsRendering" :
-                    setSkipGraphicsRendering(data.getBoolean(key));
+                case "graphicsPerformanceMode" :
                     break;
                 case "screenOrientation" :
                     setScreenOrientation(data.getString(key));

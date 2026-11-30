@@ -70,8 +70,8 @@ public class ActiveWindowsDialog extends ContentDialog {
             if (title.isEmpty()) title = parent.getName();
             tvName.setText(title);
 
-            Bitmap icon = xServer.pixmapManager.getWindowIcon(window);
-            if (icon == null) icon = xServer.pixmapManager.getWindowIcon(parent);
+            Bitmap icon = renderer.isRenderingDisabled() ? null : xServer.pixmapManager.getWindowIcon(window);
+            if (icon == null && !renderer.isRenderingDisabled()) icon = xServer.pixmapManager.getWindowIcon(parent);
 
             ivIcon.setImageResource(R.drawable.taskmgr_process);
             if (icon != null) ivIcon.setImageBitmap(icon);
@@ -82,7 +82,8 @@ public class ActiveWindowsDialog extends ContentDialog {
                 tvName.setMaxWidth((int)(scaledSize[0] - iconSize));
                 ivWindow.setLayoutParams(new FrameLayout.LayoutParams(scaledSize[0], scaledSize[1]));
 
-                renderer.takeWindowScreenshot(content, (bitmap) -> ivWindow.post(() -> ivWindow.setImageBitmap(bitmap)));
+                if (!renderer.isRenderingDisabled())
+                    renderer.takeWindowScreenshot(content, (bitmap) -> ivWindow.post(() -> ivWindow.setImageBitmap(bitmap)));
             }
             else {
                 itemView.findViewById(R.id.IVHidden).setVisibility(View.VISIBLE);

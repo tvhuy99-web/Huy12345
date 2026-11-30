@@ -34,6 +34,7 @@ import androidx.preference.PreferenceManager;
 import com.winlator.box64.Box64Preset;
 import com.winlator.box64.Box64PresetManager;
 import com.winlator.container.Container;
+import com.winlator.container.GraphicsPerformanceMode;
 import com.winlator.container.ContainerManager;
 import com.winlator.container.Drive;
 import com.winlator.container.GraphicsDrivers;
@@ -168,8 +169,18 @@ public class ContainerDetailFragment extends Fragment {
         final Spinner sWineLocale = view.findViewById(R.id.SWineLocale);
         sWineLocale.setSelection(LocaleHelper.getContainerLocaleIndex(isEditMode() ? container.getLCAll() : ""));
 
-        final CheckBox cbSkipGraphicsRendering = view.findViewById(R.id.CBSkipGraphicsRendering);
-        cbSkipGraphicsRendering.setChecked(!isEditMode() || container.isSkipGraphicsRendering());
+        final Spinner sGraphicsPerformance = view.findViewById(R.id.SGraphicsPerformance);
+        final int initialGraphicsMode = isEditMode() ? container.getGraphicsPerformanceMode().ordinal() : GraphicsPerformanceMode.COMPATIBLE.ordinal();
+        sGraphicsPerformance.setSelection(initialGraphicsMode);
+        final TextView graphicsPerformanceHint = view.findViewById(R.id.TVGraphicsPerformanceHint);
+        final int[] graphicsHints = {R.string.graphics_mode_normal_hint, R.string.graphics_mode_compatible_hint, R.string.graphics_mode_maximum_hint};
+        graphicsPerformanceHint.setText(graphicsHints[initialGraphicsMode]);
+        sGraphicsPerformance.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View selected, int position, long id) {
+                graphicsPerformanceHint.setText(graphicsHints[position]);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
 
         final Spinner sScreenOrientation = view.findViewById(R.id.SScreenOrientation);
         String currentOrientation = isEditMode() ? container.getScreenOrientation() : Container.SCREEN_ORIENTATION_PORTRAIT;
@@ -213,7 +224,8 @@ public class ContainerDetailFragment extends Fragment {
                 String box64Preset = Box64PresetManager.getSpinnerSelectedId(sBox64Preset);
                 String desktopTheme = getDesktopTheme(view);
                 String lcAll = LocaleHelper.getContainerLocaleByIndex(sWineLocale.getSelectedItemPosition());
-                boolean skipGraphicsRendering = cbSkipGraphicsRendering.isChecked();
+                int graphicsModePosition = sGraphicsPerformance.getSelectedItemPosition();
+                GraphicsPerformanceMode graphicsPerformanceMode = GraphicsPerformanceMode.values()[graphicsModePosition < 0 ? initialGraphicsMode : graphicsModePosition];
                 int orientationPos = sScreenOrientation.getSelectedItemPosition();
                 String screenOrientation = orientationPos == 1 ? Container.SCREEN_ORIENTATION_LANDSCAPE : (orientationPos == 2 ? Container.SCREEN_ORIENTATION_AUTO : Container.SCREEN_ORIENTATION_PORTRAIT);
 
@@ -236,7 +248,7 @@ public class ContainerDetailFragment extends Fragment {
                     container.setBox64Preset(box64Preset);
                     container.setDesktopTheme(desktopTheme);
                     container.setLCAll(lcAll);
-                    container.setSkipGraphicsRendering(skipGraphicsRendering);
+                    container.setGraphicsPerformanceMode(graphicsPerformanceMode);
                     container.setScreenOrientation(screenOrientation);
                     container.saveData();
 
@@ -267,7 +279,8 @@ public class ContainerDetailFragment extends Fragment {
                     data.put("box64Preset", box64Preset);
                     data.put("desktopTheme", desktopTheme);
                     if (!lcAll.isEmpty()) data.put("lcAll", lcAll);
-                    data.put("skipGraphicsRendering", skipGraphicsRendering);
+                    data.put("graphicsPerformanceMode", graphicsPerformanceMode.id);
+                    data.put("skipGraphicsRendering", graphicsPerformanceMode.hidesDisplay());
                     data.put("screenOrientation", screenOrientation);
 
                     if (wineInfos.size() > 1) {
