@@ -206,14 +206,43 @@ def exercise_runtime_audit(wine, env, prefix, log, output, command, wait):
         destination.parent.mkdir(exist_ok=True)
         destination.write_text(json.dumps({'cases':report, 'deviceTest':False}, indent=2, ensure_ascii=False))
     (config/'winlator-test-block-injection').unlink(missing_ok=True)
-    fixture = subprocess.Popen([wine, str(Path(__file__).with_name('touch-fixture.exe'))], env=env, stdout=output, stderr=output)
+    fixture_state = Path(prefix)/'drive_c/winlator-nvda/touch-fixture.json'
+    fixture = None
+
+    def stop_fixture():
+        if fixture is not None and fixture.poll() is None:
+            fixture.terminate()
+            try: fixture.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                fixture.kill()
+                fixture.wait(timeout=4)
+
+    def fresh_fixture():
+        nonlocal fixture
+        stop_fixture()
+        (config/'winlator-test-block-injection').unlink(missing_ok=True)
+        fixture_state.unlink(missing_ok=True)
+        fixture = subprocess.Popen([wine, str(Path(__file__).with_name('touch-fixture.exe'))],
+                                   env=env, stdout=output, stderr=output)
+        def ready():
+            if fixture.poll() is not None:
+                raise AssertionError('Fixture exited during startup: '+str(fixture.returncode))
+            observed = inspect()
+            snapshot = json.loads(fixture_state.read_text())
+            return (observed if observed['foregroundClass']=='NvdaTouchFixture'
+                    and observed['focusClass']=='ListBox' and observed['focus']
+                    and snapshot['focus']==101 and snapshot['selected']==0 else None)
+        return wait(ready)
+
     try:
-        wait(lambda: inspect()['foregroundClass']=='NvdaTouchFixture')
+        fresh_fixture()
         def tab_to(identifier):
             for unused in range(15):
-                observed=json.loads((Path(prefix)/'drive_c/winlator-nvda/touch-fixture.json').read_text())
+                actual = inspect()
+                assert actual['foregroundClass']=='NvdaTouchFixture' and actual['focus'], actual
+                observed=json.loads(fixture_state.read_text())
                 if observed['focus']==identifier:
-                    return inspect()
+                    return actual
                 command('tab')
             raise AssertionError('Tab did not reach control '+str(identifier))
         scenario('win32-list-selection-and-speech', lambda: (says('down','Beta'), inspect())[-1])
@@ -242,6 +271,7 @@ def exercise_runtime_audit(wine, env, prefix, log, output, command, wait):
             return observed
         scenario('win32-slider-value', slider)
         def question():
+            fresh_fixture()
             tab_to(108); command('enter')
             wait(lambda: inspect()['foregroundTitle']=='NVDA audit question')
             says('focus','OK')
@@ -252,33 +282,41 @@ def exercise_runtime_audit(wine, env, prefix, log, output, command, wait):
             return wait(lambda: (s if s['foregroundClass']=='NvdaTouchFixture' else None) if (s:=inspect()) else None)
         scenario('win32-modal-question-button-and-cancel', question, required=False)
         def file_dialog():
+            fresh_fixture()
             tab_to(109); command('enter')
             wait(lambda: inspect()['foregroundTitle']=='NVDA audit choose file')
             command('focus'); command('tab'); command('focus')
             return dict(inspect(), limitation='Only edit and Tab sampled; file list and all views not yet validated')
         scenario('win32-common-open-file-dialog', file_dialog, required=False)
-        command('escape')
         def popup():
+            fresh_fixture()
             tab_to(110); command('enter')
             wait(lambda: inspect()['menuMode'])
             says('end','Audit menu Beta'); says('up','Audit menu Alpha')
             return inspect()
         scenario('win32-native-popup-item-speech', popup, required=False)
-        command('escape')
         def blocked_generic():
-            tab_to(101)
-            before=json.loads((Path(prefix)/'drive_c/winlator-nvda/touch-fixture.json').read_text())['selected']
+            # An unrelated modal/popup failure must not turn this negative
+            # control into a test of Desktop or a stale fixture snapshot.
+            fresh_fixture()
+            active = tab_to(101)
+            before=json.loads(fixture_state.read_text())['selected']
             (config/'winlator-test-block-injection').write_text('CI only')
-            command('down',ok=False)
-            after=json.loads((Path(prefix)/'drive_c/winlator-nvda/touch-fixture.json').read_text())['selected']
-            assert before==after
-            (config/'winlator-test-block-injection').unlink()
-            return dict(inspect(), limitation='Generic foreign controls still require keyboard delivery; WFM and NVDA direct bridges do not')
+            attempts = config/'winlator-test-injection-attempts'
+            attempts.unlink(missing_ok=True)
+            try:
+                command('down',ok=False)
+                assert attempts.exists() and attempts.read_text().strip(), 'Injection guard was not exercised'
+                after=json.loads(fixture_state.read_text())['selected']
+                observed=inspect()
+                assert observed['foreground']==active['foreground'] and observed['focus']==active['focus'], observed
+                assert before==after
+                return dict(observed, limitation='Generic foreign controls still require keyboard delivery; WFM and NVDA direct bridges do not')
+            finally:
+                (config/'winlator-test-block-injection').unlink(missing_ok=True)
         scenario('foreign-controls-with-key-injection-unavailable', blocked_generic)
     finally:
-        fixture.terminate()
-        try: fixture.wait(timeout=4)
-        except subprocess.TimeoutExpired: fixture.kill()
+        stop_fixture()
         destination.write_text(json.dumps({'cases':report, 'deviceTest':False}, indent=2, ensure_ascii=False))
     failures=[row['name'] for row in report if row['required'] and row['status']=='fail']
     assert not failures, 'Required runtime audit failed: '+', '.join(failures)
