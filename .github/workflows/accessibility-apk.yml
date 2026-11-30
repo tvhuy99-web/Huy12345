@@ -106,6 +106,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # This workflow runs on trusted pushes/dispatches, not pull requests.
+          # Allow the preview branch to retain downloaded dependencies.
+          cache-read-only: false
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -126,7 +130,27 @@ jobs:
           fi
       - name: Test Android accessibility and build APK
         working-directory: app
-        run: bash gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+        shell: bash
+        run: |
+          # Retry only temporary HTTP dependency-download failures, not test
+          # failures or compilation errors. A successful full run is required.
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/android-gradle-attempt-${attempt}.log"
+            if bash gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug 2>&1 | tee "$log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'Could not (download|get resource|GET|HEAD|resolve)' "$log" || ! grep -Eq 'Received status code (429|502|503|504) from server' "$log"; then
+              exit "$status"
+            fi
+            if grep -Eq '[0-9]+ tests completed, [1-9][0-9]* failed|Compilation failed' "$log"; then
+              exit "$status"
+            fi
+            delay=$((attempt * 30))
+            echo "::warning::Temporary dependency server failure; retrying full Android build in ${delay}s (attempt $((attempt + 1))/3)."
+            sleep "$delay"
+          done
       - name: Verify automated test results
         run: |
           python3 - <<'PYTEST'
@@ -174,7 +198,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: accessibility-test-results
-          path: app/app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/app/build/reports/tests/testDebugUnitTest/
+            app/app/build/test-results/testDebugUnitTest/
+            ${{ runner.temp }}/android-gradle-attempt-*.log
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload installable APK
@@ -191,7 +218,7 @@ jobs:
           sha256sum Winlator-VI-NVDA.apk > Winlator-VI-NVDA.apk.sha256
           tag="nvda-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           cat > /tmp/preview-notes.md <<'NOTES'
-          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Vuốt gấp khúc một ngón có dung sai theo độ dài. Chạm ba/bốn ngón bị Android hủy chỉ khôi phục cho lệnh đọc hoặc bảng điều khiển an toàn, không gửi phím tùy chỉnh; các chuỗi vuốt bị hủy vẫn bị loại. Chưa xác nhận độ nhạy trên thiết bị thật.
+          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Vuốt gấp khúc một ngón có dung sai theo độ dài. Chạm ba/bốn ngón bị Android hủy có thể khôi phục lệnh tùy chỉnh khi ngữ cảnh vẫn phù hợp; các lệnh có nguy cơ xóa dữ liệu cần bật tùy chọn riêng. Các chuỗi vuốt bị hủy vẫn bị loại. Đọc bổ sung khi mở mục ưu tiên tiêu điểm thật; giọng đọc theo thiết lập của người dùng, không tự chuyển Việt–Trung. Chưa xác nhận độ nhạy trên thiết bị thật.
 
           Bản 48 sửa phản hồi đọc sau thao tác: ưu tiên lời đọc tự nhiên của NVDA tại đúng tiêu điểm; đọc bổ sung chỉ lấy dòng hoặc ký tự hiện tại trong ô văn bản, không đọc lại cả tài liệu. Khôi phục thêm mẫu UTF-8 bị giải mã nhầm thành Windows-1252 đã có trong nhật ký; không đổi nội dung tệp hoặc bảng mã toàn môi trường.
 
@@ -201,7 +228,7 @@ jobs:
 
           Truy vấn nhãn của trình quản lý tệp dùng văn bản lưu sẵn để tránh lỗi chờ luồng giao diện khi đổi thư mục. Lỗi có thêm mã hệ thống, vị trí mã và thao tác liên quan, không ghi đối số hoặc thông báo có thể chứa dữ liệu nhập. Nhật ký vẫn tối đa 500.000 ký tự và tự loại bản cũ nhất.
 
-          Kiểm thử gồm dòng văn bản nhiều dòng, hộp xác nhận đóng/hủy, mở ứng dụng có tiến trình con và các kiểm thử hồi quy hiện có. Wine trên máy tính và Robolectric không thay thế kiểm thử OnePlus/Box64. Lỗi tương thích .NET của Locale Emulator chưa được giải quyết bởi bản sửa cầu nối này. Không khẳng định đọc được mọi game; vấn đề ba/bốn ngón vẫn để riêng.
+          Kiểm thử gồm dòng văn bản nhiều dòng, hộp xác nhận đóng/hủy, mở ứng dụng có tiến trình con và các kiểm thử hồi quy hiện có. Wine trên máy tính và Robolectric không thay thế kiểm thử OnePlus/Box64. Lỗi tương thích .NET của Locale Emulator chưa được giải quyết bởi bản sửa cầu nối này. Không khẳng định đọc được mọi game hoặc khôi phục được mọi cử chỉ bị Android hủy.
 
           Android 8 trở lên, ARM64, cùng chữ ký bản trước. Đóng môi trường cũ, cài cập nhật rồi mở lại; không cần xóa dữ liệu. Người dùng tự tắt TalkBack khi dùng NVDA. Nhấn Quay lại để mở menu điều khiển.
           NOTES
