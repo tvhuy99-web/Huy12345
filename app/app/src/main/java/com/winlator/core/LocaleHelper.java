@@ -7,7 +7,14 @@ import android.os.LocaleList;
 
 import androidx.preference.PreferenceManager;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 
 public class LocaleHelper {
     private static final String[] supportedLocales = {"en_US", "pt_BR", "ru_RU", "vi_VN", "zh_CN"};
@@ -20,6 +27,13 @@ public class LocaleHelper {
         "ko_KR.UTF-8",
         "en_US.UTF-8",
         "ru_RU.UTF-8"
+    };
+    private static final String[] UTF8_LOCALE_ALIASES = {
+        "zh_CN.UTF-8",
+        "zh_TW.UTF-8",
+        "ja_JP.UTF-8",
+        "ko_KR.UTF-8",
+        "vi_VN.UTF-8"
     };
 
     public static final class WineLocaleSpec {
@@ -139,21 +153,65 @@ public class LocaleHelper {
         return new WineLocaleSpec("en_US.UTF-8", "en_US:en", "1252", "437", "10000", "0409", "00000409", "en-US", "ENU", "United States", "1");
     }
 
-    public static boolean isCompiledGlibcLocale(String locale) {
-        if (locale == null) return false;
+    /**
+     * Converts a POSIX locale identifier such as "zh_CN.UTF-8" to glibc's normalized
+     * directory name ("zh_CN.utf8"). Returns empty string if the locale is not UTF-8.
+     */
+    public static String toGlibcUtf8LocaleDirName(String locale) {
+        if (locale == null) return "";
         String trimmed = locale.trim();
-        return trimmed.equalsIgnoreCase("en_US.UTF-8")
-            || trimmed.equalsIgnoreCase("pt_BR.UTF-8")
-            || trimmed.equalsIgnoreCase("ru_RU.UTF-8")
-            || trimmed.equalsIgnoreCase("C.UTF-8");
+        int dotIdx = trimmed.indexOf('.');
+        if (dotIdx <= 0) return "";
+        String base = trimmed.substring(0, dotIdx);
+        String rest = trimmed.substring(dotIdx + 1);
+        int modIdx = rest.indexOf('@');
+        String codeset = modIdx >= 0 ? rest.substring(0, modIdx) : rest;
+        String modifier = modIdx >= 0 ? rest.substring(modIdx) : "";
+        String normalizedCodeset = codeset.toLowerCase(Locale.ENGLISH).replaceAll("[^a-z0-9]", "");
+        if (!"utf8".equals(normalizedCodeset)) return "";
+        return base + ".utf8" + modifier;
+    }
+
+    /**
+     * Ensures rootfs /usr/lib/locale contains compiled UTF-8 locale entries (aliased to
+     * en_US.utf8 when missing) so glibc setlocale(LC_ALL, "zh_CN.UTF-8") succeeds with
+     * CODESET="UTF-8" while Wine still receives LC_ALL=zh_CN.UTF-8 for CP936/LCID 0x0804.
+     */
+    public static File ensureGlibcUtf8Locales(File rootDir, String requestedLocale) {
+        if (rootDir == null) return null;
+        File localeDir = new File(rootDir, "usr/lib/locale");
+        File baseLocaleDir = new File(localeDir, "en_US.utf8");
+        if (!localeDir.isDirectory() || !baseLocaleDir.isDirectory()) return null;
+
+        Set<String> dirNames = new LinkedHashSet<>();
+        for (String alias : UTF8_LOCALE_ALIASES) {
+            String dirName = toGlibcUtf8LocaleDirName(alias);
+            if (!dirName.isEmpty()) dirNames.add(dirName);
+        }
+        String requestedDir = toGlibcUtf8LocaleDirName(requestedLocale);
+        if (!requestedDir.isEmpty()) dirNames.add(requestedDir);
+
+        for (String dirName : dirNames) {
+            if ("en_US.utf8".equals(dirName)) continue;
+            File target = new File(localeDir, dirName);
+            Path targetPath = target.toPath();
+            if (target.isDirectory()) continue;
+            try {
+                if (Files.isSymbolicLink(targetPath) || Files.exists(targetPath)) {
+                    Files.deleteIfExists(targetPath);
+                }
+                Files.createSymbolicLink(targetPath, Paths.get("en_US.utf8"));
+            } catch (IOException | UnsupportedOperationException | SecurityException e) {
+                FileUtils.copy(baseLocaleDir, target);
+            }
+        }
+        return localeDir;
     }
 
     public static void applyWineLocaleEnvVars(EnvVars envVars, String locale) {
         WineLocaleSpec spec = resolveWineLocaleSpec(locale);
-        // Never force LC_ALL to a locale missing from rootfs glibc (e.g. zh_CN.UTF-8),
-        // or glibc falls back to 7-bit C/ASCII and Wine corrupts UTF-8 filenames on Android storage.
-        envVars.remove("LC_ALL");
-        envVars.put("LC_CTYPE", isCompiledGlibcLocale(spec.locale) ? spec.locale : "en_US.UTF-8");
+        envVars.put("LC_ALL", spec.locale);
+        envVars.put("LC_CTYPE", spec.locale);
         envVars.put("LANG", spec.locale);
         envVars.put("LC_MESSAGES", spec.locale);
         envVars.put("LANGUAGE", spec.languageTag);

@@ -2,7 +2,12 @@ package com.winlator.core;
 
 import org.junit.Test;
 
+import java.io.File;
+import java.nio.file.Files;
+
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 public class LocaleHelperWineLocaleTest {
     @Test
@@ -44,13 +49,37 @@ public class LocaleHelperWineLocaleTest {
     @Test
     public void appliesWineLocaleEnvironmentVariables() {
         EnvVars envVars = new EnvVars();
-        envVars.put("LC_ALL", "zh_CN.UTF-8");
         LocaleHelper.applyWineLocaleEnvVars(envVars, "zh_CN.UTF-8");
-        assertEquals("", envVars.get("LC_ALL"));
+        assertEquals("zh_CN.UTF-8", envVars.get("LC_ALL"));
+        assertEquals("zh_CN.UTF-8", envVars.get("LC_CTYPE"));
         assertEquals("zh_CN.UTF-8", envVars.get("LANG"));
         assertEquals("zh_CN.UTF-8", envVars.get("LC_MESSAGES"));
-        assertEquals("en_US.UTF-8", envVars.get("LC_CTYPE"));
         assertEquals("zh_CN:zh", envVars.get("LANGUAGE"));
+    }
+
+    @Test
+    public void normalizesGlibcUtf8LocaleDirectoryNames() {
+        assertEquals("zh_CN.utf8", LocaleHelper.toGlibcUtf8LocaleDirName("zh_CN.UTF-8"));
+        assertEquals("zh_TW.utf8", LocaleHelper.toGlibcUtf8LocaleDirName("zh_TW.utf-8"));
+        assertEquals("ja_JP.utf8", LocaleHelper.toGlibcUtf8LocaleDirName("ja_JP.utf8"));
+        assertEquals("", LocaleHelper.toGlibcUtf8LocaleDirName("zh_CN.GBK"));
+        assertEquals("", LocaleHelper.toGlibcUtf8LocaleDirName("C"));
+    }
+
+    @Test
+    public void ensuresGlibcUtf8LocaleAliasesInRootFs() throws Exception {
+        File rootDir = Files.createTempDirectory("winlator-locale-test").toFile();
+        File enLocale = new File(rootDir, "usr/lib/locale/en_US.utf8");
+        assertTrue(enLocale.mkdirs());
+        File ctype = new File(enLocale, "LC_CTYPE");
+        assertTrue(ctype.createNewFile());
+
+        File localeDir = LocaleHelper.ensureGlibcUtf8Locales(rootDir, "zh_CN.UTF-8");
+        assertNotNull(localeDir);
+        assertTrue(new File(localeDir, "zh_CN.utf8/LC_CTYPE").isFile());
+        assertTrue(new File(localeDir, "zh_TW.utf8/LC_CTYPE").isFile());
+        assertTrue(new File(localeDir, "ja_JP.utf8/LC_CTYPE").isFile());
+        assertTrue(new File(localeDir, "ko_KR.utf8/LC_CTYPE").isFile());
     }
 
     @Test
