@@ -35,7 +35,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
         MENUS.put("reading",new String[]{"focus","window","read_all","inspect_controls","object_next","object_previous","object_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","start_menu","close_window"});
-        MENUS.put("tools",new String[]{"help","gesture_diagnostics","export_diagnostics","restart","disable"});
+        MENUS.put("tools",new String[]{"help","export_diagnostics","restart","disable"});
     }
     private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",
         "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ",
@@ -44,6 +44,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     public NvdaTouchController(XServerDisplayActivity activity,NvdaController nvda,FrameLayout root) {
         this.activity=activity;this.nvda=nvda;
         gestures=new NvdaGestureRecognizer(main,activity.getResources().getDisplayMetrics().density,this::gesture);
+        gestures.setTapWaitPolicy(this::shouldWaitForMultiTap);
         windowTouch=new NvdaWindowTouchInterceptor(activity.getWindow());
         touchInput=new NvdaTouchDispatcher(gestures,windowTouch::request);
         surface=new Surface();surface.setVisibility(View.GONE);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -168,13 +169,21 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private void leaveOverlay() {
         boolean held=modifiers.isHeld();normal(false);announce(activity.getString(R.string.nvda_touch_return)+(held?". Đã nhả các phím.":""));
     }
+    private void syncBindings() {
+        String profile=activity.getContainer().getExtra(NvdaGestureBindings.EXTRA);
+        if(!profile.equals(profileData)) {profileData=profile;bindings=new NvdaGestureBindings(profile);}
+    }
+    private boolean shouldWaitForMultiTap(int fingers) {
+        if(mode!=Mode.NORMAL)return true;
+        syncBindings();
+        return bindings.needsMultiTapWait(fingers);
+    }
     private void gesture(int fingers,String kind) {
         if(!isEnabled())return;
         NvdaDiagnosticLog.record("gesture.recognized","fingers="+fingers+"; kind="+kind+"; mode="+mode);
         currentGesture=NvdaGestureBindings.id(fingers,kind);
         if(mode!=Mode.NORMAL) {overlay(fingers,kind);return;}
-        String profile=activity.getContainer().getExtra(NvdaGestureBindings.EXTRA);
-        if(!profile.equals(profileData)) {profileData=profile;bindings=new NvdaGestureBindings(profile);}
+        syncBindings();
         String id=NvdaGestureBindings.id(fingers,kind),action=bindings.action(id);
         if(fingers>=3) {lastMultiGesture=id;lastMultiAction=action.startsWith("key:")?"tổ hợp tùy chỉnh":action;}
         perform(action);

@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Bundle;
@@ -45,6 +46,7 @@ import com.winlator.contentdialog.VKD3DConfigDialog;
 import com.winlator.contentdialog.VirGLConfigDialog;
 import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.core.Callback;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
@@ -114,6 +116,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private RootFS rootFS;
     private FrameRating frameRating;
     private Runnable editInputControlsCallback;
+    private Callback<Uri> openFileCallback;
     private Shortcut shortcut;
     private String[] graphicsDriver = {GraphicsDrivers.DEFAULT_VULKAN_DRIVER, GraphicsDrivers.DEFAULT_OPENGL_DRIVER};
     private boolean skipGraphicsRendering = false;
@@ -307,6 +310,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 editInputControlsCallback = null;
             }
         }
+        else if (requestCode == MainActivity.OPEN_FILE_REQUEST_CODE && resultCode == Activity.RESULT_OK && data != null) {
+            if (openFileCallback != null) {
+                openFileCallback.call(data.getData());
+                openFileCallback = null;
+            }
+        }
+    }
+
+    public void setOpenFileCallback(Callback<Uri> openFileCallback) {
+        this.openFileCallback = openFileCallback;
     }
 
     @Override

@@ -78,6 +78,12 @@
     <string name="nvda_gesture_custom">Tùy chỉnh</string>
     <string name="nvda_gesture_save">Lưu</string>
     <string name="nvda_gesture_close">Đóng</string>
+    <string name="nvda_gesture_import_export">Xuất / Nhập tệp cử chỉ</string>
+    <string name="nvda_gesture_export_file">Xuất tệp cử chỉ</string>
+    <string name="nvda_gesture_import_file">Nhập tệp cử chỉ</string>
+    <string name="nvda_gesture_export_failed">Không thể xuất tệp cử chỉ.</string>
+    <string name="nvda_gesture_import_success">Đã nhập bộ cử chỉ.</string>
+    <string name="nvda_gesture_import_failed">Tệp cử chỉ không hợp lệ.</string>
     <string name="nvda_gesture_invalid_shortcut">Tổ hợp phím không hợp lệ</string>
     <string name="nvda_copied">Đã sao chép câu gần nhất.</string>
     <string name="nvda_no_recent_speech">Chưa có câu để sao chép.</string>

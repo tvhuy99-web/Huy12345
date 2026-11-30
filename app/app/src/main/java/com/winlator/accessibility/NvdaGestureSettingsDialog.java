@@ -1,18 +1,28 @@
 package com.winlator.accessibility;
 
+import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.text.InputType;
 import android.widget.*;
+import androidx.core.content.FileProvider;
+import com.winlator.MainActivity;
 import com.winlator.R;
+import com.winlator.XServerDisplayActivity;
 import com.winlator.container.Container;
+import com.winlator.core.Callback;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /** Compact Android settings, accessible with TalkBack before entering the environment. */
 public final class NvdaGestureSettingsDialog {
     private final Context context;
     private final Container container;
-    private final NvdaGestureBindings bindings;
+    private NvdaGestureBindings bindings;
     private final List<String> ids=NvdaGestureBindings.gestures();
     private ArrayAdapter<String> adapter;
     public NvdaGestureSettingsDialog(Context context,Container container) {
@@ -20,7 +30,11 @@ public final class NvdaGestureSettingsDialog {
     }
     public void show() {
         ListView list=new ListView(context);list.setId(android.R.id.list);adapter=new ArrayAdapter<>(context,android.R.layout.simple_list_item_1,new ArrayList<>());
-        list.setAdapter(adapter);refresh();list.setOnItemClickListener((parent,view,position,id)->choose(ids.get(position)));
+        list.setAdapter(adapter);refresh();
+        list.setOnItemClickListener((parent,view,position,id)->{
+            if(position<ids.size())choose(ids.get(position));
+            else showFileMenu();
+        });
         AlertDialog dialog=new AlertDialog.Builder(context).setTitle(R.string.gestures).setView(list)
             .setNegativeButton(R.string.nvda_gesture_close,null).setNeutralButton(R.string.nvda_gesture_reset,null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(b->
@@ -29,7 +43,12 @@ public final class NvdaGestureSettingsDialog {
                 .setNegativeButton(android.R.string.cancel,null).show()));
         dialog.show();
     }
-    private void refresh() {adapter.clear();for(String id:ids)adapter.add(NvdaGestureBindings.gestureLabel(id)+"\n"+NvdaGestureBindings.actionLabel(bindings.action(id)));adapter.notifyDataSetChanged();}
+    private void refresh() {
+        adapter.clear();
+        for(String id:ids)adapter.add(NvdaGestureBindings.gestureLabel(id)+"\n"+NvdaGestureBindings.actionLabel(bindings.action(id)));
+        adapter.add(context.getString(R.string.nvda_gesture_import_export));
+        adapter.notifyDataSetChanged();
+    }
     private void save() {container.putExtra(NvdaGestureBindings.EXTRA,bindings.json());container.saveData();refresh();}
     private void choose(String id) {
         String[] values=NvdaGestureBindings.ACTIONS;String[] names=new String[values.length];int selected=-1;
@@ -51,5 +70,72 @@ public final class NvdaGestureSettingsDialog {
             try {bindings.set(id,"key:"+NvdaShortcut.parse(input.getText().toString()).display());save();dialog.dismiss();}
             catch(IllegalArgumentException e) {input.setError(context.getString(R.string.nvda_gesture_invalid_shortcut));}
         }));dialog.show();input.requestFocus();
+    }
+    private void showFileMenu() {
+        String[] items={context.getString(R.string.nvda_gesture_export_file),context.getString(R.string.nvda_gesture_import_file)};
+        new AlertDialog.Builder(context).setTitle(R.string.nvda_gesture_import_export)
+            .setItems(items,(d,which)->{if(which==0)exportProfile();else importProfile();})
+            .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void exportProfile() {
+        try {
+            File file=writeProfileFile(context,container,bindings);
+            Uri uri=FileProvider.getUriForFile(context,context.getPackageName()+".FileProvider",file);
+            Intent send=new Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM,uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newRawUri(file.getName(),uri));
+            Intent chooser=Intent.createChooser(send,context.getString(R.string.nvda_gesture_export_file));
+            if(!(context instanceof Activity))chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(chooser);
+        } catch(Exception e) {
+            Toast.makeText(context,R.string.nvda_gesture_export_failed,Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void importProfile() {
+        Callback<Uri> callback=uri->{
+            if(uri==null)return;
+            if(importFromUri(uri))Toast.makeText(context,R.string.nvda_gesture_import_success,Toast.LENGTH_SHORT).show();
+            else Toast.makeText(context,R.string.nvda_gesture_import_failed,Toast.LENGTH_SHORT).show();
+        };
+        if(context instanceof MainActivity) {
+            ((MainActivity)context).setOpenFileCallback(callback);
+        } else if(context instanceof XServerDisplayActivity) {
+            ((XServerDisplayActivity)context).setOpenFileCallback(callback);
+        } else {
+            Toast.makeText(context,R.string.nvda_gesture_import_failed,Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
+        ((Activity)context).startActivityForResult(intent,MainActivity.OPEN_FILE_REQUEST_CODE);
+    }
+    boolean importFromUri(Uri uri) {
+        try(InputStream in=context.getContentResolver().openInputStream(uri)) {
+            if(in==null)return false;
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] buf=new byte[4096];int n,total=0;
+            while((n=in.read(buf))>0) {
+                total+=n;
+                if(total>65536)return false;
+                out.write(buf,0,n);
+            }
+            bindings=NvdaGestureBindings.parseStrict(out.toString(StandardCharsets.UTF_8.name()));
+            save();
+            return true;
+        } catch(Exception e) {
+            return false;
+        }
+    }
+    static File writeProfileFile(Context context,Container container,NvdaGestureBindings bindings) throws IOException {
+        File dir=new File(context.getFilesDir(),"diagnostics");
+        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create export folder");
+        String rawName=container!=null&&container.getName()!=null?container.getName().trim():"winlator";
+        String safe=rawName.replaceAll("[^a-zA-Z0-9._-]+","-").replaceAll("^-+|-+$","");
+        if(safe.isEmpty())safe="winlator";
+        File file=new File(dir,"cu-chi-"+safe+".json");
+        try(Writer writer=new OutputStreamWriter(new FileOutputStream(file),StandardCharsets.UTF_8)) {
+            writer.write(bindings.prettyJson());
+        }
+        return file;
     }
 }

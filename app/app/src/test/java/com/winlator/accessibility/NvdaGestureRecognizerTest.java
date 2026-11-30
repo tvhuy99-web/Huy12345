@@ -62,12 +62,19 @@ public class NvdaGestureRecognizerTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));assertTrue(commands.isEmpty());
         tap(1200);detector.cancel();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(370));assertTrue(commands.isEmpty());
     }
-    @Test public void pinchNeverBecomesAnArrow() {
+    @Test public void pinchIsRecognizedAndNeverBecomesAnArrow() {
         event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
         event(20,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,100,200,100);
         event(100,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},0,100,300,100);
         event(120,MotionEvent.ACTION_UP,new int[]{7},0,100);
-        assertTrue(commands.isEmpty());
+        assertEquals(List.of("2:pinch_out"),commands);
+
+        commands.clear();
+        event(300,MotionEvent.ACTION_DOWN,new int[]{7},0,100);
+        event(320,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},0,100,300,100);
+        event(400,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},100,100,200,100);
+        event(420,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        assertEquals(List.of("2:pinch_in"),commands);
     }
     @Test public void threeFingerTapWaitsSoDoubleAndTripleRemainAvailable() {
         event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
@@ -328,5 +335,47 @@ public class NvdaGestureRecognizerTest {
         event(100,MotionEvent.ACTION_UP,new int[]{1},100,100);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
         assertTrue(commands.isEmpty());assertTrue(detector.diagnostics().contains("POINTER_CANCEL"));
+    }
+    @Test public void longPressAndDoubleHoldWorkForOneTwoThreeFingers() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(500,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        assertEquals(List.of("1:hold"),commands);
+
+        commands.clear();
+        tap(1000);
+        event(1150,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(1650,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        assertEquals(List.of("1:double_hold"),commands);
+
+        commands.clear();
+        event(2000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(2020,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(2040,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        event(2700,MotionEvent.ACTION_POINTER_UP|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        event(2710,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},100,100,200,100);
+        event(2720,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        assertEquals(List.of("3:hold"),commands);
+    }
+    @Test public void twoFingerTurnAndSplitTapAndImmediateSingleTapWork() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{1},200,300);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},200,300,280,300);
+        event(90,MotionEvent.ACTION_MOVE,new int[]{1,2},200,200,280,200);
+        event(170,MotionEvent.ACTION_MOVE,new int[]{1,2},300,200,380,200);
+        event(180,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},300,200,380,200);
+        event(190,MotionEvent.ACTION_UP,new int[]{1},300,200);
+        assertEquals(List.of("2:up_right"),commands);
+
+        commands.clear();
+        event(500,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(900,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,220,100);
+        event(960,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},100,100,220,100);
+        event(1020,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        assertEquals(List.of("2:split_tap"),commands);
+
+        commands.clear();
+        detector.setTapWaitPolicy(fingers->false);
+        tap(1500);
+        assertEquals(List.of("1:tap"),commands);
     }
 }

@@ -11,13 +11,20 @@ public final class NvdaGestureBindings {
         "hold_ctrl","hold_windows","hold_alt","hold_shift","cancel_modifiers","menu","function_keys","digit_keys","keyboard",
         "focus","window","read_all","inspect_controls","object_next","object_previous","object_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu","windows","files","desktop","start_menu","close_window",
         "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","select_all","copy","cut","paste",
-        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","help","gesture_diagnostics","export_diagnostics","restart","exit"};
+        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","help","export_diagnostics","restart","exit"};
     private static final LinkedHashMap<String,String> DEFAULTS=new LinkedHashMap<>();
     static {
         for(int fingers=1;fingers<=4;fingers++) {
             for(String direction:DIRECTIONS)DEFAULTS.put(id(fingers,direction),"none");
-            if(fingers==1)for(String first:DIRECTIONS)for(String second:DIRECTIONS)if(!first.equals(second))DEFAULTS.put(id(1,first+"_"+second),"none");
+            if(fingers==1 || fingers==2)for(String first:DIRECTIONS)for(String second:DIRECTIONS)if(!first.equals(second))DEFAULTS.put(id(fingers,first+"_"+second),"none");
             for(String tap:new String[]{"tap","double","triple"})DEFAULTS.put(id(fingers,tap),"none");
+            if(fingers<=3)DEFAULTS.put(id(fingers,"hold"),"none");
+            if(fingers<=2)DEFAULTS.put(id(fingers,"double_hold"),"none");
+            if(fingers==2) {
+                DEFAULTS.put(id(2,"pinch_in"),"none");
+                DEFAULTS.put(id(2,"pinch_out"),"none");
+                DEFAULTS.put(id(2,"split_tap"),"none");
+            }
         }
         defaults(1,new String[]{"up","down","left","right","tap","double"},new String[]{"up","down","left","right","silence","enter"});
         defaults(2,new String[]{"up","down","left","right","tap","double"},new String[]{"tab","shift_tab","hold_ctrl","hold_windows","focus","window"});
@@ -29,17 +36,35 @@ public final class NvdaGestureBindings {
     public static List<String> gestures() {return new ArrayList<>(DEFAULTS.keySet());}
     private final Map<String,String> overrides=new LinkedHashMap<>();
     public NvdaGestureBindings(String data) {
-        if(data==null || data.length()>16384)return;
+        if(data==null || data.length()>65536)return;
         try {
             JSONObject document=new JSONObject(data);if(document.optInt("version")!=1)return;
             JSONObject values=document.optJSONObject("mappings");if(values==null)return;
             for(String id:DEFAULTS.keySet())if(values.has(id))try {set(id,values.getString(id));}catch(Exception ignored) { }
         } catch(Exception ignored) { }
     }
+    public static NvdaGestureBindings parseStrict(String data) {
+        if(data==null || data.trim().isEmpty() || data.length()>65536)throw new IllegalArgumentException("Invalid gesture file");
+        try {
+            JSONObject document=new JSONObject(data);
+            if(document.optInt("version",-1)!=1)throw new IllegalArgumentException("Unsupported version");
+            JSONObject values=document.optJSONObject("mappings");
+            if(values==null)throw new IllegalArgumentException("Missing mappings");
+            NvdaGestureBindings parsed=new NvdaGestureBindings("");
+            for(String id:DEFAULTS.keySet())if(values.has(id))try {parsed.set(id,values.getString(id));}catch(Exception ignored) { }
+            return parsed;
+        } catch(IllegalArgumentException e) {throw e;}
+        catch(Exception e) {throw new IllegalArgumentException("Invalid JSON",e);}
+    }
     public String action(String id) {return overrides.containsKey(id)?overrides.get(id):DEFAULTS.getOrDefault(id,"none");}
+    public boolean needsMultiTapWait(int fingers) {
+        if(!"none".equals(action(id(fingers,"double"))))return true;
+        if(!"none".equals(action(id(fingers,"triple"))))return true;
+        return fingers<=2 && !"none".equals(action(id(fingers,"double_hold")));
+    }
     public void set(String id,String action) {
         if(!DEFAULTS.containsKey(id))throw new IllegalArgumentException();
-        String value=action;
+        String value="gesture_diagnostics".equals(action)?"export_diagnostics":action;
         if(value.startsWith("key:"))value="key:"+NvdaShortcut.parse(value.substring(4)).display();
         else if(!Arrays.asList(ACTIONS).contains(value))throw new IllegalArgumentException();
         if(value.equals(DEFAULTS.get(id)))overrides.remove(id);else overrides.put(id,value);
@@ -49,9 +74,18 @@ public final class NvdaGestureBindings {
         try {return new JSONObject().put("version",1).put("mappings",new JSONObject(overrides)).toString();}
         catch(Exception e) {throw new IllegalStateException(e);}
     }
+    public String prettyJson() {
+        try {return new JSONObject().put("version",1).put("mappings",new JSONObject(overrides)).toString(2);}
+        catch(Exception e) {throw new IllegalStateException(e);}
+    }
     public static String gestureLabel(String id) {
         String[] parts=id.split(":",2);String count=parts[0];String kind=parts[1];
         if(kind.equals("tap") || kind.equals("double") || kind.equals("triple"))return "Chạm "+(kind.equals("tap")?"một":kind.equals("double")?"hai":"ba")+" lần bằng "+count+" ngón tay";
+        if(kind.equals("hold"))return "Nhấn giữ bằng "+count+" ngón tay";
+        if(kind.equals("double_hold"))return "Chạm hai lần rồi giữ bằng "+count+" ngón tay";
+        if(kind.equals("pinch_in"))return "Chụm hai ngón tay";
+        if(kind.equals("pinch_out"))return "Tách hai ngón tay";
+        if(kind.equals("split_tap"))return "Giữ ngón một rồi gõ ngón hai";
         String[] legs=kind.split("_");return "Vuốt "+direction(legs[0])+(legs.length>1?" rồi "+direction(legs[1]):"")+" bằng "+count+" ngón tay";
     }
     private static String direction(String value) {switch(value) {case "up":return "lên";case "down":return "xuống";case "left":return "sang trái";default:return "sang phải";}}
@@ -81,8 +115,8 @@ public final class NvdaGestureBindings {
             case "close_window":return "Đóng cửa sổ";case "desktop":return "Windows+D";case "start_menu":return "Trình đơn Start";case "alt_tab":return "Alt+Tab";case "alt_shift_tab":return "Alt+Shift+Tab";
             case "home":return "Home";case "end":return "End";case "page_up":return "Page Up";case "page_down":return "Page Down";
             case "backspace":return "Backspace";case "delete":return "Delete";case "select_all":return "Ctrl+A";case "copy":return "Ctrl+C";case "cut":return "Ctrl+X";case "paste":return "Ctrl+V";
-            case "gesture_diagnostics":return "Sao chép nhật ký công cụ";
-            case "export_diagnostics":return "Chia sẻ nhật ký công cụ";
+            case "gesture_diagnostics":
+            case "export_diagnostics":return "Xuất nhật ký công cụ";
             case "help":return "Hướng dẫn cử chỉ";case "restart":return "Khởi động lại NVDA";case "exit":return "Thoát môi trường";
             default:throw new IllegalArgumentException();
         }

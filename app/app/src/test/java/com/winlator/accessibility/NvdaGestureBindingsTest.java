@@ -7,7 +7,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28)
 public class NvdaGestureBindingsTest {
     @Test public void defaultsCoverAllRequestedGesturesAndNewNavigation() {
-        NvdaGestureBindings b=new NvdaGestureBindings("");assertEquals(40,NvdaGestureBindings.gestures().size());
+        NvdaGestureBindings b=new NvdaGestureBindings("");assertEquals(60,NvdaGestureBindings.gestures().size());
         assertEquals("left",b.action("1:left"));assertEquals("right",b.action("1:right"));
         assertEquals("tab",b.action("2:up"));assertEquals("shift_tab",b.action("2:down"));
         assertEquals("none",b.action("4:tap"));assertEquals("menu",b.action("3:tap"));
@@ -37,5 +37,27 @@ public class NvdaGestureBindingsTest {
         assertEquals("control+c",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("copy")).canonical());
         assertEquals("control+shift+s",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("key:Ctrl+Shift+S")).canonical());
         assertNull(NvdaGestureBindings.shortcutFor("window"));
+    }
+    @Test public void strictImportValidatesAndRestoresNewGestures() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("1:hold","menu");
+        b.set("2:double_hold","keyboard");
+        b.set("2:up_right","key:Ctrl+S");
+        b.set("2:pinch_in","close_window");
+        b.set("2:pinch_out","read_all");
+        b.set("2:split_tap","enter");
+        b.set("3:hold","restart");
+        NvdaGestureBindings imported=NvdaGestureBindings.parseStrict(b.prettyJson());
+        assertEquals("menu",imported.action("1:hold"));
+        assertEquals("keyboard",imported.action("2:double_hold"));
+        assertEquals("key:Ctrl+S",imported.action("2:up_right"));
+        assertEquals("close_window",imported.action("2:pinch_in"));
+        assertEquals("read_all",imported.action("2:pinch_out"));
+        assertEquals("enter",imported.action("2:split_tap"));
+        assertEquals("restart",imported.action("3:hold"));
+        try {
+            NvdaGestureBindings.parseStrict("{"hello":1}");
+            fail("Expected invalid JSON to throw");
+        } catch(IllegalArgumentException expected) { }
     }
 }
