@@ -278,7 +278,7 @@ public final class NvdaVoiceSettingsDialog {
             .thenComparing(l -> !"vi".equalsIgnoreCase(l.getLanguage()))
             .thenComparing(l -> !"zh".equalsIgnoreCase(l.getLanguage()))
             .thenComparing(l -> !"en".equalsIgnoreCase(l.getLanguage()))
-            .thenComparing(Locale::getDisplayName));
+            .thenComparing(locale -> locale.getDisplayName()));
 
         List<String> langLabels = new ArrayList<>();
         int selectedIndex = 0;
