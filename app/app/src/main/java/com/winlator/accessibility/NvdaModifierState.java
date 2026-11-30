@@ -23,4 +23,6 @@ public final class NvdaModifierState {
     public void interruptSequence() {previous="";previousTime=-1;}
     public void clear() {held.clear();interruptSequence();}
     public boolean isHeld() {return !held.isEmpty();}
+    public Set<String> snapshot() {return new LinkedHashSet<>(held);}
+    public NvdaShortcut preview(NvdaShortcut shortcut) {return shortcut.withModifiers(held);}
 }

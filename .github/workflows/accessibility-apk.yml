@@ -135,10 +135,10 @@ jobs:
           tests = sum(int(x.get('tests', 0)) for x in results)
           failures = sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in results)
           skipped = sum(int(x.get('skipped', 0)) for x in results)
-          required = {'NvdaGestureRecognizerTest': 55, 'NvdaFeedbackSchedulerTest': 7, 'NvdaGestureBindingsTest': 7,
-                      'NvdaGestureSensitivityControlsTest': 2}
+          required = {'NvdaGestureRecognizerTest': 58, 'NvdaFeedbackSchedulerTest': 7, 'NvdaGestureBindingsTest': 7, 'NvdaTouchDispatcherTest': 10,
+                      'NvdaGestureSensitivityControlsTest': 3}
           suites = {x.get('name', '').rsplit('.', 1)[-1]: int(x.get('tests', 0)) for x in results}
-          assert tests >= 171 and failures == 0 and skipped == 0, (tests, failures, skipped)
+          assert tests >= 178 and failures == 0 and skipped == 0, (tests, failures, skipped)
           for suite, minimum in required.items():
               assert suites.get(suite, 0) >= minimum, (suite, suites.get(suite, 0))
           print(f'{tests} automated tests passed; {failures} failures; {skipped} skipped')

@@ -46,6 +46,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         gestures=new NvdaGestureRecognizer(main,activity.getResources().getDisplayMetrics().density,this::gesture);
         gestures.setTapWaitPolicy(this::shouldWaitForMultiTap);
         gestures.setCancelledTapPolicy(this::allowCancelledTap);
+        gestures.setTapContext(this::tapContext);
         windowTouch=new NvdaWindowTouchInterceptor(activity.getWindow());
         touchInput=new NvdaTouchDispatcher(gestures,windowTouch::request);
         surface=new Surface();surface.setVisibility(View.GONE);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -107,7 +108,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private void command(String action) {command(action,"",false);}
     private void command(String action,String text) {command(action,text,false);}
     private void command(String action,String text,boolean manual) {
-        nvda.command(action,text,ok->{if(!ok&&!closed)failure(manual);});
+        final int ticket=voiceGeneration;
+        nvda.command(action,text,ok->{if(!ok&&!closed&&(manual||ticket==voiceGeneration))failure(manual);});
     }
     private long lastFailureNotice,lastBusyNotice;
     private void failure(boolean manual) {
@@ -119,13 +121,15 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private void key(String value,boolean manual) {
         try {
             NvdaShortcut shortcut=modifiers.consume(NvdaShortcut.parse(value));
+            final int ticket=voiceGeneration;
             nvda.shortcut(shortcut,new NvdaController.CommandResult() {
                 public void done(boolean ok) {
+                    if(!manual&&ticket!=voiceGeneration)return;
                     if(!ok&&!closed)failure(manual);
                     else if(ok&&!closed&&(manual||isEnabled())&&shortcut.modifiers.isEmpty()&&Arrays.asList("control","windows","alt","shift").contains(shortcut.key))announce("Đã nhấn "+shortcut.display()+".",manual);
                 }
                 public void busy() {
-                    long now=SystemClock.uptimeMillis();if(closed||now-lastBusyNotice<1500)return;lastBusyNotice=now;
+                    long now=SystemClock.uptimeMillis();if(closed||(!manual&&ticket!=voiceGeneration)||now-lastBusyNotice<1500)return;lastBusyNotice=now;
                     String notice="Đang xử lý thao tác trước. Hãy chờ.";
                     if(manual)android.widget.Toast.makeText(activity,notice,android.widget.Toast.LENGTH_SHORT).show();else rescue(notice);
                 }
@@ -183,13 +187,22 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         syncBindings();
         return bindings.needsMultiTapWait(fingers);
     }
-    private boolean allowCancelledTap(int fingers,String kind) {
-        if(!isEnabled()||!activity.hasWindowFocus()||activity.isFinishing()||mode!=Mode.NORMAL||modifiers.isHeld())return false;
+    private Object tapContext() {
+        if(!isEnabled()||!activity.hasWindowFocus()||activity.isFinishing()||activity.getXServer()==null)return null;
         syncBindings();
-        // An Android CANCEL cannot prove intent. Only known non-key,
-        // non-destructive actions may be recovered automatically.
-        boolean allowed=bindings.safeCancelledTap(fingers,kind);
-        if(!allowed)rescue("Android đã hủy chạm "+fingers+" ngón. Không gửi phím để tránh thao tác nhầm.");
+        // The sample captures its game context. Winlator can observe the X
+        // target, profile, local mode and held modifiers, not private game state.
+        return Arrays.asList(mode,activity.getXServer().windowManager.getFocusedWindow(),profileData,
+                modifiers.snapshot(),NvdaGesturePreferences.allowRiskyRecovery(activity.getPreferences()));
+    }
+    private boolean allowCancelledTap(int fingers,String kind) {
+        if(tapContext()==null||mode!=Mode.NORMAL||activity.getXServer().windowManager.getFocusedWindow()==null)return false;
+        String action=bindings.action(NvdaGestureBindings.id(fingers,kind));
+        String shortcut=NvdaGestureBindings.shortcutFor(action);
+        NvdaShortcut effective=shortcut==null?null:modifiers.preview(NvdaShortcut.parse(shortcut));
+        boolean allowed=bindings.allowCancelledTap(fingers,kind,effective,
+                NvdaGesturePreferences.allowRiskyRecovery(activity.getPreferences()));
+        if(!allowed)rescue(activity.getString(R.string.nvda_cancelled_risky_notice));
         return allowed;
     }
     private void gesture(int fingers,String kind) {
@@ -228,7 +241,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
             case "gesture_diagnostics":copyDiagnostics();return;
             case "export_diagnostics":exportDiagnostics();return;
-            case "copy_last":nvda.copyRecentSpeech(ok->{if(!ok&&(manual||isEnabled()))announce(activity.getString(R.string.nvda_no_recent_speech),manual);});return;
+            case "copy_last": {
+                int ticket=voiceGeneration;
+                nvda.copyRecentSpeech(ok->{if(!ok&&(manual||(isEnabled()&&ticket==voiceGeneration)))announce(activity.getString(R.string.nvda_no_recent_speech),manual);});
+                return;
+            }
             case "exit":modifiers.clear();mode=Mode.EXIT;surface.invalidate();announce(activity.getString(R.string.nvda_exit_confirm));return;
             case "restart":modifiers.clear();nvda.restart();announce(activity.getString(R.string.nvda_starting),manual);return;
             case "help":announce(activity.getString(R.string.nvda_touch_help),manual);return;

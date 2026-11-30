@@ -137,4 +137,6 @@
     <string name="nvda_swipe_reset">Khôi phục độ nhạy mặc định</string>
     <string name="nvda_swipe_reset_done">Đã khôi phục độ nhạy cử chỉ</string>
     <string name="nvda_gesture_no_command">Chưa có lệnh.</string>
+    <string name="nvda_cancelled_risky_recovery">Khôi phục cả lệnh xóa và lệnh rủi ro khi Android hủy chạm (có thể kích hoạt nhầm)</string>
+    <string name="nvda_cancelled_risky_notice">Đã chặn lệnh rủi ro do Android hủy chạm. Có thể cho phép trong cài đặt cử chỉ.</string>
 </resources>

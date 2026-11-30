@@ -9,7 +9,7 @@ public final class NvdaGestureRecognizer {
     public interface Listener { void onGesture(int fingers, String gesture); }
     public interface TapWaitPolicy { boolean shouldWaitForMultiTap(int fingers); }
     public interface CancelledTapPolicy { boolean allow(int fingers,String kind); }
-    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, HOLD_MAX=3000, TAP_GAP=250, JOIN_MAX=300, SPLIT_HOLD_MIN=140;
+    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, HOLD_MAX=3000, TAP_GAP=250, JOIN_MAX=300, MULTI_JOIN_MAX=400, SPLIT_HOLD_MIN=140;
     private static final float AGREEMENT=.72f;
     private static final class Trace {
         final float startX,startY;
@@ -25,6 +25,8 @@ public final class NvdaGestureRecognizer {
     private TapWaitPolicy tapWaitPolicy;
     private CancelledTapPolicy cancelledTapPolicy;
     private boolean pendingRecovered;
+    private java.util.function.Supplier<Object> tapContext=()->Boolean.TRUE;
+    private Object sessionOwner,pendingOwner;
     private final float slop,density;
     private NvdaGesturePreferences swipeSettings=NvdaGesturePreferences.defaults();
     private float distance,axisRatio;
@@ -47,6 +49,7 @@ public final class NvdaGestureRecognizer {
     }
     public void setTapWaitPolicy(TapWaitPolicy policy) {this.tapWaitPolicy=policy;}
     public void setCancelledTapPolicy(CancelledTapPolicy policy) {this.cancelledTapPolicy=policy;}
+    public void setTapContext(java.util.function.Supplier<Object> context) {tapContext=Objects.requireNonNull(context);}
     // Freeze the tuning at ACTION_DOWN so an in-progress gesture never changes rules.
     void setSwipeSettings(NvdaGesturePreferences settings) {swipeSettings=Objects.requireNonNull(settings);}
     public void cancel() {record("LOCAL_CANCEL","bỏ",lastEventTime);clearPending();resetSession();}
@@ -78,12 +81,12 @@ public final class NvdaGestureRecognizer {
         if(recent.isEmpty()&&!(session&&fingers>=3))text+="\nChưa có chuỗi từ ba ngón.";
         return text;
     }
-    private void clearPending() {if(pending!=null)handler.removeCallbacks(pending);pending=null;taps=0;pendingRecovered=false;}
+    private void clearPending() {if(pending!=null)handler.removeCallbacks(pending);pending=null;taps=0;pendingRecovered=false;pendingOwner=null;}
     private void flushPending() {
         if(pending!=null) {
-            int count=pendingFingers,number=taps;boolean recovered=pendingRecovered;clearPending();
+            int count=pendingFingers,number=taps;boolean recovered=pendingRecovered;Object owner=pendingOwner;clearPending();
             // A new non-tap gesture must not accidentally confirm a recovered tap.
-            if(!recovered)emitTap(count,number,false);
+            if(!recovered&&owner!=null&&owner.equals(tapContext.get()))emitTap(count,number,false);
         }
     }
     private String direction(float dx,float dy) {
@@ -92,7 +95,8 @@ public final class NvdaGestureRecognizer {
         return null;
     }
     private boolean still() {
-        for(Trace trace:traces.values())if(trace.maximumMovement>slop)return false;
+        float threshold=fingers>=3?Math.min(32*density,distance*.6f):slop;
+        for(Trace trace:traces.values())if(trace.maximumMovement>threshold)return false;
         return true;
     }
     private void updatePositions(MotionEvent event) {
@@ -186,7 +190,7 @@ public final class NvdaGestureRecognizer {
         if("tap".equals(kind)) {
             queueTap(count,time,false);
         } else if("hold".equals(kind)) {
-            if(pending!=null&&taps==1&&pendingFingers==count&&count<=2&&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
+            if(pending!=null&&!pendingRecovered&&Objects.equals(sessionOwner,pendingOwner)&&taps==1&&pendingFingers==count&&count<=2&&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
                 clearPending();
                 listener.onGesture(count,"double_hold");
             } else {
@@ -206,7 +210,8 @@ public final class NvdaGestureRecognizer {
     }
 
     private void queueTap(int count,long time,boolean recovered) {
-        if(pending!=null&&pendingFingers==count&&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
+        if(sessionOwner==null||!sessionOwner.equals(tapContext.get())) {clearPending();return;}
+        if(pending!=null&&Objects.equals(sessionOwner,pendingOwner)&&pendingFingers==count&&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
             taps++;
             pendingRecovered|=recovered;
             if(taps==3) {boolean synthetic=pendingRecovered;clearPending();emitTap(count,3,synthetic);return;}
@@ -217,31 +222,37 @@ public final class NvdaGestureRecognizer {
             if(!recovered&&tapWaitPolicy!=null&&!tapWaitPolicy.shouldWaitForMultiTap(count)) {
                 emitTap(count,1,false);return;
             }
-            pendingFingers=count;taps=1;pendingRecovered=recovered;
+            pendingFingers=count;taps=1;pendingRecovered=recovered;pendingOwner=sessionOwner;
         }
         pendingTime=time;
         pending=()->{
             int n=pendingFingers,number=taps;boolean synthetic=pendingRecovered;
-            clearPending();emitTap(n,number,synthetic);
+            Object owner=pendingOwner;clearPending();
+            if(owner!=null&&owner.equals(tapContext.get()))emitTap(n,number,synthetic);
+            else NvdaDiagnosticLog.record("gesture.recovery.blocked","reason=context-changed");
         };
         handler.postDelayed(pending,TAP_GAP);
     }
 
     private boolean canRecoverCancelledTap(MotionEvent event) {
         long elapsed=event.getEventTime()-downTime;
-        if(cancelledTapPolicy==null||!session||invalid||released||splitLateJoin
-                ||fingers<3||fingers>4||fingers!=traces.size()||!matchesActive(event)
-                ||elapsed<0||elapsed>700||(event.getFlags()&MotionEvent.FLAG_CANCELED)!=0||!still())return false;
-        // Like the sample app, verify every pointer and its movement. Do not
-        // update the actual traces from a CANCEL event, which is not a release.
-        float threshold=Math.min(slop,distance*.6f);
+        // FLAG_CANCELED is normally set on ACTION_CANCEL itself. Only a
+        // cancelled POINTER_UP is rejected unconditionally in onTouch.
+        String reason=null;
+        if(cancelledTapPolicy==null||!session||invalid||released||splitLateJoin)reason="invalid-session";
+        else if(fingers<3||fingers>4||fingers!=traces.size()||!matchesActive(event))reason="pointer-mismatch";
+        else if(elapsed<0||elapsed>700)reason="duration";
+        else if(sessionOwner==null||!sessionOwner.equals(tapContext.get()))reason="context-changed";
+        if(reason!=null) {NvdaDiagnosticLog.record("gesture.recovery.rejected","reason="+reason+"; flags="+event.getFlags());return false;}
+        // Sample app: movement threshold independent of ordinary tap slop.
+        float threshold=Math.min(32*density,distance*.6f);
         for(int i=0;i<event.getPointerCount();i++) {
             Trace trace=traces.get(event.getPointerId(i));
-            if(trace==null||trace.maximumMovement>threshold)return false;
+            if(trace==null||trace.maximumMovement>threshold) {NvdaDiagnosticLog.record("gesture.recovery.rejected","reason=movement; flags="+event.getFlags());return false;}
             for(int h=0;h<=event.getHistorySize();h++) {
                 float x=h<event.getHistorySize()?event.getHistoricalX(i,h):event.getX(i);
                 float y=h<event.getHistorySize()?event.getHistoricalY(i,h):event.getY(i);
-                if(Math.hypot(x-trace.startX,y-trace.startY)>threshold)return false;
+                if(Math.hypot(x-trace.startX,y-trace.startY)>threshold) {NvdaDiagnosticLog.record("gesture.recovery.rejected","reason=cancel-movement; flags="+event.getFlags());return false;}
             }
         }
         return true;
@@ -262,7 +273,7 @@ public final class NvdaGestureRecognizer {
         }
         if(action==MotionEvent.ACTION_DOWN) {
             record("NEW_DOWN","bỏ",lastEventTime);resetSession();if(pending!=null)handler.removeCallbacks(pending);
-            session=true;fingers=0;invalid=released=false;
+            session=true;fingers=0;invalid=released=false;sessionOwner=tapContext.get();
             distance=swipeSettings.distanceDp()*density;
             swipeMax=swipeSettings.durationMs();
             axisRatio=swipeSettings.axisRatio();
@@ -280,13 +291,16 @@ public final class NvdaGestureRecognizer {
             if(released) {invalid=true;noteReject("thêm_ngón_sau_nhả");}
             else if(active.size()>=4) {invalid=true;noteReject("quá_4_ngón");}
             else if(active.contains(id)) {invalid=true;noteReject("trùng_id_ngón");}
-            else if(elapsed>JOIN_MAX&&!allowLateSplit) {invalid=true;noteReject("đặt_ngón_quá_chậm");}
+            else if(elapsed>(active.size()>=2?MULTI_JOIN_MAX:JOIN_MAX)&&!allowLateSplit) {invalid=true;noteReject("đặt_ngón_quá_chậm");}
             if(action==MotionEvent.ACTION_DOWN) {
                 primaryId=id;
             } else if(!released&&active.size()==1&&splitId==-1) {
                 splitId=id;splitDownTime=event.getEventTime();splitLateJoin=allowLateSplit;
             } else if(splitLateJoin) {
-                invalid=true;
+                // Preserve late two-finger split taps, but permit the sample's
+                // 400 ms multi-finger join when the third finger arrives.
+                if(active.size()==2&&elapsed<=MULTI_JOIN_MAX&&still())splitLateJoin=false;
+                else invalid=true;
             }
             traces.put(id,new Trace(event.getX(index),event.getY(index)));active.add(id);
             fingers=Math.max(fingers,active.size());

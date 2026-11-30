@@ -57,14 +57,19 @@ public final class NvdaGestureBindings {
         catch(Exception e) {throw new IllegalArgumentException("Invalid JSON",e);}
     }
     public String action(String id) {return overrides.containsKey(id)?overrides.get(id):DEFAULTS.getOrDefault(id,"none");}
-    /** Recovered contacts may read or open local panels, never inject a key. */
-    boolean safeCancelledTap(int fingers,String kind) {
+    /** Restore configured taps. Known destructive keys require explicit opt-in. */
+    boolean allowCancelledTap(int fingers,String kind,NvdaShortcut effective,boolean allowRisky) {
         if(fingers<3||fingers>4||!Arrays.asList("tap","double","triple").contains(kind))return false;
-        switch(action(id(fingers,kind))) {
-            case "menu":case "focus":case "window":case "repeat_last":case "read_all":
-            case "silence":case "help":case "function_keys":case "digit_keys":case "keyboard":
-                return true;
-            default:return false;
+        String action=action(id(fingers,kind));
+        if(effective!=null) {
+            boolean risky=Arrays.asList("delete","backspace").contains(effective.key)
+                    ||(effective.key.equals("f4")&&effective.modifiers.contains("alt"))
+                    ||(effective.key.equals("x")&&effective.modifiers.contains("control"));
+            return !risky||allowRisky;
+        }
+        switch(action) {
+            case "exit":case "restart":case "close_window":case "object_activate":return allowRisky;
+            default:return true;
         }
     }
     public boolean needsMultiTapWait(int fingers) {

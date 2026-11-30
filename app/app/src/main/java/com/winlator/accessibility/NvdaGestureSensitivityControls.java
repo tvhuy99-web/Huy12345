@@ -36,6 +36,14 @@ final class NvdaGestureSensitivityControls {
                 current.angleLevel,R.string.nvda_swipe_angle_value,new int[]{
                         R.string.nvda_swipe_angle_strict,R.string.nvda_swipe_angle_standard,
                         R.string.nvda_swipe_angle_flexible});
+        android.widget.CheckBox risky=new android.widget.CheckBox(context);
+        risky.setText(R.string.nvda_cancelled_risky_recovery);
+        risky.setChecked(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+        parent.addView(risky,new LinearLayout.LayoutParams(-1,-2));
+        risky.setOnCheckedChangeListener((view,checked)->{
+            preferences.edit().putBoolean(NvdaGesturePreferences.RISKY_RECOVERY,checked).apply();
+            NvdaDiagnosticLog.record("gesture.recovery.setting","allowRisky="+checked);
+        });
         Button reset=new Button(context);
         reset.setText(R.string.nvda_swipe_reset);
         reset.setMinHeight(Math.round(48*context.getResources().getDisplayMetrics().density));

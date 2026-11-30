@@ -24,7 +24,7 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_feedback_current', '_game_fallback_text', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt'}]
@@ -42,7 +42,7 @@ class DiagnosticTests(unittest.TestCase):
         obj._session = 'a'*32; obj._controlSpeech = 0; obj._speechText = ''; obj._lastContent = ''
         obj._bridgeSpeech=0;obj._lastNaturalSpeech=0;obj._naturalSpeechFocus=None;obj._externalKeys=deque(maxlen=128)
         obj._naturalSpeechOwner=None;obj._observedExternalKeys=deque(maxlen=128)
-        obj._lastDialog=None;obj._feedbackSerial=0;obj._unchangedCount=0;obj._unchangedFocus=None;obj._launchWatch={}
+        obj._lastDialog=None;obj._feedbackSerial=0;obj._pendingGameFeedback=None;obj._unchangedCount=0;obj._unchangedFocus=None;obj._launchWatch={}
         obj._protected_focus = lambda: False
         obj.saved = []
         obj._write = lambda name, data: obj.saved.append((name, data))
@@ -558,43 +558,93 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(spoken,['NEW WINDOW'])
 
 
-    def test_game_empty_list_feedback_does_not_interrupt_natural_speech(self):
+    def game_feedback_subject(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None
-        old={name:namespace.get(name) for name in ('native_window_snapshot','native_focus_text','control_action','api','ui','speech')}
+        names=('native_window_snapshot','native_focus_text','control_action','api','ui','speech','wx','native_focus_identity','shortcut_action')
+        old={name:namespace.get(name) for name in names}
         self.addCleanup(lambda:namespace.update(old))
-        spoken=[];cancelled=[]
+        spoken=[];cancelled=[];scheduled=[]
         namespace['control_action']=lambda action:False
         namespace['api']=types.SimpleNamespace(getFocusObject=lambda:None)
         namespace['ui']=types.SimpleNamespace(message=spoken.append)
         namespace['speech']=types.SimpleNamespace(cancelSpeech=lambda:cancelled.append(True))
+        namespace['wx']=types.SimpleNamespace(CallLater=lambda delay,func,*args:scheduled.append((delay,func,args)))
+        namespace['native_focus_identity']=lambda:(77,123,88)
         namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='WTWindow',dialog=False)
-        namespace['native_focus_text']=lambda action:'Danh sách. Chưa chọn mục nào.'
-        obj._remember_external_key(dict(id='game-empty',text='w'))
-        obj._external_feedback('game-empty',0)
-        self.assertEqual(spoken,[]);self.assertEqual(cancelled,[])
-        self.assertIn('game-empty-fallback',obj._diagnosticEvents[-1]['details'])
-        namespace['native_focus_text']=lambda action:'Nhiệm vụ. Mục 2.'
-        obj._remember_external_key(dict(id='game-selected',text='down'))
-        obj._external_feedback('game-selected',0)
-        self.assertEqual(spoken,['Nhiệm vụ. Mục 2.'])
-        namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='OtherWindow',dialog=False)
-        namespace['native_focus_text']=lambda action:'Danh sách. Chưa chọn mục nào.'
-        obj._remember_external_key(dict(id='normal-empty',text='down'))
-        obj._external_feedback('normal-empty',0)
-        self.assertEqual(spoken[-1],'Danh sách. Chưa chọn mục nào.')
+        return obj,spoken,cancelled,scheduled
 
-    def test_game_custom_key_without_readable_text_has_no_generic_fallback(self):
-        obj=self.subject();obj._trace_context=lambda *a,**kw:None
-        old={name:namespace.get(name) for name in ('native_window_snapshot','native_focus_text','control_action','shortcut_action')}
-        self.addCleanup(lambda:namespace.update(old))
-        namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='WTWindow',dialog=False)
-        namespace['native_focus_text']=lambda action:None
-        namespace['control_action']=lambda action:False
+    def run_game_retry(self, scheduled):
+        delay,func,args=scheduled.pop(0)
+        self.assertEqual(delay,80)
+        func(*args)
+        self.assertEqual(scheduled,[])
+
+    def test_game_empty_list_retries_once_and_reads_new_selection(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['native_focus_text']=lambda action:'Danh sách. Chưa chọn mục nào.'
+        obj._remember_external_key(dict(id='game-down',text='down'))
+        obj._external_feedback('game-down',0)
+        obj._external_feedback('game-down',0)
+        self.assertEqual(len(scheduled),1)
+        self.assertEqual(spoken,[]);self.assertEqual(cancelled,[])
+        namespace['native_focus_text']=lambda action:'读取游戏. Mục 1.'
+        self.run_game_retry(scheduled)
+        self.assertEqual(spoken,['读取游戏. Mục 1.'])
+        self.assertEqual(len(cancelled),1)
+
+    def test_game_custom_key_without_native_text_retries_and_reads_accessible_name(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
         namespace['shortcut_action']=lambda text:None
-        obj._focus=lambda *a:self.fail('Uninformative game fallback must not read the root')
-        obj._remember_external_key(dict(id='game-letter',text='w'))
+        namespace['native_focus_text']=lambda action:None
+        obj._remember_external_key(dict(id='game-letter',text='z'))
         obj._external_feedback('game-letter',0)
-        self.assertIn('game-empty-fallback',obj._diagnosticEvents[-1]['details'])
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:types.SimpleNamespace(windowHandle=88,name='椰林入口x6，y1，z0。'))
+        self.run_game_retry(scheduled)
+        self.assertEqual(spoken,['椰林入口x6，y1，z0。'])
+
+    def test_game_truly_empty_list_never_speaks_placeholder_or_loops(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['native_focus_text']=lambda action:'Danh sách. Chưa chọn mục nào.'
+        obj._remember_external_key(dict(id='empty',text='z'))
+        obj._external_feedback('empty',0)
+        self.run_game_retry(scheduled)
+        self.assertEqual(spoken,[]);self.assertEqual(cancelled,[])
+        self.assertIn('empty-list; retry=complete',obj._diagnosticEvents[-1]['details'])
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='OtherWindow',dialog=False)
+        obj._remember_external_key(dict(id='normal',text='down'))
+        obj._external_feedback('normal',0)
+        self.assertEqual(spoken,['Danh sách. Chưa chọn mục nào.'])
+
+    def test_natural_speech_arriving_during_retry_is_not_interrupted(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['native_focus_text']=lambda action:None
+        obj._remember_external_key(dict(id='late',text='z'))
+        obj._external_feedback('late',0)
+        obj._spoke(['Natural late game speech'])
+        self.run_game_retry(scheduled)
+        self.assertEqual(spoken,[]);self.assertEqual(cancelled,[])
+        self.assertIn('natural-speech-for-current-focus',obj._diagnosticEvents[-1]['details'])
+
+    def test_retry_abandoned_on_new_key_or_new_window_or_new_observation(self):
+        for change in ('key','window','serial'):
+            obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+            namespace['native_focus_text']=lambda action:None
+            obj._remember_external_key(dict(id='old',text='z'))
+            obj._external_feedback('old',0)
+            if change=='key':obj._remember_external_key(dict(id='new',text='w'))
+            elif change=='window':namespace['native_focus_identity']=lambda:(99,123,100)
+            else:obj._feedbackSerial+=1
+            namespace['native_focus_text']=lambda action:self.fail('Stale retry must not read')
+            self.run_game_retry(scheduled)
+            self.assertEqual(spoken,[]);self.assertEqual(cancelled,[])
+
+    def test_game_ready_content_keeps_fast_path(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['native_focus_text']=lambda action:'Nhiệm vụ. Mục 2.'
+        obj._remember_external_key(dict(id='ready',text='down'))
+        obj._external_feedback('ready',0)
+        self.assertEqual(spoken,['Nhiệm vụ. Mục 2.'])
+        self.assertEqual(scheduled,[])
 
 if __name__ == '__main__':
     unittest.main()

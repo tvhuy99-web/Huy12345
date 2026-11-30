@@ -61,19 +61,32 @@ public class NvdaGestureBindingsTest {
         } catch(IllegalArgumentException expected) { }
     }
 
-    @Test public void cancelledTapRecoveryOnlyPermitsKnownNonKeyActions() {
+    private boolean recovery(NvdaGestureBindings b,int fingers,String kind,boolean risky) {
+        String key=NvdaGestureBindings.shortcutFor(b.action(NvdaGestureBindings.id(fingers,kind)));
+        return b.allowCancelledTap(fingers,kind,key==null?null:NvdaShortcut.parse(key),risky);
+    }
+    @Test public void cancelledTapRecoveryPreservesConfiguredActionsWithExplicitRiskOptIn() {
         NvdaGestureBindings b=new NvdaGestureBindings("");
-        assertTrue(b.safeCancelledTap(3,"tap"));
-        assertTrue(b.safeCancelledTap(3,"double"));
-        assertFalse(b.safeCancelledTap(4,"tap"));
-        assertFalse(b.safeCancelledTap(2,"tap"));
-        for(String action:new String[]{"key:Ctrl+Delete","key:Ctrl+Enter","key:Ctrl+Tab","enter","delete","close_window","exit","object_activate","restart"}) {
+        assertTrue(recovery(b,3,"tap",false));
+        assertTrue(recovery(b,3,"double",false));
+        assertTrue(recovery(b,4,"tap",false)); // unassigned produces the short notice
+        assertFalse(recovery(b,2,"tap",true));
+        for(String action:new String[]{"key:Ctrl+Enter","key:Ctrl+Tab","enter","key:F1","none"}) {
             b.set("3:tap",action);
-            assertFalse(action,b.safeCancelledTap(3,"tap"));
+            assertTrue(action,recovery(b,3,"tap",false));
+            assertEquals(action,b.action("3:tap"));
+        }
+        for(String action:new String[]{"key:Ctrl+Delete","delete","backspace","key:Alt+F4","cut","close_window","exit","object_activate","restart"}) {
+            b.set("3:tap",action);
+            assertFalse(action,recovery(b,3,"tap",false));
+            assertTrue(action,recovery(b,3,"tap",true));
             assertEquals(action,b.action("3:tap"));
         }
         b.set("4:triple","focus");
-        assertTrue(b.safeCancelledTap(4,"triple"));
-        assertFalse(b.safeCancelledTap(4,"hold"));
+        assertTrue(recovery(b,4,"triple",false));
+        assertFalse(recovery(b,4,"hold",true));
+        b.set("3:tap","key:F4");
+        NvdaModifierState modifiers=new NvdaModifierState();modifiers.toggle("alt",0);
+        assertFalse(b.allowCancelledTap(3,"tap",modifiers.preview(NvdaShortcut.parse("F4")),false));
     }
 }

@@ -71,4 +71,16 @@ public class NvdaGestureSensitivityControlsTest {
         assertEquals(1.35f,restored.axisRatio(),.001f);
         assertEquals("unchanged",preferences.getString("test_binding",""));
     }
+
+    @Test public void riskyRecoveryIsAccessibleExplicitAndPersistent() {
+        preferences.edit().clear().commit();
+        assertFalse(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+        LinearLayout root=new LinearLayout(context);
+        NvdaGestureSensitivityControls.add(context,root,preferences);
+        android.widget.CheckBox box=null;
+        for(int i=0;i<root.getChildCount();i++)if(root.getChildAt(i) instanceof android.widget.CheckBox)box=(android.widget.CheckBox)root.getChildAt(i);
+        assertNotNull(box);assertFalse(box.isChecked());assertFalse(box.getText().toString().isEmpty());
+        box.performClick();assertTrue(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+        box.performClick();assertFalse(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+    }
 }

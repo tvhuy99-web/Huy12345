@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 final class NvdaGesturePreferences {
     static final String DISTANCE="nvda_swipe_distance_level";
     static final String DURATION="nvda_swipe_duration_level";
+    static final String RISKY_RECOVERY="nvda_cancelled_risky_recovery";
     static final String ANGLE="nvda_swipe_angle_level";
     static final int DEFAULT_DISTANCE=1, DEFAULT_DURATION=2, DEFAULT_ANGLE=1;
     private static final int[] DISTANCES={32,48,72};
@@ -31,6 +32,10 @@ final class NvdaGesturePreferences {
     static NvdaGesturePreferences read(SharedPreferences prefs) {
         return new NvdaGesturePreferences(readLevel(prefs,DISTANCE,DEFAULT_DISTANCE),
                 readLevel(prefs,DURATION,DEFAULT_DURATION),readLevel(prefs,ANGLE,DEFAULT_ANGLE));
+    }
+    static boolean allowRiskyRecovery(SharedPreferences prefs) {
+        try {return prefs.getBoolean(RISKY_RECOVERY,false);}
+        catch(ClassCastException invalid) {return false;}
     }
     int distanceDp() {return DISTANCES[distanceLevel];}
     long durationMs() {return DURATIONS[durationLevel];}

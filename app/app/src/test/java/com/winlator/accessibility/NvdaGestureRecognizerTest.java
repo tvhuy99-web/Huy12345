@@ -583,12 +583,14 @@ public class NvdaGestureRecognizerTest {
         for(int i=0;i<count;i++) {ids[i]=7+i*3;xy[i*2]=100+i*60;xy[i*2+1]=100;}
         for(int n=1;n<=count;n++)event(start+n-1,n==1?MotionEvent.ACTION_DOWN:MotionEvent.ACTION_POINTER_DOWN|((n-1)<<8),
                 java.util.Arrays.copyOf(ids,n),java.util.Arrays.copyOf(xy,n*2));
+        int previousFlags=eventFlags;eventFlags|=MotionEvent.FLAG_CANCELED;
         event(start+duration,MotionEvent.ACTION_CANCEL,ids,xy);
+        eventFlags=previousFlags;
     }
 
     @Test public void stationaryCancelledThreeAndFourFingerTapsWaitAndRecoverOnlyOnce() {
         detector.setCancelledTapPolicy((f,k)->true);
-        for(int count=3;count<=4;count++)for(long elapsed:new long[]{10,12,37}) {
+        for(int count=3;count<=4;count++)for(long elapsed:new long[]{8,9,12,15,22,37}) {
             detector.cancel();commands.clear();cancelledTap(count,0,elapsed);
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(249));
             assertTrue(commands.isEmpty());
@@ -623,8 +625,11 @@ public class NvdaGestureRecognizerTest {
         detector.setCancelledTapPolicy((f,k)->true);
         for(int count=3;count<=4;count++)chord(count,0,new float[]{0,90},true);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));assertTrue(commands.isEmpty());
+        event(1000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(1010,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(1020,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
         eventFlags=MotionEvent.FLAG_CANCELED;
-        cancelledTap(3,1000,37);
+        event(1037,MotionEvent.ACTION_POINTER_UP|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
         eventFlags=0;
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));assertTrue(commands.isEmpty());
         event(2000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
@@ -644,5 +649,53 @@ public class NvdaGestureRecognizerTest {
         commands.clear();cancelledTap(3,1000,12);
         event(1015,MotionEvent.ACTION_POINTER_DOWN|(3<<8),new int[]{7,10,13,16},100,100,160,100,220,100,280,100);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));assertTrue(commands.isEmpty());
+    }
+
+    @Test public void recoveredTapOwnerMustMatchAtDispatchAndAcrossTapSequence() {
+        String[] owner={"game-A"};
+        detector.setTapContext(()->owner[0]);
+        detector.setCancelledTapPolicy((f,k)->true);
+        cancelledTap(3,0,22);owner[0]="game-B";
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(commands.isEmpty());
+        cancelledTap(3,1000,12);owner[0]="game-C";cancelledTap(3,1150,15);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:tap"),commands);
+    }
+
+    @Test public void recoveryUsesSampleMovementToleranceAnd400msJoinWithoutChangingSplitTap() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        event(0,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(330,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(350,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        eventFlags=MotionEvent.FLAG_CANCELED;
+        event(370,MotionEvent.ACTION_CANCEL,new int[]{1,2,3},124,100,224,100,324,100);
+        eventFlags=0;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:tap"),commands);
+    }
+
+    @Test public void recoveredTapUsesImportedCustomMappingAndRiskPolicyWithHeldShift() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        profile.set("3:tap","key:Ctrl+Enter");profile.set("3:double","key:Ctrl+Delete");profile.set("3:triple","key:Ctrl+Tab");
+        NvdaGestureBindings imported=NvdaGestureBindings.parseStrict(profile.json());
+        NvdaModifierState modifiers=new NvdaModifierState();
+        modifiers.toggle("shift",0);
+        boolean[] risky={false};
+        detector.setTapContext(()->modifiers.snapshot());
+        detector.setCancelledTapPolicy((f,k)->{
+            String shortcut=NvdaGestureBindings.shortcutFor(imported.action(NvdaGestureBindings.id(f,k)));
+            return imported.allowCancelledTap(f,k,modifiers.preview(NvdaShortcut.parse(shortcut)),risky[0]);
+        });
+        cancelledTap(3,0,22);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:tap"),commands);
+        commands.clear();cancelledTap(3,1000,12);cancelledTap(3,1200,15);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));assertTrue(commands.isEmpty());
+        cancelledTap(3,2000,8);cancelledTap(3,2150,9);cancelledTap(3,2300,15);
+        assertEquals(List.of("3:triple"),commands);
+        commands.clear();risky[0]=true;
+        cancelledTap(3,3000,12);cancelledTap(3,3200,15);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:double"),commands);
     }
 }

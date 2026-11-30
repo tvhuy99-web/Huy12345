@@ -137,4 +137,6 @@
     <string name="nvda_swipe_reset">Reset gesture sensitivity</string>
     <string name="nvda_swipe_reset_done">Gesture sensitivity reset</string>
     <string name="nvda_gesture_no_command">Chưa có lệnh.</string>
+    <string name="nvda_cancelled_risky_recovery">Recover cancelled taps even for Delete and other risky commands (may act when Android cancels a touch)</string>
+    <string name="nvda_cancelled_risky_notice">Risky command blocked after Android cancelled the touch. Change gesture settings to allow it.</string>
 </resources>

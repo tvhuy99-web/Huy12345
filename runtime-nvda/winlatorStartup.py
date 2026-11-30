@@ -962,6 +962,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._unchangedFocus = None
         self._unchangedCount = 0
         self._feedbackSerial = 0
+        self._pendingGameFeedback = None
         self._lastSpeech = 0
         self._speechText = ''
         self._lastContent = ''
@@ -1100,7 +1101,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 with self._requestLock:
                     latest = self._externalKeys[-1] if self._externalKeys else None
                     self._naturalSpeechOwner = (latest['id'] if latest
-                        and latest['id'] not in self._observedExternalKeys
+                        and (latest['id'] not in self._observedExternalKeys
+                             or (self._pendingGameFeedback and self._pendingGameFeedback[:2] == (latest['id'], self._feedbackSerial)))
                         and 0 <= self._lastSpeech-latest['started'] <= 2.0
                         and (not latest.get('keyChannel') or self._latestKeyId == latest['id'])
                         else None)
@@ -1243,12 +1245,55 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 # Do not include exception text: file paths can contain private user content.
                 pass
 
-    def _external_feedback(self, trigger, serial, require_key=False):
+    def _game_feedback_current(self, trigger, serial, identity):
+        if self._closed or serial != self._feedbackSerial or native_focus_identity() != identity:
+            return False
+        with self._requestLock:
+            key = next((entry for entry in reversed(self._externalKeys) if entry['id'] == trigger), None)
+            return bool(key and self._externalKeys[-1]['id'] == trigger
+                        and (not key.get('keyChannel') or self._latestKeyId == trigger))
+
+    def _game_fallback_text(self, snapshot, identity):
+        # Only useful accessible text, not a generic list role or the game title.
+        # Never expose protected text or use an object from a different HWND.
+        if self._protected_focus():
+            return None
+        try:
+            focus = api.getFocusObject()
+            if focus and getattr(focus, 'windowHandle', None) == identity[2]:
+                ignored = ('list', 'danh sách', 'danh sách. chưa chọn mục nào',
+                           (snapshot.get('title') or '').casefold().rstrip('.'))
+                parts = []
+                for field in ('name', 'value', 'description'):
+                    try:
+                        value = recover_legacy_text(getattr(focus, field, '') or '').strip()
+                    except Exception:
+                        continue
+                    if value and value.casefold().rstrip('.') not in ignored and value not in parts:
+                        parts.append(value)
+                if parts:
+                    return '. '.join(parts)
+        except Exception:
+            pass
+        if snapshot.get('controls'):
+            text = native_window_text(snapshot, include_buttons=True)
+            if text and text != snapshot.get('title') and text != 'Danh sách. Chưa chọn mục nào.':
+                return text
+        return None
+
+    def _external_feedback(self, trigger, serial, require_key=False, retry_focus=None):
         if self._closed:
             return
         if serial != self._feedbackSerial:
             self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-observation')
             return
+        if retry_focus is not None:
+            if self._pendingGameFeedback != (trigger, serial, retry_focus):
+                return
+            self._pendingGameFeedback = None
+            if not self._game_feedback_current(trigger, serial, retry_focus):
+                self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=retry-context-changed')
+                return
         started = time.monotonic()
         with self._requestLock:
             key = next((entry for entry in reversed(self._externalKeys) if entry['id'] == trigger), None)
@@ -1256,14 +1301,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=unknown-key')
                 return
             if key:
-                if trigger in self._observedExternalKeys:
+                if retry_focus is None and trigger in self._observedExternalKeys:
                     self._trace('feedback.duplicate', 'trigger=' + trigger)
                     return
                 if (self._externalKeys[-1]['id'] != trigger
                         or (key.get('keyChannel') and self._latestKeyId != trigger)):
                     self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-key')
                     return
-                self._observedExternalKeys.append(trigger)
+                if retry_focus is None:
+                    self._observedExternalKeys.append(trigger)
         natural_start = key['started'] if key else started
         try:
             snapshot = native_window_snapshot()
@@ -1308,7 +1354,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('feedback.observed', 'trigger=' + trigger + '; source=nvda-control')
                     return
                 edit_action = shortcut_action(key['shortcut']) if key else None
-                if edit_action in ('tab', 'shift_tab') and snapshot['hwnd']:
+                if retry_focus is None and edit_action in ('tab', 'shift_tab') and snapshot['hwnd']:
                     root_hwnd, _pid, focus_hwnd = native_focus_identity()
                     same_focus = bool(key and key.get('focus') == (root_hwnd, _pid, focus_hwnd))
                     # Never apply Tab fallback to a replacement window or to
@@ -1338,13 +1384,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                     self._unchangedFocus = None; self._unchangedCount = 0
                                     self._lastRootSnapshot = None
                 text = native_focus_text(edit_action)
-                # WTWindow games often use an empty ListBox as a speech surface.
-                # Suppress only automatic, uninformative fallback; never suppress
-                # natural game speech, explicit focus reads or dialog messages.
-                if snapshot.get('kind') == 'WTWindow' and not snapshot['dialog'] and (
-                        text == 'Danh sách. Chưa chọn mục nào.' or
-                        (not text and key and edit_action is None)):
-                    self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-empty-fallback')
+                # The game can clear its ListBox before replacing its contents.
+                # Wait once only when the first read is empty; never replay a key.
+                if key and snapshot.get('kind') == 'WTWindow' and not snapshot['dialog']:
+                    identity = native_focus_identity()
+                    if identity[0] != snapshot['hwnd'] or not self._game_feedback_current(trigger, serial, identity):
+                        self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed')
+                        return
+                    if not text or text == 'Danh sách. Chưa chọn mục nào.':
+                        empty_reason = 'empty-list' if text else 'no-native-text'
+                        if retry_focus is None:
+                            self._pendingGameFeedback = (trigger, serial, identity)
+                            self._trace('feedback.retry', 'trigger=' + trigger + '; reason=' + empty_reason)
+                            wx.CallLater(80, self._external_feedback, trigger, serial, require_key, identity)
+                            return
+                        text = self._game_fallback_text(snapshot, identity)
+                        if not text:
+                            self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=' + empty_reason + '; retry=complete')
+                            return
+                    if not self._game_feedback_current(trigger, serial, identity):
+                        self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed-after-read')
+                        return
+                    self._announce_feedback(text)
+                    self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content; retry=' + str(retry_focus is not None))
                     return
                 focus = api.getFocusObject()
                 if not text and focus and focus.role in (controlTypes.Role.PANE, controlTypes.Role.WINDOW, controlTypes.Role.UNKNOWN):
@@ -1694,6 +1756,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _execute(self, request):
         action = request['action']
+        # A newer explicit command supersedes a delayed automatic observation.
+        if action != 'external_feedback':
+            self._feedbackSerial += 1
+            self._pendingGameFeedback = None
         if action == 'close_window':
             self._close_window(request); return
         if action in ('inspect_controls', 'object_next', 'object_previous', 'object_activate'):
