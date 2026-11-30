@@ -2,7 +2,7 @@ name: Build Vietnamese accessibility APK
 
 on:
   push:
-    branches: [codex/accessibility-apk]
+    branches: ['**', '!backup/**']
     paths: ['app/**', 'runtime-accessibility/**', 'runtime-nvda/**', '.github/workflows/accessibility-apk.yml']
   workflow_dispatch:
 
@@ -14,19 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  wine-tests:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 70
+    env:
+      WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/.preview-signing/debug.keystore
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - uses: actions/cache@v4
+      - name: Restore exactly matching tested Windows runtime
+        id: tested-runtime
+        uses: actions/cache/restore@v4
         with:
-          path: app/app/src/main/assets/nvda
-          key: nvda-portable-2026.3-a8a87cb8-v1
+          path: |
+            app/app/src/main/assets/nvda/
+            app/app/src/main/assets/accessibility/winlator-a11y.exe
+            .ci-tested-runtime/sha256.txt
+          key: tested-runtime-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu24-py313-${{ hashFiles('runtime-accessibility/**', 'runtime-nvda/**', 'app/app/src/main/assets/nvda/**', 'app/app/src/main/assets/accessibility/**', '.github/workflows/accessibility-apk.yml') }}
+      - name: Explain runtime cache decision
+        run: |
+          if [ '${{ steps.tested-runtime.outputs.cache-hit }}' = true ]; then
+            echo 'Reusing the exact previously tested Windows runtime.'
+          else
+            echo 'Runtime source or workflow changed, or cache unavailable; running the full Wine/NVDA tests.'
+          fi
       - name: Install Windows compiler and Wine test environment
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
         timeout-minutes: 10
         run: |
           sudo dpkg --add-architecture i386
@@ -34,12 +49,15 @@ jobs:
           sudo timeout 120s apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends gcc-mingw-w64-x86-64-posix wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool
       - name: Compile the Wine helper from source
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
           bash runtime-accessibility/build.sh
           x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -mwindows -static -static-libgcc runtime-nvda/touch-fixture.c -lcomctl32 -lcomdlg32 -o runtime-nvda/touch-fixture.exe
       - name: Exercise real Windows controls under Wine
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: xvfb-run -a python3 runtime-accessibility/test_wine.py
       - name: Prepare bundled NVDA and compile its launcher
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
           python3 runtime-nvda/test_diagnostics.py
           python3 runtime-nvda/prepare.py
@@ -47,48 +65,42 @@ jobs:
           bash runtime-nvda/build.sh
           python3 runtime-nvda/wfm/build.py
       - name: Verify NVDA initialization and speech audio in Wine
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
           pulseaudio --start --exit-idle-time=-1
           xvfb-run -a python3 runtime-nvda/probe.py --require-ready
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Record tested runtime checksums
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .ci-tested-runtime
+          find app/app/src/main/assets/nvda -type f -print0 | sort -z | xargs -0 sha256sum > .ci-tested-runtime/sha256.txt
+          sha256sum app/app/src/main/assets/accessibility/winlator-a11y.exe >> .ci-tested-runtime/sha256.txt
+      - name: Validate runtime files against tested checksums
+        run: |
+          test -s .ci-tested-runtime/sha256.txt
+          test -s app/app/src/main/assets/nvda/nvda-portable.zip
+          test -s app/app/src/main/assets/nvda/wfm.exe
+          test -s app/app/src/main/assets/accessibility/winlator-a11y.exe
+          sha256sum --strict --check .ci-tested-runtime/sha256.txt
+      - name: Cache runtime only after successful Wine and NVDA tests
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          name: nvda-startup-test-results
-          path: runtime-nvda/probe-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: nvda-bundle
-          path: app/app/src/main/assets/nvda/
-          if-no-files-found: error
-      - name: Upload Wine diagnostic log
-        if: always()
+          path: |
+            app/app/src/main/assets/nvda/
+            app/app/src/main/assets/accessibility/winlator-a11y.exe
+            .ci-tested-runtime/sha256.txt
+          key: ${{ steps.tested-runtime.outputs.cache-primary-key }}
+      - name: Upload Wine and NVDA diagnostics on failure
+        if: failure() && steps.tested-runtime.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: wine-accessibility-test-log
-          path: runtime-accessibility/wine-test.log
+          name: wine-nvda-diagnostics
+          path: |
+            runtime-nvda/probe-results/
+            runtime-accessibility/wine-test.log
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wine-accessibility-helper
-          path: app/app/src/main/assets/accessibility/winlator-a11y.exe
-          if-no-files-found: error
-  build:
-    needs: wine-tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/.preview-signing/debug.keystore
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: wine-accessibility-helper
-          path: app/app/src/main/assets/accessibility/
-      - uses: actions/download-artifact@v4
-        with:
-          name: nvda-bundle
-          path: app/app/src/main/assets/nvda/
+          retention-days: 14
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -149,13 +161,14 @@ jobs:
           PYAPK
       - name: Verify APK signature
         run: "$ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose --print-certs app/app/build/outputs/apk/debug/app-debug.apk"
-      - name: Upload test results
-        if: always()
+      - name: Upload Android test results on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: accessibility-test-results
           path: app/app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
+          retention-days: 14
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
