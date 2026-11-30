@@ -16,6 +16,12 @@ import traceback
 import sys
 import tempfile
 
+# Fail on malformed test or runtime Python before launching Wine or NVDA.
+# compile() validates the full module without importing Windows-only code.
+for script in sorted(Path(__file__).parent.glob('*.py')):
+    compile(script.read_bytes(), str(script), 'exec')
+print('PASS: all runtime-nvda Python sources compile', flush=True)
+
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
 names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}

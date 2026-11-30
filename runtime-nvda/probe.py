@@ -122,4 +122,4 @@ def probe():
 if __name__ == '__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--require-ready',action='store_true');args=parser.parse_args()
     passed=probe()
-    if args.require_ready and not passed: raise SystemExit('NVDA did not initialize and produce speech audio')
+    if args.require_ready and not passed: raise SystemExit('NVDA compatibility probe failed; inspect result.json and the failing integration assertion')
