@@ -56,7 +56,7 @@ public class NvdaGestureBindingsTest {
         assertEquals("enter",imported.action("2:split_tap"));
         assertEquals("restart",imported.action("3:hold"));
         try {
-            NvdaGestureBindings.parseStrict("{"hello":1}");
+            NvdaGestureBindings.parseStrict("{\"hello\":1}");
             fail("Expected invalid JSON to throw");
         } catch(IllegalArgumentException expected) { }
     }
