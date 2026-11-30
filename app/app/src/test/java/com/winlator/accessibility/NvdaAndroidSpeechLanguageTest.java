@@ -3,17 +3,22 @@ package com.winlator.accessibility;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
+/** Guard the user's explicit voice choice: no per-utterance language selector. */
 public class NvdaAndroidSpeechLanguageTest {
-    @Test public void detectsSimplifiedAndTraditionalChineseText() {
-        assertTrue(NvdaAndroidSpeech.containsCjk("长生界"));
-        assertTrue(NvdaAndroidSpeech.containsCjk("HP 1200 / 攻击力 350"));
-        assertTrue(NvdaAndroidSpeech.containsCjk("繁體中文測試"));
+    @Test public void noTextBasedVoiceSelectorRemains() {
+        for(java.lang.reflect.Method method:NvdaAndroidSpeech.class.getDeclaredMethods()) {
+            assertNotEquals("containsCjk",method.getName());
+            assertNotEquals("applyVoiceForText",method.getName());
+        }
     }
 
-    @Test public void keepsVietnameseAndLatinTextOnPrimaryVoice() {
-        assertFalse(NvdaAndroidSpeech.containsCjk(""));
-        assertFalse(NvdaAndroidSpeech.containsCjk(null));
-        assertFalse(NvdaAndroidSpeech.containsCjk("Xin chào, nhấn Enter để tiếp tục"));
-        assertFalse(NvdaAndroidSpeech.containsCjk("LongevityWorld 6.02"));
+    @Test public void noSecondaryChineseVoiceStateRemains() {
+        for(java.lang.reflect.Field field:NvdaAndroidSpeech.class.getDeclaredFields()) {
+            assertNotEquals("chineseVoice",field.getName());
+            assertNotEquals("currentUsingZhFallback",field.getName());
+            assertNotEquals("currentVoice",field.getName());
+        }
+        assertEquals("nvda_tts_language",NvdaAndroidSpeech.PREF_LANGUAGE);
+        assertEquals("nvda_android_voice",NvdaAndroidSpeech.PREF_VOICE);
     }
 }

@@ -24,10 +24,10 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_feedback_current', '_game_fallback_text', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_useful_focus_speech', '_focus_text_already_spoken', '_observe_entry_focus', '_entry_focus_feedback', '_window_feedback', '_game_feedback_current', '_game_fallback_text', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt'}]
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_list_focus_index', 'native_tab_targets', 'active_editable_prompt'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
@@ -41,7 +41,8 @@ class DiagnosticTests(unittest.TestCase):
         obj._key_cancelled=lambda request: False;obj._clean_key_cancellations=lambda: None
         obj._session = 'a'*32; obj._controlSpeech = 0; obj._speechText = ''; obj._lastContent = ''
         obj._bridgeSpeech=0;obj._lastNaturalSpeech=0;obj._naturalSpeechFocus=None;obj._externalKeys=deque(maxlen=128)
-        obj._naturalSpeechOwner=None;obj._observedExternalKeys=deque(maxlen=128)
+        obj._naturalSpeechOwner=None;obj._naturalSpeechText='';obj._observedExternalKeys=deque(maxlen=128)
+        obj._lastSpeech=0;obj._lastSpeechFocus=None;obj._lastEntryFocus=None;obj._entryObservation=None
         obj._lastDialog=None;obj._feedbackSerial=0;obj._pendingGameFeedback=None;obj._unchangedCount=0;obj._unchangedFocus=None;obj._launchWatch={}
         obj._protected_focus = lambda: False
         obj.saved = []
@@ -645,6 +646,89 @@ class DiagnosticTests(unittest.TestCase):
         obj._external_feedback('ready',0)
         self.assertEqual(spoken,['Nhiệm vụ. Mục 2.'])
         self.assertEqual(scheduled,[])
+
+    def test_generic_list_announcement_does_not_hide_first_item(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        obj._remember_external_key(dict(id='enter-menu',text='enter'))
+        obj._spoke(['danh sách'])
+        namespace['native_focus_text']=lambda action=None:'Old menu. Mục 1.'
+        obj._external_feedback('enter-menu',0)
+        self.assertEqual(spoken,[])
+        namespace['native_focus_text']=lambda action=None:'Túi đồ. Mục 1.'
+        self.run_game_retry(scheduled)
+        self.assertEqual(spoken,['Túi đồ. Mục 1.'])
+
+    def test_focus_entry_reads_first_item_without_swiping_and_skips_duplicate(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['native_focus_text']=lambda action=None:'Túi đồ. Mục 1.'
+        start=time.monotonic()
+        obj._observe_entry_focus(start)
+        delay,func,args=scheduled.pop(0)
+        self.assertEqual(delay,100);func(*args)
+        self.assertEqual(spoken,['Túi đồ. Mục 1.'])
+        self.assertEqual(cancelled,[])
+        obj._spoke(['Túi đồ'])
+        obj._observe_entry_focus(start,force=True)
+        delay,func,args=scheduled.pop(0);func(*args)
+        self.assertEqual(spoken,['Túi đồ. Mục 1.'])
+        obj._observe_entry_focus(time.monotonic())
+        self.assertEqual(scheduled,[])
+
+    def test_focus_entry_does_not_read_after_new_key_or_window(self):
+        for change in ('key','window','serial'):
+            obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+            obj._observe_entry_focus(time.monotonic())
+            if change=='key':obj._latestKeyId='new'
+            elif change=='window':namespace['native_focus_identity']=lambda:(99,123,100)
+            else:obj._feedbackSerial+=1
+            namespace['native_focus_text']=lambda *a:self.fail('Obsolete entry must not read')
+            delay,func,args=scheduled.pop(0);func(*args)
+            self.assertEqual(spoken,[])
+
+    def test_activation_retry_accepts_real_new_child_in_same_window(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['native_focus_text']=lambda action=None:'Old menu'
+        obj._remember_external_key(dict(id='open',text='enter'))
+        obj._external_feedback('open',0)
+        namespace['native_focus_identity']=lambda:(77,123,89)
+        namespace['native_focus_text']=lambda action=None:'First item'
+        self.run_game_retry(scheduled)
+        self.assertEqual(spoken,['First item'])
+
+    def test_native_list_focus_reads_caret_only_when_real_item_exists(self):
+        read=namespace['native_list_focus_index']
+        old=namespace.get('_message')
+        self.addCleanup(lambda:namespace.__setitem__('_message',old))
+        for answers,expected,calls in [
+                ({0x188:2},2,[0x188]),
+                ({0x188:-1,0x18B:3,0x19F:0},0,[0x188,0x18B,0x19F]),
+                ({0x188:-1,0x18B:0},-1,[0x188,0x18B]),
+                ({0x188:-1,0x18B:2,0x19F:5},-1,[0x188,0x18B,0x19F]),
+                ({0x147:-1},-1,[0x147])]:
+            actual=[]
+            def message(hwnd,code):
+                self.assertEqual(hwnd,88);actual.append(code);return answers[code]
+            namespace['_message']=message
+            self.assertEqual(read(88,'combobox' if 0x147 in answers else 'listbox'),expected)
+            self.assertEqual(actual,calls)
+
+    def test_switch_window_reads_focused_item_not_only_title(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        old=namespace.get('USER32')
+        self.addCleanup(lambda:namespace.__setitem__('USER32',old))
+        namespace['USER32']=types.SimpleNamespace(GetForegroundWindow=lambda:77)
+        obj._reply=lambda *args:None
+        namespace['native_focus_text']=lambda action=None:'Mục đầu tiên'
+        obj._window_feedback(dict(id='switch'),77,'Tên cửa sổ')
+        self.assertEqual(spoken,[])
+        delay,func,args=scheduled.pop(0);func(*args)
+        self.assertEqual(spoken,['Mục đầu tiên'])
+
+    def test_title_and_repeated_roles_are_not_focus_content(self):
+        obj=self.subject()
+        self.assertFalse(obj._useful_focus_speech('长生界. danh sách danh sách','长生界'))
+        self.assertFalse(obj._useful_focus_speech('Danh sách. Chưa chọn mục nào.'))
+        self.assertTrue(obj._useful_focus_speech('Danh sách. Túi đồ','长生界'))
 
 if __name__ == '__main__':
     unittest.main()
