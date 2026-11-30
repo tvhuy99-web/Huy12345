@@ -68,7 +68,33 @@ jobs:
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
           pulseaudio --start --exit-idle-time=-1
-          xvfb-run -a python3 runtime-nvda/probe.py --require-ready
+          # A known intermittent Wine heap abort in the Cancel fixture has
+          # occurred even on previously passing commits. Require a complete
+          # clean probe in a fresh prefix; never accept the failed attempt.
+          set -o pipefail
+          for attempt in 1 2; do
+            log="$RUNNER_TEMP/nvda-probe-attempt-${attempt}.log"
+            if xvfb-run -a python3 runtime-nvda/probe.py --require-ready 2>&1 | tee "$log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 2 ] || ! grep -Fq 'Fixture exited during Cancel' "$log" || ! grep -Eq 'invalid next size|double free or corruption' "$log"; then
+              exit "$status"
+            fi
+            mkdir -p runtime-nvda/probe-retry-evidence
+            cp -a runtime-nvda/probe-results runtime-nvda/probe-retry-evidence/attempt-1
+            rm -rf runtime-nvda/probe-results
+            pactl list short modules | awk '$2 == "module-null-sink" && $0 ~ /sink_name=nvda_test([[:space:]]|$)/ {print $1}' | while read -r module; do pactl unload-module "$module"; done
+            echo '::warning::Wine heap abort in Cancel fixture; running the entire required probe once more in a fresh prefix.'
+          done
+      - name: Preserve first Wine probe failure even if full retry passes
+        if: always() && hashFiles('runtime-nvda/probe-retry-evidence/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: wine-probe-retry-evidence
+          path: runtime-nvda/probe-retry-evidence/
+          retention-days: 14
       - name: Record tested runtime checksums
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
@@ -98,6 +124,7 @@ jobs:
           name: wine-nvda-diagnostics
           path: |
             runtime-nvda/probe-results/
+            runtime-nvda/probe-retry-evidence/
             runtime-accessibility/wine-test.log
           if-no-files-found: ignore
           retention-days: 14
