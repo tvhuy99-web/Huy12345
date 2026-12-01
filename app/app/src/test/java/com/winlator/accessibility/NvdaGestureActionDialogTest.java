@@ -17,6 +17,8 @@ public class NvdaGestureActionDialogTest {
     private static class Output implements NvdaGestureActionDialog.Executor {
         final List<String> actions=new ArrayList<>(),shortcuts=new ArrayList<>(),texts=new ArrayList<>();
         final NvdaModifierState modifiers=new NvdaModifierState();int exits,clears;
+        final NvdaGestureBindings profile=new NvdaGestureBindings("");
+        public NvdaGestureBindings assignedBindings() {return profile;}
         public void performManual(String action,NvdaGestureActionDialog.Presentation ui) {
             actions.add(action);
             if(action.startsWith("hold_"))modifiers.toggle(action.substring(5).replace("ctrl","control"),0);
@@ -24,6 +26,7 @@ public class NvdaGestureActionDialogTest {
             else if(action.equals("digit_keys"))ui.keys(false);
             else if(action.equals("keyboard"))ui.keyboard();
             else if(action.equals("menu"))ui.menu();
+            else if(action.equals("assigned_gestures"))ui.assignedGestures();
             else if(action.equals("exit"))ui.confirmExit(()->exits++);
             else {String key=NvdaGestureBindings.shortcutFor(action);if(key!=null)sendManualShortcut(key);}
         }
@@ -94,6 +97,19 @@ public class NvdaGestureActionDialogTest {
         int desktop=Arrays.asList(NvdaTouchController.menuItems("windows_group")).indexOf("desktop");
         menu.getListView().performItemClick(null,desktop,desktop);idle();
         assertEquals(List.of("menu","desktop"),output.actions);assertEquals(List.of("windows+d"),output.shortcuts);
+    }
+    @Test public void assignedListUsesCurrentProfileAndExecutesCustomKeyRepeatedly() {
+        output.profile.set("1:up_right","key:F6");output.profile.setNote("1:up_right","Mở túi đồ");
+        output.profile.set("1:up","none");
+        choose("assigned_gestures");
+        AlertDialog board=ShadowAlertDialog.getLatestAlertDialog();ListView list=board.findViewById(android.R.id.list);
+        List<String> ids=output.profile.assignedGestures();int position=ids.indexOf("1:up_right");
+        assertEquals(ids.size(),list.getAdapter().getCount());
+        assertEquals("Mở túi đồ, vuốt lên rồi sang phải một ngón tay, F6",list.getAdapter().getItem(position));
+        list.performItemClick(null,position,position);idle();list.performItemClick(null,position,position);idle();
+        assertEquals(List.of("f6","f6"),output.shortcuts);assertTrue(board.isShowing());
+        output.profile.set("1:up_right","key:F7");list.performItemClick(null,position,position);idle();
+        assertEquals(List.of("f6","f6"),output.shortcuts);
     }
     @Test public void exitingTheEnvironmentRequiresTheSeparateConfirmationButton() {
         choose("exit");assertEquals(0,output.exits);AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();

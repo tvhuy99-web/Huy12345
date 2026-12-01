@@ -772,6 +772,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
     public void exitFromNvdaTouch() { exit(); }
     public void showNvdaGestureActions() { if (nvdaTouch != null) nvdaTouch.showManualActions(); }
+    public void showNvdaAssignedGestures() { if (nvdaTouch != null) nvdaTouch.showAssignedGestures(); }
 
     /** Temporary display switch; maximum mode must restart to load omitted drivers. */
     public String toggleGuestDisplay() {

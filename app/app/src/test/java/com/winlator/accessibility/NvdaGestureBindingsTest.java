@@ -61,6 +61,30 @@ public class NvdaGestureBindingsTest {
         } catch(IllegalArgumentException expected) { }
     }
 
+    @Test public void notesAndAssignedLabelsRoundTripWithoutChangingActions() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        assertEquals("Vuốt lên một ngón tay, Mũi tên lên",b.entryLabel("1:up"));
+        b.setNote("1:up","Di chuyển về phía bắc");
+        b.set("1:up_right","key:F6");b.setNote("1:up_right","Mở túi đồ");
+        b.set("2:triple","none");b.setNote("2:triple","Không hiển thị");
+        NvdaGestureBindings restored=NvdaGestureBindings.parseStrict(b.prettyJson());
+        assertEquals("Di chuyển về phía bắc, vuốt lên một ngón tay, Mũi tên lên",restored.entryLabel("1:up"));
+        assertEquals("key:F6",restored.action("1:up_right"));
+        assertEquals("Mở túi đồ",new NvdaGestureBindings(restored.json()).note("1:up_right"));
+        assertTrue(restored.assignedGestures().contains("1:up_right"));
+        assertFalse(restored.assignedGestures().contains("2:triple"));
+        assertEquals("",new NvdaGestureBindings("").note("1:up"));
+        restored.setNote("1:up"," ");assertEquals("",restored.note("1:up"));
+        restored.reset();assertEquals("",restored.note("1:up_right"));
+        assertEquals("none",restored.action("1:up_right"));
+    }
+    @Test public void mappingOnlyImportPreservesExistingNotes() {
+        NvdaGestureBindings before=new NvdaGestureBindings("");before.setNote("1:up","Bắc");
+        NvdaGestureBindings after=new NvdaGestureBindings("");after.setNote("1:up","Other");after.set("1:up","key:F6");
+        after.keepNotesFrom(before);assertEquals("Bắc",after.note("1:up"));assertEquals("key:F6",after.action("1:up"));
+        after.resetMappings();assertEquals("Bắc",after.note("1:up"));assertEquals("up",after.action("1:up"));
+    }
+
     private boolean recovery(NvdaGestureBindings b,int fingers,String kind,boolean risky) {
         String key=NvdaGestureBindings.shortcutFor(b.action(NvdaGestureBindings.id(fingers,kind)));
         return b.allowCancelledTap(fingers,kind,key==null?null:NvdaShortcut.parse(key),risky);

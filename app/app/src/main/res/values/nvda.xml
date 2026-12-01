@@ -139,4 +139,11 @@
     <string name="nvda_gesture_no_command">Chưa có lệnh.</string>
     <string name="nvda_cancelled_risky_recovery">Recover cancelled taps even for Delete and other risky commands (may act when Android cancels a touch)</string>
     <string name="nvda_cancelled_risky_notice">Risky command blocked after Android cancelled the touch. Change gesture settings to allow it.</string>
+    <string name="nvda_assigned_gestures">Assigned gestures</string>
+    <string name="nvda_assigned_empty">No assigned gestures</string>
+    <string name="nvda_gesture_note">Note</string>
+    <string name="nvda_gesture_note_remove">Remove note</string>
+    <string name="nvda_gesture_import_mappings_only">Gesture assignments imported. Edit or import notes outside the environment.</string>
+    <string name="nvda_gesture_reset_notes_question">Reset gesture assignments and remove all notes?</string>
+    <string name="nvda_gesture_profile_changed">Gesture profile changed. Reopen the list.</string>
 </resources>

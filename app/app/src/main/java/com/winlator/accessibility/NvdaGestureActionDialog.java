@@ -16,6 +16,11 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         boolean sendManualShortcut(String shortcut);
         boolean sendManualText(String text);
         default boolean sendManualTextAndEnter(String text) { return sendManualText(text); }
+        default NvdaGestureBindings assignedBindings() {return new NvdaGestureBindings("");}
+        default void performAssigned(String id,String expectedAction,Presentation presentation) {
+            String current=assignedBindings().action(id);
+            if(current.equals(expectedAction)&&!"none".equals(current))performManual(current,presentation);
+        }
         void clearManualModifiers();
         void returnToWindows();
     }
@@ -24,16 +29,18 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         void keyboard();
         void keys(boolean functions);
         void confirmExit(Runnable exit);
+        void assignedGestures();
     }
     private final Context context;
     private final Executor executor;
-    private AlertDialog root;
+    private AlertDialog root,assigned;
     private final List<AlertDialog> dialogs=new ArrayList<>();
     private final Presentation presentation=new Presentation() {
         public void menu() {NvdaGestureActionDialog.this.menu();}
         public void keyboard() {NvdaGestureActionDialog.this.keyboard();}
         public void keys(boolean functions) {NvdaGestureActionDialog.this.keys(functions);}
         public void confirmExit(Runnable exit) {NvdaGestureActionDialog.this.confirmExit(exit);}
+        public void assignedGestures() {NvdaGestureActionDialog.this.showAssigned();}
     };
     public NvdaGestureActionDialog(Context context,Executor executor) {this.context=context;this.executor=executor;}
     public void show() {
@@ -46,6 +53,22 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
             .setNeutralButton(R.string.nvda_gesture_custom,null).setNegativeButton(R.string.nvda_gesture_close,null).create();
         root.setOnShowListener(d->root.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->editor(false)));
         display(root,true);
+    }
+    public void showAssigned() {
+        if(assigned!=null&&assigned.isShowing())return;
+        NvdaGestureBindings profile=executor.assignedBindings();
+        List<String> ids=profile.assignedGestures(),actions=new ArrayList<>(),labels=new ArrayList<>();
+        for(String id:ids) {actions.add(profile.action(id));labels.add(profile.entryLabel(id));}
+        ListView list=new ListView(context);list.setId(android.R.id.list);
+        list.setAdapter(new ArrayAdapter<>(context,android.R.layout.simple_list_item_1,labels));
+        list.setOnItemClickListener((parent,view,position,id)->{
+            if(position>=0&&position<ids.size()&&!"assigned_gestures".equals(actions.get(position)))
+                executor.performAssigned(ids.get(position),actions.get(position),presentation);
+        });
+        AlertDialog.Builder builder=new AlertDialog.Builder(context).setTitle(R.string.nvda_assigned_gestures)
+            .setNegativeButton(R.string.nvda_gesture_close,null);
+        if(ids.isEmpty())builder.setMessage(R.string.nvda_assigned_empty);else builder.setView(list);
+        assigned=builder.create();display(assigned,true);
     }
     private void editor(boolean text) { editor(text, false); }
     private void editor(boolean text, boolean password) {

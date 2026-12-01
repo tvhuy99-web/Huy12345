@@ -139,4 +139,11 @@
     <string name="nvda_gesture_no_command">Chưa có lệnh.</string>
     <string name="nvda_cancelled_risky_recovery">Khôi phục cả lệnh xóa và lệnh rủi ro khi Android hủy chạm (có thể kích hoạt nhầm)</string>
     <string name="nvda_cancelled_risky_notice">Đã chặn lệnh rủi ro do Android hủy chạm. Có thể cho phép trong cài đặt cử chỉ.</string>
+    <string name="nvda_assigned_gestures">Bảng cử chỉ</string>
+    <string name="nvda_assigned_empty">Chưa có cử chỉ được gán</string>
+    <string name="nvda_gesture_note">Ghi chú</string>
+    <string name="nvda_gesture_note_remove">Xóa ghi chú</string>
+    <string name="nvda_gesture_import_mappings_only">Đã nhập phép gán. Nhập hoặc sửa ghi chú bên ngoài môi trường.</string>
+    <string name="nvda_gesture_reset_notes_question">Khôi phục cử chỉ mặc định và xóa tất cả ghi chú?</string>
+    <string name="nvda_gesture_profile_changed">Cấu hình cử chỉ đã thay đổi. Hãy mở lại bảng.</string>
 </resources>

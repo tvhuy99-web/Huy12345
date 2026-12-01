@@ -11,7 +11,7 @@ public final class NvdaGestureBindings {
         "hold_ctrl","hold_windows","hold_alt","hold_shift","cancel_modifiers","menu","function_keys","digit_keys","keyboard",
         "focus","window","read_all","inspect_controls","object_next","object_previous","object_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu","windows","files","desktop","start_menu","close_window",
         "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","select_all","copy","cut","paste",
-        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","help","toggle_display","export_diagnostics","restart","exit"};
+        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","help","toggle_display","export_diagnostics","restart","exit","assigned_gestures"};
     private static final LinkedHashMap<String,String> DEFAULTS=new LinkedHashMap<>();
     static {
         for(int fingers=1;fingers<=4;fingers++) {
@@ -34,13 +34,16 @@ public final class NvdaGestureBindings {
     private static void defaults(int fingers,String[] gestures,String[] actions) {for(int i=0;i<gestures.length;i++)DEFAULTS.put(id(fingers,gestures[i]),actions[i]);}
     public static String id(int fingers,String gesture) {return fingers+":"+gesture;}
     public static List<String> gestures() {return new ArrayList<>(DEFAULTS.keySet());}
+    public static final int MAX_NOTE_LENGTH=100;
     private final Map<String,String> overrides=new LinkedHashMap<>();
+    private final Map<String,String> notes=new LinkedHashMap<>();
     public NvdaGestureBindings(String data) {
         if(data==null || data.length()>65536)return;
         try {
             JSONObject document=new JSONObject(data);if(document.optInt("version")!=1)return;
             JSONObject values=document.optJSONObject("mappings");if(values==null)return;
             for(String id:DEFAULTS.keySet())if(values.has(id))try {set(id,values.getString(id));}catch(Exception ignored) { }
+            readNotes(document.optJSONObject("notes"));
         } catch(Exception ignored) { }
     }
     public static NvdaGestureBindings parseStrict(String data) {
@@ -52,6 +55,7 @@ public final class NvdaGestureBindings {
             if(values==null)throw new IllegalArgumentException("Missing mappings");
             NvdaGestureBindings parsed=new NvdaGestureBindings("");
             for(String id:DEFAULTS.keySet())if(values.has(id))try {parsed.set(id,values.getString(id));}catch(Exception ignored) { }
+            parsed.readNotes(document.optJSONObject("notes"));
             return parsed;
         } catch(IllegalArgumentException e) {throw e;}
         catch(Exception e) {throw new IllegalArgumentException("Invalid JSON",e);}
@@ -84,13 +88,43 @@ public final class NvdaGestureBindings {
         else if(!Arrays.asList(ACTIONS).contains(value))throw new IllegalArgumentException();
         if(value.equals(DEFAULTS.get(id)))overrides.remove(id);else overrides.put(id,value);
     }
-    public void reset() {overrides.clear();}
+    private void readNotes(JSONObject values) {
+        if(values==null)return;
+        for(String id:DEFAULTS.keySet()) {
+            Object value=values.opt(id);
+            if(value instanceof String)try {setNote(id,(String)value);}catch(IllegalArgumentException ignored) { }
+        }
+    }
+    public String note(String id) {return notes.getOrDefault(id,"");}
+    public void setNote(String id,String note) {
+        if(!DEFAULTS.containsKey(id)||note==null||note.length()>MAX_NOTE_LENGTH)throw new IllegalArgumentException();
+        String value=note.replaceAll("[\\p{Cc}\\s]+"," ").trim();
+        if(value.isEmpty())notes.remove(id);else notes.put(id,value);
+    }
+    public List<String> assignedGestures() {
+        List<String> result=new ArrayList<>();
+        for(String id:DEFAULTS.keySet())if(!"none".equals(action(id)))result.add(id);
+        return result;
+    }
+    /** Shared concise spoken label, with notes as display text only. */
+    public String entryLabel(String id) {
+        String gesture=gestureLabel(id);
+        String[] counts={"một","hai","ba","bốn"};
+        for(int i=1;i<=4;i++)gesture=gesture.replace(" bằng "+i+" ngón tay"," "+counts[i-1]+" ngón tay");
+        String description=note(id);
+        return (description.isEmpty()?gesture:description+", "+Character.toLowerCase(gesture.charAt(0))+gesture.substring(1))
+            +", "+actionLabel(action(id));
+    }
+    public void reset() {overrides.clear();notes.clear();}
+    void resetMappings() {overrides.clear();}
+    void keepNotesFrom(NvdaGestureBindings previous) {notes.clear();notes.putAll(previous.notes);}
+
     public String json() {
-        try {return new JSONObject().put("version",1).put("mappings",new JSONObject(overrides)).toString();}
+        try {return new JSONObject().put("version",1).put("mappings",new JSONObject(overrides)).put("notes",new JSONObject(notes)).toString();}
         catch(Exception e) {throw new IllegalStateException(e);}
     }
     public String prettyJson() {
-        try {return new JSONObject().put("version",1).put("mappings",new JSONObject(overrides)).toString(2);}
+        try {return new JSONObject().put("version",1).put("mappings",new JSONObject(overrides)).put("notes",new JSONObject(notes)).toString(2);}
         catch(Exception e) {throw new IllegalStateException(e);}
     }
     public static String gestureLabel(String id) {
@@ -118,6 +152,7 @@ public final class NvdaGestureBindings {
         if(action.startsWith("key:"))return NvdaShortcut.parse(action.substring(4)).display();
         switch(action) {
             case "none":return "Không gán";
+            case "assigned_gestures":return "Bảng cử chỉ";
             case "up":return "Mũi tên lên";case "down":return "Mũi tên xuống";case "left":return "Mũi tên trái";case "right":return "Mũi tên phải";
             case "tab":return "Tab";case "shift_tab":return "Shift+Tab";case "enter":return "Enter";case "space":return "Phím cách";case "escape":return "Escape";
             case "hold_ctrl":return "Ctrl";case "hold_windows":return "Windows";case "hold_alt":return "Alt";case "hold_shift":return "Shift";

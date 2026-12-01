@@ -463,6 +463,7 @@ public final class NvdaController implements AutoCloseable {
         toggleButton=button(root,(starting || ready)?R.string.nvda_stop:R.string.nvda_start,()-> {
             if(starting || ready)stop();else start();
         });
+        button(root,R.string.nvda_assigned_gestures,activity::showNvdaAssignedGestures);
         button(root,R.string.nvda_actions,activity::showNvdaGestureActions);
         button(root,R.string.nvda_voice_menu,this::showVoiceSettings);
         button(root,R.string.nvda_settings_menu,this::showAccessibilitySettings);
