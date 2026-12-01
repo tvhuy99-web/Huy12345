@@ -398,8 +398,8 @@ def native_tab_targets(root):
 
 def active_editable_prompt():
     """Return metadata for an active editable field (or sole visible editable child when stuck on root)."""
-    root, _pid, focus_hwnd = native_focus_identity()
-    if not root:
+    root, pid, focus_hwnd = native_focus_identity()
+    if not root or not pid:
         return None
     if focus_hwnd and focus_hwnd != root:
         if not USER32.IsWindowVisible(focus_hwnd) or not USER32.IsWindowEnabled(focus_hwnd):
@@ -411,17 +411,48 @@ def active_editable_prompt():
         style = USER32.GetWindowLongW(focus_hwnd, -16)
         if style & 0x800:  # ES_READONLY
             return None
-        return dict(hwnd=int(focus_hwnd), root=int(root), password=bool(style & 0x20))
+        return dict(hwnd=int(focus_hwnd), root=int(root), pid=pid, password=bool(style & 0x20))
     inv = native_inventory(root)
+    if inv.get('limited'):
+        return None
     edits = []
     for c in inv['controls']:
         if c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled']:
             style = USER32.GetWindowLongW(c['hwnd'], -16)
             if not (style & 0x800):
                 edits.append((c['hwnd'], bool(style & 0x20)))
-    if len(edits) == 1:
-        return dict(hwnd=int(edits[0][0]), root=int(root), password=edits[0][1])
+    if len(edits) == 1 and native_focus_identity() == (root, pid, focus_hwnd):
+        return dict(hwnd=int(edits[0][0]), root=int(root), pid=pid, password=edits[0][1])
     return None
+
+
+def send_targeted_edit(payload, report=None):
+    """Explicit Android editor submission. Refuse stale/ambiguous targets, never log text."""
+    parts = payload.split(':', 5)
+    if len(parts) != 6 or not all(re.fullmatch(r'[0-9]{1,20}', p) for p in parts[:3]):
+        return False, 'invalid-edit-target'
+    root, hwnd, pid = map(int, parts[:3])
+    password, enter, value = parts[3:]
+    if not root or not hwnd or not pid or password not in ('0', '1') or enter not in ('0', '1') or len(value) > 256 or (not value and enter == '0'):
+        return False, 'invalid-edit-target'
+    expected = dict(root=root, hwnd=hwnd, pid=pid, password=password == '1')
+    if active_editable_prompt() != expected:
+        return False, 'edit-target-changed'
+    identity = native_focus_identity()
+    if identity[:2] != (root, pid):
+        return False, 'edit-target-changed'
+    if identity[2] != hwnd:
+        if identity[2] not in (0, root) or not focus_native_control(hwnd, root, report):
+            return False, 'edit-focus-unavailable'
+    if native_focus_identity() != (root, pid, hwnd) or active_editable_prompt() != expected:
+        return False, 'edit-target-changed'
+    if value:
+        send_text(value)
+    if enter == '1':
+        if native_focus_identity() != (root, pid, hwnd):
+            return (True, 'text-sent-enter-skipped') if value else (False, 'edit-target-changed')
+        keyboardHandler.KeyboardInputGesture.fromName('enter').send()
+    return True, 'edit-input-dispatched'
 
 
 def dialog_brief(text, previous_registration_failure=False):
@@ -1974,6 +2005,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
         if action == 'close_window':
             self._close_window(request); return
+        if action == 'edit_text':
+            ok, effect = send_targeted_edit(request.get('text', ''), lambda details: self._trace('edit.focus', json.dumps(details)))
+            self._reply(request, ok, effect); return
         if action in ('inspect_controls', 'object_next', 'object_previous', 'object_activate'):
             effect = self._browse_objects(action)
             self._reply(request, effect in ('reviewed', 'focused', 'pending'), effect or 'unavailable'); return
@@ -2279,8 +2313,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         edit_prompt = None
         try:
             edit_prompt = active_editable_prompt()
-        except Exception:
+        except Exception as error:
+            self._trace_error('edit.prompt.error', error)
             edit_prompt = None
+        if edit_prompt != getattr(self, '_lastEditPrompt', None):
+            self._trace('edit.prompt', json.dumps(edit_prompt))
+            self._lastEditPrompt = edit_prompt
         state = {'version': 1, 'pid': os.getpid(), 'heartbeat': int(time.time()), 'state': 'ready',
                  'synth': synth.name if synth else 'silence', 'commandProtocol': 1, 'keyProtocol': 1, 'session': self._session}
         if edit_prompt:

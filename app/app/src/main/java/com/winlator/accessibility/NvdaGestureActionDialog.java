@@ -25,6 +25,9 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         void clearManualModifiers();
         void returnToWindows();
     }
+    @FunctionalInterface public interface AutoTextSender {
+        void send(String value,boolean enter,java.util.function.Consumer<Boolean> finished);
+    }
     public interface Presentation {
         void menu();
         void keyboard();
@@ -89,11 +92,15 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         executor.returnToWindows();
     }
     private void editor(boolean text) { editor(text, false); }
-    private void editor(boolean text, boolean password) {
+    private void editor(boolean text, boolean password) {editor(text,password,null);}
+    private boolean editor(boolean text, boolean password, AutoTextSender sender) {
+        boolean automatic=sender!=null;
         EditText input=new EditText(context);input.setId(android.R.id.edit);input.setSingleLine(!text || password);
         int inputType = InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         if (text && password) inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        else if(text)inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         input.setInputType(inputType);
+        if(automatic)input.setHint(password?"Nhập mật khẩu Windows":"Nhập văn bản Windows");
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(text?256:80)});
         if(!text)input.setHint("Ctrl+C");
         FrameLayout box=new FrameLayout(context);int pad=Math.round(20*context.getResources().getDisplayMetrics().density);
@@ -104,11 +111,13 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         AlertDialog dialog=builder.create();
         dialog.setOnShowListener(d->{
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(automatic) {submitAuto(dialog,input,sender,false);return;}
                 boolean sent=text?executor.sendManualText(input.getText().toString()):executor.sendManualShortcut(input.getText().toString());
                 if(sent)dialog.dismiss();else input.setError(context.getString(R.string.nvda_gesture_invalid_shortcut));
             });
             if (text) {
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                    if(automatic) {submitAuto(dialog,input,sender,true);return;}
                     if(executor.sendManualTextAndEnter(input.getText().toString()))dialog.dismiss();
                 });
             }
@@ -116,10 +125,41 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         if (dialog.getWindow() != null) {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         }
-        display(dialog,false);input.requestFocus();
+        display(dialog,false,automatic);input.requestFocus();
+        if(automatic) {
+            NvdaDiagnosticLog.record("ui.edit.shown","showing="+dialog.isShowing()+"; password="+password);
+            input.postDelayed(()->{
+                if(!dialog.isShowing())return;
+                input.requestFocus();
+                AccessibilitySupport.focusDialog(input);
+                android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                boolean requested=ime!=null&&ime.showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                NvdaDiagnosticLog.record("ui.edit.keyboard.request","requested="+requested+"; inputFocus="+input.hasFocus()+"; windowFocus="+input.hasWindowFocus());
+                input.postDelayed(()->{
+                    if(!dialog.isShowing()||android.os.Build.VERSION.SDK_INT<30)return;
+                    android.view.WindowInsets insets=input.getRootWindowInsets();
+                    NvdaDiagnosticLog.record("ui.edit.keyboard.visibility",insets==null?"unknown":"visible="+insets.isVisible(android.view.WindowInsets.Type.ime()));
+                },400);
+            },150);
+        }
+        return dialog.isShowing();
+    }
+    private void submitAuto(AlertDialog dialog,EditText input,AutoTextSender sender,boolean enter) {
+        String value=input.getText().toString();
+        if(value.isEmpty()&&!enter) {input.setError("Chưa nhập văn bản.");return;}
+        Button send=dialog.getButton(AlertDialog.BUTTON_POSITIVE),sendEnter=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        send.setEnabled(false);sendEnter.setEnabled(false);input.setEnabled(false);
+        sender.send(value,enter,ok->{
+            if(!dialog.isShowing())return;
+            if(ok) {dialog.dismiss();return;}
+            input.setEnabled(true);send.setEnabled(true);sendEnter.setEnabled(true);
+            input.setError("Chưa xác nhận gửi văn bản. Kiểm tra ô nhập liệu Windows trước khi thử lại.");
+            input.requestFocus();AccessibilitySupport.focusDialog(input);
+        });
     }
     public void keyboard() {editor(true, false);}
     public void showTextInput(boolean password) {editor(true, password);}
+    public boolean showTextInput(boolean password,AutoTextSender sender) {return editor(true,password,Objects.requireNonNull(sender));}
     public void keys(boolean functions) {
         String[] labels=new String[functions?12:10];
         for(int i=0;i<labels.length;i++)labels[i]=functions?"F"+(i+1):String.valueOf(i);
@@ -145,12 +185,16 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
             }).setNegativeButton(android.R.string.cancel,null).create();
         display(dialog,false);
     }
-    private void display(AlertDialog dialog,boolean main) {
+    private void display(AlertDialog dialog,boolean main) {display(dialog,main,false);}
+    private void display(AlertDialog dialog,boolean main,boolean automatic) {
         dialogs.add(dialog);
-        dialog.setOnDismissListener(d->{dialogs.remove(dialog);if(main)executor.clearManualModifiers();});
+        dialog.setOnDismissListener(d->{
+            dialogs.remove(dialog);if(main)executor.clearManualModifiers();
+            if(automatic)NvdaDiagnosticLog.record("ui.edit.dismissed","Android editor dismissed");
+        });
         dialog.show();
     }
-    public boolean isShowing() {return !dialogs.isEmpty();}
+    public boolean isShowing() {for(AlertDialog dialog:dialogs)if(dialog.isShowing())return true;return false;}
     @Override public void close() {
         List<AlertDialog> open=new ArrayList<>(dialogs);Collections.reverse(open);
         for(AlertDialog dialog:open)dialog.dismiss();

@@ -53,8 +53,7 @@ public final class NvdaController implements AutoCloseable {
     private NvdaAndroidSpeech androidSpeech;
     private boolean androidSynth;
     private volatile String publishedVoiceEndpoint="";
-    private int lastPromptedEditHwnd = 0;
-    private Runnable pendingAutoEdit;
+    private final NvdaEditPromptState editPromptState = new NvdaEditPromptState();
 
     public NvdaController(XServerDisplayActivity activity, SharedPreferences preferences) {
         this.activity = activity; this.preferences = preferences;
@@ -91,7 +90,7 @@ public final class NvdaController implements AutoCloseable {
             if(ready)setStatus(R.string.nvda_resuming);
         }
         if(androidSpeech!=null)androidSpeech.setActive(active);
-        if(!active) {inputEpoch++;commands.getQueue().clear();keyCommands.getQueue().clear();feedback.cancel();keySender.cancel();}
+        if(!active) {clearEditPrompt();inputEpoch++;commands.getQueue().clear();keyCommands.getQueue().clear();feedback.cancel();keySender.cancel();}
     }
     private void setStatus(int message) {
         if(status!=message)NvdaDiagnosticLog.record("runtime.status",activity.getString(message));
@@ -219,8 +218,8 @@ public final class NvdaController implements AutoCloseable {
         if(!active) {main.postDelayed(()->poll(session),2000);return;}
         worker.execute(() -> {
             boolean alive=false, silent=false, isAndroid=false;
-            int editHwnd=0;
-            boolean editPassword=false;
+            NvdaEditPromptState.Target editTarget=null;
+            boolean freshEditStatus=false;
             try {
                 JSONObject object=new JSONObject(NvdaPackage.read(state));
                 long age=System.currentTimeMillis()/1000-object.getLong("heartbeat");
@@ -228,16 +227,18 @@ public final class NvdaController implements AutoCloseable {
                 silent=object.optString("synth").equals("silence");
                 isAndroid=object.optString("synth").equals("winlatorAndroid");
                 JSONObject editPrompt=object.optJSONObject("editPrompt");
-                if (editPrompt != null) {
-                    editHwnd = editPrompt.optInt("hwnd", 0);
-                    editPassword = editPrompt.optBoolean("password", false);
+                freshEditStatus=alive&&age>=-2&&age<=4;
+                if (freshEditStatus && editPrompt != null) {
+                    long hwnd=editPrompt.optLong("hwnd",0),root=editPrompt.optLong("root",0),pid=editPrompt.optLong("pid",0);
+                    if(hwnd>0&&root>0&&pid>0)
+                        editTarget=new NvdaEditPromptState.Target(root,hwnd,pid,editPrompt.optBoolean("password",false));
                 }
             } catch(Exception ignored) { }
             final boolean healthy=alive;
             final boolean silentSynth=silent;
             final boolean usesAndroid=isAndroid;
-            final int detectedEditHwnd=editHwnd;
-            final boolean detectedEditPassword=editPassword;
+            final NvdaEditPromptState.Target detectedEditTarget=editTarget;
+            final boolean freshEdit=freshEditStatus;
             main.post(() -> {
                 if (closed || session!=generation) return;
                 if(!active) {main.postDelayed(()->poll(session),2000);return;}
@@ -245,18 +246,18 @@ public final class NvdaController implements AutoCloseable {
                     starting=false;ready=true;androidSynth=usesAndroid;
                     setStatus(silentSynth ? R.string.nvda_silent:usesAndroid?voiceStatus():R.string.nvda_ready);
                     updateVoiceView();
-                    handleEditPrompt(detectedEditHwnd, detectedEditPassword);
+                    if(freshEdit)handleEditPrompt(detectedEditTarget);
                 }
                 else if (ready && android.os.SystemClock.elapsedRealtime()>resumeGrace
                         || android.os.SystemClock.elapsedRealtime()>deadline) {
-                    starting=false;ready=false;setStatus(R.string.nvda_no_response);return;
+                    starting=false;ready=false;clearEditPrompt();setStatus(R.string.nvda_no_response);return;
                 }
                 main.postDelayed(() -> poll(session), healthy ? 600 : 2000);
             });
         });
     }
     public void stop() {
-        NvdaDiagnosticLog.record("runtime.stop","Stop NVDA");
+        NvdaDiagnosticLog.record("runtime.stop","Stop NVDA");clearEditPrompt();
         inputEpoch++;feedback.cancel();keyCommands.getQueue().clear();keySender.cancel();
         if(androidSpeech!=null)androidSpeech.stop();
         commands.getQueue().clear();
@@ -368,28 +369,58 @@ public final class NvdaController implements AutoCloseable {
         if(androidSpeech!=null&&androidSpeech.isConnected())return R.string.nvda_ready;
         return recoveringVoice()?R.string.nvda_resuming:R.string.nvda_android_disconnected;
     }
-    private void handleEditPrompt(int editHwnd, boolean editPassword) {
-        if (editHwnd == 0) {
-            lastPromptedEditHwnd = 0;
-            if (pendingAutoEdit != null) {
-                main.removeCallbacks(pendingAutoEdit);
-                pendingAutoEdit = null;
-            }
-            return;
+    private void clearEditPrompt() {
+        editPromptState.observe(null);
+        activity.closeAutoTextInput();
+    }
+    public void onTouchExplorationChanged(boolean enabled) {
+        editPromptState.exploration(enabled);
+        NvdaDiagnosticLog.record("ui.edit.exploration","enabled="+enabled);
+        if(!enabled)activity.closeAutoTextInput();
+        // Do not open from a cached handle here. The next fresh status poll revalidates it.
+    }
+    private void handleEditPrompt(NvdaEditPromptState.Target target) {
+        if(!preferences.getBoolean(AUTO_EDIT_DIALOG,true)) {clearEditPrompt();return;}
+        editPromptState.exploration(activity.isGuestTouchExplorationEnabled());
+        if(editPromptState.observe(target)) {
+            activity.closeAutoTextInput();
+            NvdaDiagnosticLog.record("ui.edit.target",target==null?"none":"root="+target.root+"; hwnd="+target.hwnd+"; pid="+target.pid+"; password="+target.password);
         }
-        if (editHwnd == lastPromptedEditHwnd || !preferences.getBoolean(AUTO_EDIT_DIALOG, true)) return;
-        if (!active || closed || (dialog != null && dialog.isShowing())) return;
-        if (pendingAutoEdit != null) main.removeCallbacks(pendingAutoEdit);
-        final int targetHwnd = editHwnd;
-        final boolean targetPassword = editPassword;
-        pendingAutoEdit = () -> {
-            pendingAutoEdit = null;
-            if (closed || !active || !preferences.getBoolean(AUTO_EDIT_DIALOG, true)) return;
-            if (dialog != null && dialog.isShowing()) return;
-            lastPromptedEditHwnd = targetHwnd;
-            activity.showAutoTextInput(targetPassword);
-        };
-        main.postDelayed(pendingAutoEdit, 350);
+        boolean allowed=active&&!closed&&ready&&!activity.isFinishing()&&(dialog==null||!dialog.isShowing());
+        switch(editPromptState.next(allowed,activity.hasWindowFocus())) {
+            case ANNOUNCE:
+                editPromptState.announced();
+                NvdaDiagnosticLog.record("ui.edit.wait","hwnd="+target.hwnd+"; waiting for touch exploration");
+                command("message","Đã vào ô nhập liệu. Hãy bật TalkBack để nhập văn bản.",ok->{
+                    if(!ok)NvdaDiagnosticLog.record("ui.edit.notice","NVDA did not acknowledge input notice");
+                });
+                break;
+            case OPEN:
+                if(activity.showAutoTextInput(target.root,target.hwnd,target.pid,target.password))editPromptState.shown();
+                break;
+            default:break;
+        }
+    }
+    void sendAutoEdit(long root,long hwnd,long pid,boolean password,String value,boolean enter,
+                      java.util.function.Consumer<Boolean> finished) {
+        NvdaEditPromptState.Target expected=new NvdaEditPromptState.Target(root,hwnd,pid,password);
+        if(closed||!active||!ready||!activity.isGuestTouchExplorationEnabled()
+                ||!editPromptState.matches(expected)||value==null||value.length()>256||(!enter&&value.isEmpty())) {
+            finished.accept(false);return;
+        }
+        String payload=root+":"+hwnd+":"+pid+":"+(password?1:0)+":"+(enter?1:0)+":"+value;
+        commandReply("edit_text",payload,reply->{
+            boolean ok=reply!=null&&reply.optBoolean("ok",false);
+            String effect=reply==null?"unconfirmed":reply.optString("effect","unconfirmed");
+            NvdaDiagnosticLog.record("ui.edit.send.result","ok="+ok+"; effect="+effect);
+            if(ok) {
+                String notice="text-sent-enter-skipped".equals(effect)?
+                    "Đã gửi văn bản, chưa gửi Enter vì tiêu điểm đã thay đổi.":
+                    "Đã gửi thao tác nhập liệu. Có thể tắt TalkBack để tiếp tục.";
+                Toast.makeText(activity,notice,Toast.LENGTH_LONG).show();
+            }
+            finished.accept(ok);
+        });
     }
     private void updateVoiceView() {
         if(closed)return;
@@ -433,7 +464,7 @@ public final class NvdaController implements AutoCloseable {
         CheckBox autoEdit=new CheckBox(activity);
         autoEdit.setText(R.string.nvda_auto_edit_dialog);
         autoEdit.setChecked(preferences.getBoolean(AUTO_EDIT_DIALOG,true));
-        autoEdit.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply());
+        autoEdit.setOnCheckedChangeListener((v,checked)->{preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply();if(!checked)clearEditPrompt();});
         box.addView(autoEdit);
         button(box,R.string.gestures,()->new NvdaGestureSettingsDialog(activity,activity.getContainer()).show());
         NvdaGestureSensitivityControls.add(activity,box,preferences);

@@ -51,7 +51,7 @@ public final class NvdaDiagnosticLog {
     }
     public synchronized void clear() {entries.clear();characters=0;removed=0;speechQueued.clear();}
     public static String action(String action,String text) {
-        if("text".equals(action)||"message".equals(action))return action+"; nội dung đã che; ký tự="+(text==null?0:text.length());
+        if("text".equals(action)||"text_enter".equals(action)||"edit_text".equals(action)||"message".equals(action))return action+"; nội dung đã che; ký tự="+(text==null?0:text.length());
         if("shortcut".equals(action))return action+"; "+shortcut(text);
         return action;
     }

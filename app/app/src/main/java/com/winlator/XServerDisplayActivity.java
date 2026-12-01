@@ -755,6 +755,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 xServerView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 if (enabled) touchpadView.releasePointerCapture();
                 nvdaTouch.update(enabled);
+                nvdaController.onTouchExplorationChanged(enabled);
                 if (!enabled && nvdaTouch.isEnabled()) {
                     nvdaController.dismissForTouch();
                     guestAccessibility.dismissForTouch();
@@ -793,7 +794,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         com.winlator.accessibility.NvdaDiagnosticLog.record("graphics.display", "hidden="+skipGraphicsRendering);
         return getString(skipGraphicsRendering ? R.string.graphics_display_hidden : R.string.graphics_display_visible);
     }
-    public void showAutoTextInput(boolean password) { if (nvdaTouch != null) nvdaTouch.showAutoTextInput(password); }
+    public boolean isGuestTouchExplorationEnabled() {
+        return guestAccessibilityManager!=null&&guestAccessibilityManager.isTouchExplorationEnabled();
+    }
+    public boolean showAutoTextInput(long root,long hwnd,long pid,boolean password) {
+        return nvdaTouch!=null&&nvdaTouch.showAutoTextInput(root,hwnd,pid,password);
+    }
+    public void closeAutoTextInput() {if(nvdaTouch!=null)nvdaTouch.closeAutoTextInput();}
     public void exportNvdaDiagnostics() { if (nvdaTouch != null) nvdaTouch.exportDiagnostics(); }
     public void copyNvdaGestureDiagnostics() { if (nvdaTouch != null) nvdaTouch.copyDiagnostics(); }
 
