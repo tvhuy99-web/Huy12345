@@ -56,9 +56,3 @@ x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -mwindows -static -sta
 i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -mwindows -static -static-libgcc \
   runtime-nvda/win32_xproc_helper.c -o app/app/src/main/assets/nvda/winlator-xproc-x86.exe
 
-# Safe 32-bit msscript.ocx replacement (MSScriptControl.ScriptControl)
-i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static-libgcc \
-  -Wl,--enable-stdcall-fixup \
-  runtime-nvda/msscript_shim.c runtime-nvda/msscript.def \
-  -lole32 -loleaut32 -luuid -ladvapi32 -lkernel32 \
-  -o app/app/src/main/assets/nvda/msscript.ocx

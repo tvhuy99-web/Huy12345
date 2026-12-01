@@ -241,9 +241,6 @@ public final class NvdaController implements AutoCloseable {
         // Cross-process 32/64-bit Win32 control reader helpers
         copyAssetStatic(context, "nvda/winlator-xproc-x86.exe", new File(shimBase, "winlator-xproc-x86.exe"));
         copyAssetStatic(context, "nvda/winlator-xproc-x64.exe", new File(shimBase, "winlator-xproc-x64.exe"));
-        // Safe 32-bit msscript.ocx (MSScriptControl.ScriptControl) replacement
-        copyAssetStatic(context, "nvda/msscript.ocx", new File(driveC, "windows/syswow64/msscript.ocx"));
-        copyAssetStatic(context, "nvda/msscript.ocx", new File(shimBase, "x86/msscript.ocx"));
     }
     private static void copyAssetStatic(android.content.Context context, String asset, File to) {
         try {
