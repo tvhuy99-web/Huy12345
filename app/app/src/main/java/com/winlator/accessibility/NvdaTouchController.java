@@ -23,6 +23,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private Mode mode=Mode.NORMAL;
     private NvdaGestureActionDialog manualActions;
     private int selection,group,character,voiceGeneration;
+    private boolean assignedEscapeDown;
     private String pendingRescue,profileData="";
     private String currentGesture="chưa có";
     private String lastMultiGesture="chưa có",lastMultiAction="chưa có";
@@ -143,7 +144,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     public void showAssignedGestures() {
         if(closed||!active||activity.isFinishing())return;
-        if(isEnabled()) {openAssigned();return;}
+        if(isEnabled()) {nvda.dismissForTouch();openAssigned();return;}
         closeManualActions();manualActions=new NvdaGestureActionDialog(activity,this);manualActions.showAssigned();
     }
     @Override public NvdaGestureBindings assignedBindings() {syncBindings();return bindings;}
@@ -280,29 +281,63 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             default:command(action,"",manual);
         }
     }
+    /** Close the local board without passing Escape or a queued tap to the guest. */
+    public boolean closeAssignedOverlay() {
+        if(mode!=Mode.ASSIGNED||!isEnabled())return false;
+        touchInput.cancel();
+        voiceGeneration++;pendingRescue=null;
+        if(rescueReady&&rescueVoice.isSpeaking())rescueVoice.stop();
+        nvda.discardSpeechFeedback();
+        NvdaDiagnosticLog.record("assigned.close","local");
+        leaveOverlay();
+        return true;
+    }
+    public boolean dispatchAssignedEscape(KeyEvent event) {
+        if(event.getKeyCode()!=KeyEvent.KEYCODE_ESCAPE)return false;
+        if(event.getAction()==KeyEvent.ACTION_DOWN) {
+            if(event.getRepeatCount()==0)assignedEscapeDown=mode==Mode.ASSIGNED&&isEnabled();
+            if(!assignedEscapeDown)return false;
+            if(event.getRepeatCount()==0)closeAssignedOverlay();
+            return true;
+        }
+        if(event.getAction()==KeyEvent.ACTION_UP&&assignedEscapeDown) {
+            assignedEscapeDown=false;return true;
+        }
+        return false;
+    }
+    static boolean assignedExitGesture(NvdaGestureBindings bindings,int fingers,String kind) {
+        // Keep the fixed navigation/activation controls and a fixed escape route,
+        // even if the user has remapped the default three-finger swipe.
+        if(fingers==3&&kind.equals("left"))return true;
+        if(fingers==3&&kind.equals("tap"))return false;
+        if(fingers==1&&Arrays.asList("up","down","left","right","tap","double").contains(kind))return false;
+        return NvdaGestureBindings.isEscapeAction(bindings.action(NvdaGestureBindings.id(fingers,kind)));
+    }
     private void openAssigned() {
         if(!isEnabled())return;
         syncBindings();assignedIds=bindings.assignedGestures();
         gestures.cancel();menuStack.clear();mode=Mode.ASSIGNED;selection=0;
-        surface.invalidate();announce(assignedItem());
+        surface.invalidate();announce(assignedIds.isEmpty()?activity.getString(R.string.nvda_assigned_empty)+". "+assignedItem():assignedItem());
     }
     private String assignedItem() {
-        return assignedIds.isEmpty()?activity.getString(R.string.nvda_assigned_empty):bindings.entryLabel(assignedIds.get(selection));
+        return selection==assignedIds.size()?actionLabel("close"):bindings.entryLabel(assignedIds.get(selection));
     }
     private void assignedOverlay(int fingers,String kind) {
         String oldProfile=profileData;syncBindings();
         if(!oldProfile.equals(profileData)) {
             assignedIds=bindings.assignedGestures();selection=0;surface.invalidate();announce(assignedItem());return;
         }
+        if(assignedExitGesture(bindings,fingers,kind)) {closeAssignedOverlay();return;}
         if(fingers!=1)return;
         if(kind.equals("tap")) {announce(assignedItem());return;}
-        if(assignedIds.isEmpty())return;
         if(Arrays.asList("up","down","left","right").contains(kind)) {
-            selection=Math.floorMod(selection+(kind.equals("down")||kind.equals("right")?1:-1),assignedIds.size());
+            selection=Math.floorMod(selection+(kind.equals("down")||kind.equals("right")?1:-1),assignedIds.size()+1);
             surface.invalidate();announce(assignedItem());return;
         }
         if(!kind.equals("double"))return;
+        if(selection==assignedIds.size()) {closeAssignedOverlay();return;}
         String id=assignedIds.get(selection),action=bindings.action(id);
+        if(NvdaGestureBindings.isEscapeAction(action)) {closeAssignedOverlay();return;}
         if("none".equals(action))return;
         if("assigned_gestures".equals(action)) {announce(assignedItem());return;}
         NvdaDiagnosticLog.record("assigned.execute","source=gesture; gesture="+id);
@@ -316,6 +351,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(fingers==3&&kind.equals("tap")) {openMenu("chạm ba ngón trong bảng");return;}
         boolean escape=fingers==3&&kind.equals("left");
         if(escape) {
+            if(closeAssignedOverlay())return;
             if(mode==Mode.MENU&&!menuStack.isEmpty()) {menuStack.pop();selection=0;surface.invalidate();announce(item());}
             else {leaveOverlay();}
             return;

@@ -2,6 +2,7 @@ package com.winlator.accessibility;
 
 import android.app.*;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.widget.*;
 import java.util.*;
 import org.junit.*;
@@ -16,7 +17,7 @@ import static org.robolectric.Shadows.shadowOf;
 public class NvdaGestureActionDialogTest {
     private static class Output implements NvdaGestureActionDialog.Executor {
         final List<String> actions=new ArrayList<>(),shortcuts=new ArrayList<>(),texts=new ArrayList<>();
-        final NvdaModifierState modifiers=new NvdaModifierState();int exits,clears;
+        final NvdaModifierState modifiers=new NvdaModifierState();int exits,clears,returns;
         final NvdaGestureBindings profile=new NvdaGestureBindings("");
         public NvdaGestureBindings assignedBindings() {return profile;}
         public void performManual(String action,NvdaGestureActionDialog.Presentation ui) {
@@ -36,7 +37,7 @@ public class NvdaGestureActionDialogTest {
         }
         public boolean sendManualText(String text) {texts.add(text);return !text.isEmpty();}
         public void clearManualModifiers() {clears++;modifiers.clear();}
-        public void returnToWindows() {clearManualModifiers();}
+        public void returnToWindows() {returns++;clearManualModifiers();}
     }
     private Activity activity;
     private Output output;
@@ -110,6 +111,35 @@ public class NvdaGestureActionDialogTest {
         assertEquals(List.of("f6","f6"),output.shortcuts);assertTrue(board.isShowing());
         output.profile.set("1:up_right","key:F7");list.performItemClick(null,position,position);idle();
         assertEquals(List.of("f6","f6"),output.shortcuts);
+    }
+    @Test public void assignedEscapeRowClosesBoardWithoutSendingEscapeToWindows() {
+        choose("assigned_gestures");
+        AlertDialog board=ShadowAlertDialog.getLatestAlertDialog();ListView list=board.findViewById(android.R.id.list);
+        int escape=output.profile.assignedGestures().indexOf("3:left");
+        list.performItemClick(null,escape,escape);idle();
+        assertFalse(board.isShowing());assertFalse(root.isShowing());assertEquals(1,output.returns);
+        assertTrue(output.shortcuts.isEmpty());assertEquals(0,output.exits);
+    }
+    @Test public void assignedPhysicalEscapeClosesBoardWithoutSendingKey() {
+        choose("assigned_gestures");
+        AlertDialog board=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(board.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ESCAPE)));
+        assertTrue(board.isShowing());
+        assertTrue(board.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ESCAPE)));idle();
+        assertFalse(board.isShowing());assertFalse(root.isShowing());
+        assertEquals(1,output.returns);assertTrue(output.shortcuts.isEmpty());
+    }
+    @Test public void assignedCloseButtonReturnsToWindows() {
+        choose("assigned_gestures");
+        AlertDialog board=ShadowAlertDialog.getLatestAlertDialog();
+        board.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();idle();
+        assertFalse(board.isShowing());assertFalse(root.isShowing());assertEquals(1,output.returns);
+    }
+    @Test public void assignedBackCancellationReturnsToWindows() {
+        choose("assigned_gestures");
+        AlertDialog board=ShadowAlertDialog.getLatestAlertDialog();
+        board.cancel();idle();
+        assertFalse(board.isShowing());assertFalse(root.isShowing());assertEquals(1,output.returns);
     }
     @Test public void exitingTheEnvironmentRequiresTheSeparateConfirmationButton() {
         choose("exit");assertEquals(0,output.exits);AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();

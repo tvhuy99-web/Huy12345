@@ -5,6 +5,7 @@ import android.content.Context;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.WindowManager;
+import android.view.KeyEvent;
 import android.widget.*;
 import com.winlator.R;
 import java.util.*;
@@ -62,13 +63,30 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         ListView list=new ListView(context);list.setId(android.R.id.list);
         list.setAdapter(new ArrayAdapter<>(context,android.R.layout.simple_list_item_1,labels));
         list.setOnItemClickListener((parent,view,position,id)->{
-            if(position>=0&&position<ids.size()&&!"assigned_gestures".equals(actions.get(position)))
-                executor.performAssigned(ids.get(position),actions.get(position),presentation);
+            if(position<0||position>=ids.size())return;
+            String action=actions.get(position);
+            if(!action.equals(executor.assignedBindings().action(ids.get(position)))) {
+                // Let the shared executor report a changed profile, not execute a stale row.
+                executor.performAssigned(ids.get(position),action,presentation);return;
+            }
+            if(NvdaGestureBindings.isEscapeAction(action)) {returnFromAssigned();return;}
+            if(!"assigned_gestures".equals(action))executor.performAssigned(ids.get(position),action,presentation);
         });
         AlertDialog.Builder builder=new AlertDialog.Builder(context).setTitle(R.string.nvda_assigned_gestures)
-            .setNegativeButton(R.string.nvda_gesture_close,null);
+            .setNegativeButton(R.string.nvda_touch_return,(d,w)->returnFromAssigned());
         if(ids.isEmpty())builder.setMessage(R.string.nvda_assigned_empty);else builder.setView(list);
-        assigned=builder.create();display(assigned,true);
+        assigned=builder.create();
+        assigned.setOnCancelListener(d->returnFromAssigned());
+        assigned.setOnKeyListener((d,key,event)->{
+            if(key!=KeyEvent.KEYCODE_ESCAPE)return false;
+            if(event.getAction()==KeyEvent.ACTION_UP&&!event.isCanceled())returnFromAssigned();
+            return true;
+        });
+        display(assigned,true);
+    }
+    private void returnFromAssigned() {
+        close();
+        executor.returnToWindows();
     }
     private void editor(boolean text) { editor(text, false); }
     private void editor(boolean text, boolean password) {

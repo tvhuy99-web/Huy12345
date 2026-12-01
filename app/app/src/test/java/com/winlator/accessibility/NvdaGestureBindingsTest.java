@@ -85,6 +85,20 @@ public class NvdaGestureBindingsTest {
         after.resetMappings();assertEquals("Bắc",after.note("1:up"));assertEquals("up",after.action("1:up"));
     }
 
+    @Test public void assignedBoardExitPreservesNavigationAndSupportsRemappedEscape() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        assertTrue(NvdaTouchController.assignedExitGesture(b,3,"left"));
+        b.set("3:left","key:F6");
+        assertTrue(NvdaTouchController.assignedExitGesture(b,3,"left"));
+        b.set("2:hold","key:Escape");
+        assertTrue(NvdaTouchController.assignedExitGesture(b,2,"hold"));
+        b.set("1:left","escape");
+        assertFalse(NvdaTouchController.assignedExitGesture(b,1,"left"));
+        assertTrue(NvdaGestureBindings.isEscapeAction("escape"));
+        assertTrue(NvdaGestureBindings.isEscapeAction("key:Escape"));
+        assertFalse(NvdaGestureBindings.isEscapeAction("key:Alt+Escape"));
+    }
+
     private boolean recovery(NvdaGestureBindings b,int fingers,String kind,boolean risky) {
         String key=NvdaGestureBindings.shortcutFor(b.action(NvdaGestureBindings.id(fingers,kind)));
         return b.allowCancelledTap(fingers,kind,key==null?null:NvdaShortcut.parse(key),risky);
