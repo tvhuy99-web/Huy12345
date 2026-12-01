@@ -194,9 +194,6 @@ public final class NvdaController implements AutoCloseable {
         // Winlator Wine compatibility & DLL redirect shims (AppInit_DLLs)
         copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
         copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
-        // Safe 32-bit msscript.ocx (MSScriptControl.ScriptControl) replacement
-        copyAssetStatic(context, "nvda/msscript.ocx", new File(driveC, "windows/syswow64/msscript.ocx"));
-        copyAssetStatic(context, "nvda/msscript.ocx", new File(shimBase, "x86/msscript.ocx"));
     }
     private static void copyAssetStatic(android.content.Context context, String asset, File to) {
         try {
