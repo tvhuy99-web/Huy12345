@@ -733,6 +733,82 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
         self.assertIn('game-content-unchanged',obj._diagnosticEvents[-1]['details'])
 
+    def single_item_clock(self):
+        clock=types.SimpleNamespace(now=100.0)
+        old=namespace['time']
+        self.addCleanup(lambda:namespace.__setitem__('time',old))
+        namespace['time']=types.SimpleNamespace(monotonic=lambda:clock.now,time=time.time)
+        return clock
+
+    def advance_game_observation(self, clock, scheduled, count):
+        for _ in range(count):
+            delay,func,args=scheduled.pop(0)
+            clock.now+=delay/1000.0
+            func(*args)
+
+    def test_plain_arrows_read_single_selected_item_once_without_replaying_key(self):
+        clock=self.single_item_clock()
+        for arrow in ('up','down','left','right'):
+            with self.subTest(arrow=arrow):
+                before=self.sample((0,'唯一选项'))
+                obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,arrow)
+                obj._external_feedback('game-key',0)
+                self.advance_game_observation(clock,scheduled,9)
+                self.assertEqual(spoken,[])
+                self.advance_game_observation(clock,scheduled,3)
+                self.assertEqual(spoken,['唯一选项'])
+                self.assertTrue(any('source=game-single-selected-item' in e['details'] for e in obj._diagnosticEvents))
+                while scheduled:self.advance_game_observation(clock,scheduled,1)
+                self.assertEqual((spoken,cancelled),(['唯一选项'],[]))
+                self.assertEqual(obj._diagnosticEvents[-1]['kind'],'feedback.complete')
+
+    def test_single_item_reread_rejects_other_shortcuts_unselected_rows_and_banners(self):
+        clock=self.single_item_clock()
+        cases=[('enter',self.sample()),('z',self.sample()),('control+up',self.sample()),
+               ('left',self.sample((-1,'Old item'))),('right',self.sample(count=2)),
+               ('up',self.sample((0,'长生界6.02'))),('down',self.sample((0,'danh sách')))]
+        for key,before in cases:
+            with self.subTest(key=key,item=before['item']):
+                obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,key)
+                obj._external_feedback('game-key',0)
+                while scheduled:self.advance_game_observation(clock,scheduled,1)
+                self.assertEqual((spoken,cancelled),([],[]))
+
+    def test_single_item_reread_prefers_real_change_and_natural_speech(self):
+        clock=self.single_item_clock()
+        for natural in (False,True):
+            before=self.sample()
+            obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+            obj._external_feedback('game-key',0)
+            self.advance_game_observation(clock,scheduled,3)
+            if natural:obj._spoke(['Natural speech'])
+            else:namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
+            self.advance_game_observation(clock,scheduled,1)
+            self.assertEqual((spoken,cancelled,scheduled),([] if natural else ['New item'],[],[]))
+
+    def test_single_item_reread_does_not_hide_late_real_content_change(self):
+        clock=self.single_item_clock()
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'right')
+        obj._external_feedback('game-key',0)
+        self.advance_game_observation(clock,scheduled,12)
+        self.assertEqual(spoken,['Old item'])
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'Late new item'))
+        self.advance_game_observation(clock,scheduled,1)
+        self.assertEqual((spoken,cancelled,scheduled),(['Old item','Late new item'],[],[]))
+
+    def test_single_item_reread_stops_on_protected_focus_or_new_key(self):
+        clock=self.single_item_clock()
+        for protected in (True,False):
+            before=self.sample()
+            obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'up')
+            obj._external_feedback('game-key',0)
+            self.advance_game_observation(clock,scheduled,3)
+            if protected:obj._protected_focus=lambda:True
+            else:obj._remember_external_key(dict(id='new',text='left'))
+            self.advance_game_observation(clock,scheduled,1)
+            self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+
     def test_transient_unavailable_sample_waits_and_reads_when_list_recovers(self):
         before=self.sample((0,'Old item'))
         obj,spoken,cancelled,scheduled=self.game_change_subject(before,None,'down')
