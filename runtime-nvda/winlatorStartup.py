@@ -1341,8 +1341,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         if self._protected_focus():
             return
-        max_attempts = 25
-        poll_ms = 100
+        max_attempts = 50
+        poll_ms = 50
         try:
             sample = game_list_sample(key['focus'])
             if not self._game_observation_current(key, serial):
@@ -2101,7 +2101,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     request['_keyChannel'] = True
                     self._reply(request, False, 'rejected')
             self._flush_diagnostics()
-            self._keyStop.wait(.025)
+            self._keyStop.wait(.010)
 
     def _execute_key_on_gui(self, request):
         if self._closed:
@@ -2138,7 +2138,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if request is not None:
                 self._reply(request, False)
         self._flush_diagnostics()
-        self._commandTimer = wx.CallLater(40, self._commands)
+        self._commandTimer = wx.CallLater(15, self._commands)
 
     def _heartbeat(self):
         try:

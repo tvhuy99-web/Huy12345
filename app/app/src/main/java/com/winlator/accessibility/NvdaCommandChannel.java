@@ -70,7 +70,7 @@ public final class NvdaCommandChannel {
                             +"; ok="+reply.optBoolean("ok")+"; effect="+reply.optString("effect"));replyFile.delete();return reply;
                     }
                 }catch(IOException|org.json.JSONException ignored) { }
-                Thread.sleep(20);
+                Thread.sleep(5);
             }
             NvdaDiagnosticLog.record("command.timeout","id="+id+"; action="+action+"; elapsedMs="+((System.nanoTime()-sent)/1000000));return null;
         }finally {

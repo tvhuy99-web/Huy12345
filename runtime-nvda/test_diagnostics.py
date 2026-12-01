@@ -698,10 +698,10 @@ class DiagnosticTests(unittest.TestCase):
         steps=0
         while scheduled:
             delay,func,args=scheduled.pop()
-            self.assertEqual(delay,100)
+            self.assertEqual(delay,50)
             func(*args)
             steps+=1
-        self.assertEqual(steps,25)
+        self.assertEqual(steps,50)
         self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
         self.assertIn('game-content-unchanged',obj._diagnosticEvents[-1]['details'])
 
@@ -711,7 +711,7 @@ class DiagnosticTests(unittest.TestCase):
         obj._external_feedback('game-key',0)
         self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
         delay,func,args=scheduled.pop()
-        self.assertEqual(delay,100)
+        self.assertEqual(delay,50)
         namespace['game_list_sample']=lambda identity:self.sample((0,'New item'))
         func(*args)
         self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))

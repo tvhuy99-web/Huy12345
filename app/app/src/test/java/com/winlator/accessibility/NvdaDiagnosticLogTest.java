@@ -44,4 +44,20 @@ public class NvdaDiagnosticLogTest {
         String report=log.snapshot("");assertTrue(report.length()<=500000);assertTrue(report.contains("#6000 "));
         log.clear();assertFalse(log.snapshot("").contains("[worker]"));
     }
+    @Test public void emitsGestureTimingSummaryWhenSpeechStartsAfterGesture() {
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();
+        log.append("gesture.recognized","fingers=1; kind=up_left; mode=NORMAL");
+        log.append("command.send","id=1; channel=keys; waitMs=1; shortcut; right");
+        log.append("command.reply","id=1; elapsedMs=20; ok=true; effect=external");
+        log.append("keys.delivered","right");
+        log.append("feedback.request","trigger=1; read-only observation");
+        log.append("command.reply","id=2; elapsedMs=15; ok=true; effect=scheduled");
+        log.append("tts.queue","id=nvda-1; characters=10");
+        log.append("tts.start","nvda-1");
+        String report=log.snapshot("");
+        assertTrue(report.contains("[gesture.timing] gesture=1:up_left;"));
+        assertTrue(report.contains("route="));
+        assertTrue(report.contains("keyX="));
+        assertTrue(report.contains("total="));
+    }
 }
