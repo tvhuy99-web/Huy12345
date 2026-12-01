@@ -117,7 +117,7 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
         subprocess.run(['xdotool','windowfocus','--sync',windows[-1]],env=env,stdout=output,stderr=output,timeout=5,check=True)
         time.sleep(.3)
         before_navigation=max(row['seq'] for row in json.loads((config/'winlator-diagnostics.json').read_text())['events'])
-        physical('down')
+        editor_key=physical('down')
         request=dict(id=str(uuid.uuid4()),operation='read-focus',action='down')
         temporary=config/'winlator-test-inspect.tmp';temporary.write_text(json.dumps(request));os.replace(temporary,config/'winlator-test-inspect.json')
         def editor_line():
@@ -125,7 +125,14 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
             return data if data.get('id')==request['id'] else None
         observed=wait(editor_line)
         assert observed.get('nativeFocusText')=='SECOND_LINE',observed
-        journal=json.loads((config/'winlator-diagnostics.json').read_text())['events']
+        def fresh_editor_journal():
+            rows=json.loads((config/'winlator-diagnostics.json').read_text())['events']
+            # The asynchronous journal must contain the completed observation,
+            # not just an earlier snapshot, before asserting absent stale speech.
+            if any(row['kind'] in ('feedback.observed','feedback.suppressed','feedback.passthrough','feedback.unavailable')
+                   and 'trigger='+editor_key['id'] in row['details'] for row in rows):
+                return rows
+        journal=wait(fresh_editor_journal)
         assert not any(row['seq']>before_navigation and row['kind']=='speech' and all(word in row['details'] for word in ('FIRST_LINE','SECOND_LINE','THIRD_LINE')) for row in journal),'Navigation read the whole editor document'
         reply=fast_command('alt+f4');assert reply['effect']=='pending',reply
         def confirmation():

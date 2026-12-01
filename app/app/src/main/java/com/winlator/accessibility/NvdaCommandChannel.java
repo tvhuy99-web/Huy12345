@@ -70,11 +70,11 @@ public final class NvdaCommandChannel {
                     JSONObject reply=read(replyFile);
                     if(id.equals(reply.optString("id"))&&session.equals(reply.optString("session"))) {
                         acknowledged=true;
-                        NvdaDiagnosticLog.record("command.reply","id="+id+"; elapsedMs="+((System.nanoTime()-sent)/1000000)
-                            +"; ok="+reply.optBoolean("ok")+"; effect="+reply.optString("effect"));
                         long acknowledgedNs=System.nanoTime();
+                        NvdaDiagnosticLog.record("command.reply","id="+id+"; elapsedMs="+((acknowledgedNs-sent)/1000000)
+                            +"; ok="+reply.optBoolean("ok")+"; effect="+reply.optString("effect"));
                         NvdaDiagnosticLog.record("command.timing","id="+id+"; action="+action
-                            +("external_feedback".equals(action)?"; trigger="+text:"")
+                            +("external_feedback".equals(action)&&text.matches("[a-f0-9-]{1,64}")?"; trigger="+text:"")
                             +"; queueToSendMs="+queueToSendMs+"; replyMs="+((acknowledgedNs-sent)/1000000)
                             +"; totalToReplyMs="+((acknowledgedNs-queuedNs)/1000000)
                             +"; effect="+reply.optString("effect")+"; ok="+reply.optBoolean("ok"));

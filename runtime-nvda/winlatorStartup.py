@@ -1173,7 +1173,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             frame = dict(version=1, session=self._session, events=list(self._diagnosticEvents))
             self._diagnosticDirty = False
             self._diagnosticFlush = now
-        self._write('winlator-diagnostics.json', frame)
+        if self._write('winlator-diagnostics.json', frame) is False:
+            with self._diagnosticLock:
+                self._diagnosticDirty = True
 
     def _diagnostic_loop(self):
         while not self._diagnosticStop.wait(.2):
@@ -1355,9 +1357,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 with open(path + '.tmp', 'w', encoding='utf-8') as stream:
                     json.dump(value, stream, ensure_ascii=False)
                 os.replace(path + '.tmp', path)
-            except OSError as error:
+                return True
+            except OSError:
                 # Do not include exception text: file paths can contain private user content.
-                pass
+                return False
 
     def _game_observation_current(self, key, serial):
         if self._closed or serial != self._feedbackSerial or native_focus_identity() != key['focus']:
@@ -1385,7 +1388,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not self._game_observation_current(key, serial):
             self._gameObservation = None
             return
-        if int(getattr(obj, 'windowHandle', 0) or 0) not in (key['focus'][0], key['focus'][2]):
+        try:
+            handle = int(getattr(obj, 'windowHandle', 0) or 0)
+        except Exception:
+            return  # Event hint is optional; timer remains authoritative.
+        if handle not in (key['focus'][0], key['focus'][2]):
             return
         now = time.monotonic()
         if now-key.get('_eventWakeAt', 0) < .03 or key.get('_eventWakes', 0) >= 8:
@@ -1457,7 +1464,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     ui.message(text)  # append; never cancel game speech
                 finally:
                     self._bridgeSpeech -= 1
-                self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt))
+                self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt)
+                            + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
             elif attempt < max_attempts:
                 next_reset = saw_reset or (sample['count'] == 0 and key['gameSample']['count'] > 0)
                 self._schedule_game_observation(key, serial, attempt + 1, next_reset, poll_ms)
@@ -1631,6 +1639,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 speech.cancelSpeech(); ui.message(text)
             elif self._lastSpeech <= started:
                 self._focus()
+            self._trace('feedback.observed', 'trigger=' + request['id'] + '; source=native-focus; elapsedMs='
+                        + str(round((time.monotonic()-started)*1000)))
             self._reply(request, True, effect)
         except Exception:
             self._reply(request, False)

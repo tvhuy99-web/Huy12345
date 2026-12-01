@@ -81,6 +81,34 @@ class DiagnosticTests(unittest.TestCase):
         count = len(obj.saved); obj._flush_diagnostics(True); self.assertEqual(count, len(obj.saved))
         self.assertLess(len(json.dumps(frame).encode()), 262144)
 
+    def test_diagnostic_disk_writer_does_not_hold_ring_lock(self):
+        obj=self.subject()
+        obj._trace('command','id=first')
+        entered=threading.Event();release=threading.Event();recorded=threading.Event()
+        def slow_write(name,data):
+            entered.set()
+            release.wait(2)
+            obj.saved.append((name,data))
+        obj._write=slow_write
+        writer=threading.Thread(target=obj._flush_diagnostics,args=(True,))
+        writer.start()
+        producer=threading.Thread(target=lambda:(obj._trace('reply','id=second'),recorded.set()))
+        try:
+            self.assertTrue(entered.wait(1))
+            producer.start()
+            self.assertTrue(recorded.wait(1),'Disk writer blocks key diagnostics')
+        finally:
+            release.set();writer.join(2)
+            if producer.ident is not None:producer.join(2)
+        self.assertTrue(obj._diagnosticDirty)
+        self.assertEqual(len(obj.saved[0][1]['events']),1)
+
+    def test_diagnostic_write_failure_keeps_pending_journal(self):
+        obj=self.subject();obj._trace('command','id=retry')
+        obj._write=lambda *args:False
+        obj._flush_diagnostics(True)
+        self.assertTrue(obj._diagnosticDirty)
+
     def test_reply_logs_correlation_and_context_without_copying_clipboard_payload(self):
         obj = self.subject(); obj._trace_context = lambda *a, **kw: obj._trace('context', a[0])
         namespace['wx'] = types.SimpleNamespace(CallLater=lambda *args: None)
