@@ -18,42 +18,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
-      WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/.preview-signing/debug.keystore
+      WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/app/app/accessibility-test.keystore
       WINLATOR_ROBOLECTRIC_SDK_DIR: ${{ github.workspace }}/.ci-robolectric-sdk
     steps:
       - uses: actions/checkout@v4
-      - name: Load shared original signing key
-        id: preview-secret
-        env:
-          PREVIEW_KEYSTORE_BASE64: ${{ secrets.WINLATOR_PREVIEW_KEYSTORE_BASE64 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$(dirname "$WINLATOR_PREVIEW_KEYSTORE")"
-          rm -f "$WINLATOR_PREVIEW_KEYSTORE"
-          if [ -n "$PREVIEW_KEYSTORE_BASE64" ]; then
-            printf '%s' "$PREVIEW_KEYSTORE_BASE64" | base64 --decode > "$WINLATOR_PREVIEW_KEYSTORE"
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Restore verified legacy key on original branch only
-        if: steps.preview-secret.outputs.available != 'true' && github.ref == 'refs/heads/feat/audio-game-speech-bridge'
-        uses: actions/cache/restore@v4
-        with:
-          path: .preview-signing/debug.keystore
-          key: winlator-accessibility-debug-signing-v2
-          fail-on-cache-miss: true
       - name: Require original signing identity before building
         shell: bash
         run: |
           set -euo pipefail
           if [ ! -s "$WINLATOR_PREVIEW_KEYSTORE" ]; then
-            echo "::error::Set repository Actions secret WINLATOR_PREVIEW_KEYSTORE_BASE64 to the recovered original keystore. No replacement key will be generated."
+            echo "::error::Tracked preview test keystore is missing. No replacement key will be generated."
             exit 1
           fi
-          chmod 600 "$WINLATOR_PREVIEW_KEYSTORE"
           expected=b97edd7d14831f28500b9c1f159ed44b0bd54cc9a92e93f4612a4f99bbeac3d6
           actual=$(keytool -exportcert -alias androiddebugkey -keystore "$WINLATOR_PREVIEW_KEYSTORE" -storepass android | sha256sum | cut -d' ' -f1)
           if [ "$actual" != "$expected" ]; then
@@ -273,9 +249,6 @@ jobs:
           actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-signature.txt")
           test "$actual" = "$expected"
           test "$(grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/apk-signature.txt")" = 1
-      - name: Remove signing key from workspace
-        if: always()
-        run: rm -f "$WINLATOR_PREVIEW_KEYSTORE"
       - name: Upload Android test results on failure
         if: failure()
         uses: actions/upload-artifact@v4
