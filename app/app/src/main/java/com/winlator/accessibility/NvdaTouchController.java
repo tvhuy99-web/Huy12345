@@ -21,7 +21,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private final ArrayDeque<String> menuStack=new ArrayDeque<>(),menuSources=new ArrayDeque<>();
     private TextToSpeech rescueVoice;private boolean closed,active=true,enabled,rescueReady;
     private Mode mode=Mode.NORMAL;
-    private NvdaGestureActionDialog manualActions;
+    private NvdaGestureActionDialog manualActions,autoEditor;
     private int selection,group,character,voiceGeneration;
     private boolean assignedEscapeDown;
     private String pendingRescue,profileData="";
@@ -160,14 +160,28 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         performManual(action,presentation);
     }
     public void showManualActions() {NvdaDiagnosticLog.record("ui.manual","Mở Thao tác cử chỉ");closeManualActions();manualActions=new NvdaGestureActionDialog(activity,this);manualActions.show();}
-    public void showAutoTextInput(boolean password) {
-        if (manualActions != null && manualActions.isShowing()) return;
-        NvdaDiagnosticLog.record("ui.auto_edit", "password=" + password);
-        closeManualActions();
-        manualActions = new NvdaGestureActionDialog(activity, this);
-        manualActions.showTextInput(password);
+    public boolean showAutoTextInput(long root,long hwnd,long pid,boolean password) {
+        if(closed||!active||activity.isFinishing()||!activity.hasWindowFocus()
+                ||!activity.isGuestTouchExplorationEnabled()||isEnabled()
+                ||(manualActions!=null&&manualActions.isShowing()))return false;
+        if(autoEditor!=null&&autoEditor.isShowing())return false;
+        closeAutoTextInput();
+        modifiers.clear();
+        NvdaDiagnosticLog.record("ui.auto_edit","hwnd="+hwnd+"; password="+password+"; exploration=true");
+        autoEditor=new NvdaGestureActionDialog(activity,this);
+        try {
+            boolean shown=autoEditor.showTextInput(password,(value,enter,finished)->
+                nvda.sendAutoEdit(root,hwnd,pid,password,value,enter,finished));
+            if(!shown)closeAutoTextInput();
+            return shown;
+        }catch(RuntimeException error) {
+            NvdaDiagnosticLog.error("ui.edit.open.failed",error);closeAutoTextInput();return false;
+        }
     }
-    private void closeManualActions() {if(manualActions!=null)manualActions.close();manualActions=null;}
+    public void closeAutoTextInput() {
+        if(autoEditor!=null) {autoEditor.close();autoEditor=null;}
+    }
+    private void closeManualActions() {closeAutoTextInput();if(manualActions!=null)manualActions.close();manualActions=null;}
     @Override public void returnToWindows() {closeManualActions();nvda.dismissForTouch();}
     @Override public void performManual(String action,NvdaGestureActionDialog.Presentation presentation) {
         NvdaDiagnosticLog.record("ui.manual.action",action.startsWith("key:")?NvdaDiagnosticLog.shortcut(action.substring(4)):action);

@@ -91,6 +91,22 @@ public class NvdaGestureActionDialogTest {
         editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
         assertEquals(List.of("Tiếng Việt"),output.texts);assertTrue(output.shortcuts.isEmpty());
     }
+    @Test public void autoEditorWaitsForAcknowledgementAndKeepsTextOnFailure() {
+        List<java.util.function.Consumer<Boolean>> replies=new ArrayList<>();
+        List<String> submissions=new ArrayList<>();
+        assertTrue(panel.showTextInput(false,(value,enter,finished)->{
+            submissions.add(value+":"+enter);replies.add(finished);
+        }));
+        idle();AlertDialog editor=ShadowAlertDialog.getLatestAlertDialog();
+        EditText input=editor.findViewById(android.R.id.edit);input.setText("Tiếng Việt");
+        editor.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();idle();
+        assertEquals(List.of("Tiếng Việt:true"),submissions);assertTrue(editor.isShowing());
+        assertFalse(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+        replies.get(0).accept(false);idle();assertTrue(editor.isShowing());
+        assertEquals("Tiếng Việt",input.getText().toString());
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
+        replies.get(1).accept(true);idle();assertFalse(editor.isShowing());
+    }
     @Test public void manualMenuUsesTheSameWindowGroupAndDesktopAction() {
         choose("menu");AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
         String[] groups=NvdaTouchController.menuItems("");int windows=Arrays.asList(groups).indexOf("windows_group");

@@ -111,21 +111,45 @@ public abstract class WineUtils {
         File driveC = new File(container.getRootDir(), ".wine/drive_c");
         File compat32 = new File(driveC, "windows/syswow64/winlator-compat.dll");
         File compat64 = new File(driveC, "windows/system32/winlator-compat.dll");
-        if (!compat32.isFile() && !compat64.isFile()) return;
+        File msscript32 = new File(driveC, "windows/syswow64/msscript.ocx");
+        if (!compat32.isFile() && !compat64.isFile() && !msscript32.isFile()) return;
         File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");
-        if (!systemRegFile.isFile()) return;
-        try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
-            final String key64 = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
-            final String key32 = "Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
-            if (compat64.isFile()) {
-                registryEditor.setStringValue(key64, "AppInit_DLLs", "winlator-compat.dll");
-                registryEditor.setDwordValue(key64, "LoadAppInit_DLLs", 1);
-                registryEditor.setDwordValue(key64, "RequireSignedAppInit_DLLs", 0);
+        if (systemRegFile.isFile()) {
+            try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+                final String key64 = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+                final String key32 = "Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+                if (compat64.isFile()) {
+                    registryEditor.setStringValue(key64, "AppInit_DLLs", "winlator-compat.dll");
+                    registryEditor.setDwordValue(key64, "LoadAppInit_DLLs", 1);
+                    registryEditor.setDwordValue(key64, "RequireSignedAppInit_DLLs", 0);
+                }
+                if (compat32.isFile()) {
+                    registryEditor.setStringValue(key32, "AppInit_DLLs", "winlator-compat.dll");
+                    registryEditor.setDwordValue(key32, "LoadAppInit_DLLs", 1);
+                    registryEditor.setDwordValue(key32, "RequireSignedAppInit_DLLs", 0);
+                }
+                if (msscript32.isFile()) {
+                    final String clsid = "{0E59F1D5-1FBE-11D0-8FF2-00A0D10038BC}";
+                    final String ocxPath = "C:\\windows\\syswow64\\msscript.ocx";
+                    for (String prefix : new String[]{"Software\\Classes\\Wow6432Node\\CLSID\\" + clsid, "Software\\Classes\\CLSID\\" + clsid}) {
+                        registryEditor.setStringValue(prefix, null, "ScriptControl Object");
+                        registryEditor.setStringValue(prefix + "\\InprocServer32", null, ocxPath);
+                        registryEditor.setStringValue(prefix + "\\InprocServer32", "ThreadingModel", "Apartment");
+                        registryEditor.setStringValue(prefix + "\\ProgID", null, "MSScriptControl.ScriptControl.1");
+                    }
+                    registryEditor.setStringValue("Software\\Classes\\MSScriptControl.ScriptControl\\CLSID", null, clsid);
+                    registryEditor.setStringValue("Software\\Classes\\MSScriptControl.ScriptControl.1\\CLSID", null, clsid);
+                    registryEditor.setStringValue("Software\\Classes\\ScriptControl\\CLSID", null, clsid);
+                }
             }
-            if (compat32.isFile()) {
-                registryEditor.setStringValue(key32, "AppInit_DLLs", "winlator-compat.dll");
-                registryEditor.setDwordValue(key32, "LoadAppInit_DLLs", 1);
-                registryEditor.setDwordValue(key32, "RequireSignedAppInit_DLLs", 0);
+        }
+        if (msscript32.isFile()) {
+            File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
+            if (userRegFile.isFile()) {
+                try (WineRegistryEditor userReg = new WineRegistryEditor(userRegFile)) {
+                    userReg.setStringValue("Software\\Wine\\DllOverrides", "msscript.ocx", "native");
+                    userReg.setStringValue("Software\\Wine\\DllOverrides", "msscript", "native");
+                }
             }
         }
     }

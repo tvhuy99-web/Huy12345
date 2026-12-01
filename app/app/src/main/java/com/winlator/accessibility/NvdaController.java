@@ -63,8 +63,10 @@ public final class NvdaController implements AutoCloseable {
     private NvdaAndroidSpeech androidSpeech;
     private boolean androidSynth;
     private volatile String publishedVoiceEndpoint="";
-    private int lastPromptedEditHwnd = 0;
-    private Runnable pendingAutoEdit;
+    private final NvdaEditPromptState editPromptState = new NvdaEditPromptState();
+    private static final int MAX_AUTO_RECOVERIES = 3;
+    private static final long AUTO_RECOVERY_WINDOW_MS = 5L * 60L * 1000L;
+    private final java.util.ArrayDeque<Long> autoRecoveryTimestamps = new java.util.ArrayDeque<>();
 
     public NvdaController(XServerDisplayActivity activity, SharedPreferences preferences) {
         this.activity = activity; this.context = activity; this.preferences = preferences;
@@ -120,7 +122,7 @@ public final class NvdaController implements AutoCloseable {
             if(ready)setStatus(R.string.nvda_resuming);
         }
         if(androidSpeech!=null)androidSpeech.setActive(active);
-        if(!active) {inputEpoch++;commands.getQueue().clear();keyCommands.getQueue().clear();feedback.cancel();keySender.cancel();}
+        if(!active) {clearEditPrompt();inputEpoch++;commands.getQueue().clear();keyCommands.getQueue().clear();feedback.cancel();keySender.cancel();}
     }
     private void setStatus(int message) {
         if(status!=message)NvdaDiagnosticLog.record("runtime.status",context.getString(message));
@@ -156,19 +158,16 @@ public final class NvdaController implements AutoCloseable {
                 copyAsset("nvda/config-template.ini",new File(config,"nvda.ini"),true);
                 copyAsset("nvda/addon-manifest.ini",new File(plugin.getParentFile(),"manifest.ini"),false);
                 copyAsset("nvda/winlatorStartup.py",new File(plugin,"winlatorStartup.py"),false);
-                copyAsset("nvda/winlator_safe_query.py",new File(plugin,"winlator_safe_query.py"),false);
-                copyAsset("nvda/win32_xproc.py",new File(plugin,"win32_xproc.py"),false);
-                copyAsset("nvda/win32_listview.py",new File(plugin,"win32_listview.py"),false);
-                copyAsset("nvda/win32_treeview.py",new File(plugin,"win32_treeview.py"),false);
-                copyAsset("nvda/win32_common_controls.py",new File(plugin,"win32_common_controls.py"),false);
-                copyAsset("nvda/win32_labels.py",new File(plugin,"win32_labels.py"),false);
-                copyAsset("nvda/win32_menu.py",new File(plugin,"win32_menu.py"),false);
-                copyAsset("nvda/win32_dialogs.py",new File(plugin,"win32_dialogs.py"),false);
-                copyAsset("nvda/nvda_object_browser.py",new File(plugin,"nvda_object_browser.py"),false);
-                copyAsset("nvda/nvda_navigator.py",new File(plugin,"nvda_navigator.py"),false);
-                copyAsset("nvda/nvda_native_overlay.py",new File(plugin,"nvda_native_overlay.py"),false);
-                copyAsset("nvda/nvda_focus_speech.py",new File(plugin,"nvda_focus_speech.py"),false);
-                copyAsset("nvda/winlator_shell.py",new File(plugin,"winlator_shell.py"),false);
+                File addonLib = new File(plugin.getParentFile(), "lib");
+                if (!addonLib.isDirectory() && !addonLib.mkdirs()) throw new IOException("Cannot prepare NVDA helper library");
+                for (String helper : new String[]{
+                        "winlator_safe_query.py", "win32_xproc.py", "win32_listview.py", "win32_treeview.py",
+                        "win32_common_controls.py", "win32_labels.py", "win32_menu.py", "win32_dialogs.py",
+                        "nvda_object_browser.py", "nvda_navigator.py", "nvda_native_overlay.py",
+                        "nvda_focus_speech.py", "winlator_shell.py"}) {
+                    new File(plugin, helper).delete();
+                    copyAsset("nvda/" + helper, new File(addonLib, helper), false);
+                }
                 File synthDrivers=new File(plugin.getParentFile(),"synthDrivers");
                 if(!synthDrivers.isDirectory() && !synthDrivers.mkdirs())throw new IOException("Cannot prepare Android speech driver");
                 copyAsset("nvda/winlatorAndroid.py",new File(synthDrivers,"winlatorAndroid.py"),false);
@@ -242,6 +241,9 @@ public final class NvdaController implements AutoCloseable {
         // Cross-process 32/64-bit Win32 control reader helpers
         copyAssetStatic(context, "nvda/winlator-xproc-x86.exe", new File(shimBase, "winlator-xproc-x86.exe"));
         copyAssetStatic(context, "nvda/winlator-xproc-x64.exe", new File(shimBase, "winlator-xproc-x64.exe"));
+        // Safe 32-bit msscript.ocx (MSScriptControl.ScriptControl) replacement
+        copyAssetStatic(context, "nvda/msscript.ocx", new File(driveC, "windows/syswow64/msscript.ocx"));
+        copyAssetStatic(context, "nvda/msscript.ocx", new File(shimBase, "x86/msscript.ocx"));
     }
     private static void copyAssetStatic(android.content.Context context, String asset, File to) {
         try {
@@ -319,8 +321,8 @@ public final class NvdaController implements AutoCloseable {
         try {
             worker.execute(() -> {
                 boolean alive=false, silent=false, isAndroid=false;
-                int editHwnd=0;
-                boolean editPassword=false;
+                NvdaEditPromptState.Target editTarget=null;
+                boolean freshEditStatus=false;
                 String statusSession="";
                 int statusPid=0;
                 try {
@@ -338,17 +340,19 @@ public final class NvdaController implements AutoCloseable {
                         silent=object.optString("synth").equals("silence");
                         isAndroid=object.optString("synth").equals("winlatorAndroid");
                         JSONObject editPrompt=object.optJSONObject("editPrompt");
-                        if (editPrompt != null) {
-                            editHwnd = editPrompt.optInt("hwnd", 0);
-                            editPassword = editPrompt.optBoolean("password", false);
+                        freshEditStatus=age>=-2&&age<=4;
+                        if (freshEditStatus && editPrompt != null) {
+                            long hwnd=editPrompt.optLong("hwnd",0),root=editPrompt.optLong("root",0),pid=editPrompt.optLong("pid",0);
+                            if(hwnd>0&&root>0&&pid>0)
+                                editTarget=new NvdaEditPromptState.Target(root,hwnd,pid,editPrompt.optBoolean("password",false));
                         }
                     }
                 } catch(Exception ignored) { }
                 final boolean healthyCandidate=alive;
                 final boolean silentSynth=silent;
                 final boolean usesAndroid=isAndroid;
-                final int detectedEditHwnd=editHwnd;
-                final boolean detectedEditPassword=editPassword;
+                final NvdaEditPromptState.Target detectedEditTarget=editTarget;
+                final boolean freshEdit=freshEditStatus;
                 final String detectedSession=statusSession;
                 final int detectedPid=statusPid;
                 main.post(() -> {
@@ -367,12 +371,14 @@ public final class NvdaController implements AutoCloseable {
                         starting=false;ready=true;androidSynth=usesAndroid;
                         setStatus(silentSynth ? R.string.nvda_silent:usesAndroid?voiceStatus():R.string.nvda_ready);
                         updateVoiceView();
-                        handleEditPrompt(detectedEditHwnd, detectedEditPassword);
+                        if(freshEdit)handleEditPrompt(detectedEditTarget);
                         nextDelayMs=600;
                     } else {
                         long now=android.os.SystemClock.elapsedRealtime();
                         if ((ready && now>resumeGrace) || now>deadline || status==R.string.nvda_no_response) {
-                            starting=false;ready=false;setStatus(R.string.nvda_no_response);
+                            boolean wasReady = ready;
+                            starting=false;ready=false;clearEditPrompt();setStatus(R.string.nvda_no_response);
+                            if (wasReady && active && activity != null && preferences != null && autoStart(preferences) && scheduleAutoRecovery()) return;
                             nextDelayMs=nextRecoveryPollDelayMs();
                         } else {
                             nextDelayMs=2000;
@@ -384,7 +390,7 @@ public final class NvdaController implements AutoCloseable {
         } catch (RejectedExecutionException ignored) { }
     }
     public void stop() {
-        NvdaDiagnosticLog.record("runtime.stop","Stop NVDA");
+        NvdaDiagnosticLog.record("runtime.stop","Stop NVDA");clearEditPrompt();
         inputEpoch++;feedback.cancel();keyCommands.getQueue().clear();keySender.cancel();
         if(androidSpeech!=null)androidSpeech.stop();
         commands.getQueue().clear();
@@ -393,6 +399,24 @@ public final class NvdaController implements AutoCloseable {
         generation++; starting=false;ready=false;
         if(runtime!=null && activity!=null) activity.getWinHandler().exec("C:\\windows\\nvda-launcher.exe","stop "+runtime.getName());
         setStatus(R.string.nvda_stopped);
+    }
+    private boolean scheduleAutoRecovery() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        while (!autoRecoveryTimestamps.isEmpty() && now - autoRecoveryTimestamps.peekFirst() > AUTO_RECOVERY_WINDOW_MS) {
+            autoRecoveryTimestamps.pollFirst();
+        }
+        if (autoRecoveryTimestamps.size() >= MAX_AUTO_RECOVERIES) {
+            NvdaDiagnosticLog.record("runtime.recovery.exhausted", "Auto-recovery limit reached");
+            return false;
+        }
+        autoRecoveryTimestamps.addLast(now);
+        NvdaDiagnosticLog.record("runtime.recovery.scheduled", "attempt=" + autoRecoveryTimestamps.size());
+        setStatus(R.string.nvda_recovering);
+        if (androidSpeech != null) {
+            androidSpeech.announce(activity.getString(R.string.nvda_recovering));
+        }
+        restart();
+        return true;
     }
     public void restart() {
         stop(); final int request=generation;
@@ -498,28 +522,59 @@ public final class NvdaController implements AutoCloseable {
         if(androidSpeech!=null&&androidSpeech.isConnected())return R.string.nvda_ready;
         return recoveringVoice()?R.string.nvda_resuming:R.string.nvda_android_disconnected;
     }
-    private void handleEditPrompt(int editHwnd, boolean editPassword) {
-        if (editHwnd == 0) {
-            lastPromptedEditHwnd = 0;
-            if (pendingAutoEdit != null) {
-                main.removeCallbacks(pendingAutoEdit);
-                pendingAutoEdit = null;
-            }
-            return;
+    private void clearEditPrompt() {
+        editPromptState.observe(null);
+        if (activity != null) activity.closeAutoTextInput();
+    }
+    public void onTouchExplorationChanged(boolean enabled) {
+        editPromptState.exploration(enabled);
+        NvdaDiagnosticLog.record("ui.edit.exploration","enabled="+enabled);
+        if(!enabled)activity.closeAutoTextInput();
+        // Do not open from a cached handle here. The next fresh status poll revalidates it.
+    }
+    private void handleEditPrompt(NvdaEditPromptState.Target target) {
+        if (activity == null || preferences == null) return;
+        if(!preferences.getBoolean(AUTO_EDIT_DIALOG,true)) {clearEditPrompt();return;}
+        editPromptState.exploration(activity.isGuestTouchExplorationEnabled());
+        if(editPromptState.observe(target)) {
+            activity.closeAutoTextInput();
+            NvdaDiagnosticLog.record("ui.edit.target",target==null?"none":"root="+target.root+"; hwnd="+target.hwnd+"; pid="+target.pid+"; password="+target.password);
         }
-        if (editHwnd == lastPromptedEditHwnd || !preferences.getBoolean(AUTO_EDIT_DIALOG, true)) return;
-        if (!active || closed || (dialog != null && dialog.isShowing())) return;
-        if (pendingAutoEdit != null) main.removeCallbacks(pendingAutoEdit);
-        final int targetHwnd = editHwnd;
-        final boolean targetPassword = editPassword;
-        pendingAutoEdit = () -> {
-            pendingAutoEdit = null;
-            if (closed || !active || !preferences.getBoolean(AUTO_EDIT_DIALOG, true)) return;
-            if (dialog != null && dialog.isShowing()) return;
-            lastPromptedEditHwnd = targetHwnd;
-            activity.showAutoTextInput(targetPassword);
-        };
-        main.postDelayed(pendingAutoEdit, 350);
+        boolean allowed=active&&!closed&&ready&&!activity.isFinishing()&&(dialog==null||!dialog.isShowing());
+        switch(editPromptState.next(allowed,activity.hasWindowFocus())) {
+            case ANNOUNCE:
+                editPromptState.announced();
+                NvdaDiagnosticLog.record("ui.edit.wait","hwnd="+target.hwnd+"; waiting for touch exploration");
+                command("message","Đã vào ô nhập liệu. Hãy bật TalkBack để nhập văn bản.",ok->{
+                    if(!ok)NvdaDiagnosticLog.record("ui.edit.notice","NVDA did not acknowledge input notice");
+                });
+                break;
+            case OPEN:
+                if(activity.showAutoTextInput(target.root,target.hwnd,target.pid,target.password))editPromptState.shown();
+                break;
+            default:break;
+        }
+    }
+    void sendAutoEdit(long root,long hwnd,long pid,boolean password,String value,boolean enter,
+                      java.util.function.Consumer<Boolean> finished) {
+        NvdaEditPromptState.Target expected=new NvdaEditPromptState.Target(root,hwnd,pid,password);
+        if(closed||!active||!ready||!activity.isGuestTouchExplorationEnabled()
+                ||!editPromptState.matches(expected)||value==null||value.length()>256||(!enter&&value.isEmpty())) {
+            finished.accept(false);return;
+        }
+        String payload=root+":"+hwnd+":"+pid+":"+(password?1:0)+":"+(enter?1:0)+":"+value;
+        commandReply("edit_text",payload,reply->{
+            boolean ok=reply!=null&&reply.optBoolean("ok",false);
+            String effect=reply==null?"unconfirmed":reply.optString("effect","unconfirmed");
+            NvdaDiagnosticLog.record("ui.edit.send.result","ok="+ok+"; effect="+effect);
+            if(ok) {
+                String notice="text-sent-enter-skipped".equals(effect)?
+                    "Đã gửi văn bản, chưa gửi Enter vì tiêu điểm đã thay đổi.":
+                    "Đã gửi thao tác nhập liệu. Có thể tắt TalkBack để tiếp tục.";
+                Toast.makeText(activity,notice,Toast.LENGTH_LONG).show();
+            }
+            finished.accept(ok);
+        });
     }
     private void updateVoiceView() {
         if(closed)return;
@@ -563,7 +618,7 @@ public final class NvdaController implements AutoCloseable {
         CheckBox autoEdit=new CheckBox(activity);
         autoEdit.setText(R.string.nvda_auto_edit_dialog);
         autoEdit.setChecked(preferences.getBoolean(AUTO_EDIT_DIALOG,true));
-        autoEdit.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply());
+        autoEdit.setOnCheckedChangeListener((v,checked)->{preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply();if(!checked)clearEditPrompt();});
         box.addView(autoEdit);
         button(box,R.string.gestures,()->new NvdaGestureSettingsDialog(activity,activity.getContainer()).show());
         NvdaGestureSensitivityControls.add(activity,box,preferences);

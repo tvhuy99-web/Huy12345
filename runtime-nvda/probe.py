@@ -42,6 +42,17 @@ def probe():
             plugin.mkdir(parents=True)
             shutil.copyfile(ROOT / 'runtime-nvda/default.ini', config / 'nvda.ini')
             shutil.copyfile(ROOT / 'runtime-nvda/winlatorStartup.py', plugin / 'winlatorStartup.py')
+            addon_lib = config / 'addons/winlatorStartup/lib'
+            addon_lib.mkdir(parents=True, exist_ok=True)
+            for helper_name in (
+                'winlator_safe_query.py', 'win32_xproc.py', 'win32_listview.py', 'win32_treeview.py',
+                'win32_common_controls.py', 'win32_labels.py', 'win32_menu.py', 'win32_dialogs.py',
+                'nvda_object_browser.py', 'nvda_navigator.py', 'nvda_native_overlay.py',
+                'nvda_focus_speech.py', 'winlator_shell.py',
+            ):
+                src_helper = ROOT / 'runtime-nvda' / helper_name
+                if src_helper.is_file():
+                    shutil.copyfile(src_helper, addon_lib / helper_name)
             shutil.copyfile(ROOT / 'runtime-nvda/manifest.ini', plugin.parent / 'manifest.ini')
             synth = plugin.parent / 'synthDrivers'; synth.mkdir()
             shutil.copyfile(ROOT / 'runtime-nvda/winlatorAndroid.py', synth / 'winlatorAndroid.py')

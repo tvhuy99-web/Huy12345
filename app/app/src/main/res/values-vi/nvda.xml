@@ -145,4 +145,5 @@
     <string name="nvda_gesture_import_mappings_only">Đã nhập phép gán, giữ nguyên ghi chú.</string>
     <string name="nvda_gesture_reset_notes_question">Khôi phục cử chỉ mặc định và xóa tất cả ghi chú?</string>
     <string name="nvda_gesture_profile_changed">Cấu hình đã đổi. Mở lại bảng cử chỉ.</string>
+    <string name="nvda_recovering">NVDA vừa gặp sự cố, đang tự khởi động lại…</string>
 </resources>

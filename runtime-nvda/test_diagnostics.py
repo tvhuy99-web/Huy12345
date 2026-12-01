@@ -27,7 +27,7 @@ plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and
 names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'game_content_change', 'game_list_sample'}]
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
@@ -503,11 +503,11 @@ class DiagnosticTests(unittest.TestCase):
             # 1. Focused normal RichEdit20A
             namespace['native_focus_identity'] = lambda: (66014, 468, 66040)
             namespace['USER32'] = U32({66040: 0x10000}, {66040: 'RichEdit20A'})
-            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=False))
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, pid=468, password=False))
 
             # 2. Focused password Edit
             namespace['USER32'] = U32({66040: 0x10020}, {66040: 'Edit'})
-            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=True))
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, pid=468, password=True))
 
             # 3. Focused read-only Edit must be ignored
             namespace['USER32'] = U32({66040: 0x10800}, {66040: 'Edit'})
@@ -520,12 +520,41 @@ class DiagnosticTests(unittest.TestCase):
                 dict(hwnd=66028, kind='_EL_Label', role='STATICTEXT', text='hi', visible=True, enabled=True, tabstop=False),
                 dict(hwnd=66040, kind='RichEdit20A', role='EDITABLETEXT', text='', visible=True, enabled=True, tabstop=True),
             ])
-            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=False))
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, pid=468, password=False))
         finally:
             namespace['native_focus_identity'] = old_nfi
             namespace['USER32'] = old_u32
             namespace['native_inventory'] = old_inv
 
+
+    def test_targeted_edit_rejects_changed_field_and_verifies_focus_before_typing(self):
+        expected = dict(root=77, hwnd=88, pid=123, password=False)
+        state = [77,123,77]
+        sent = []
+        changes = {
+            'native_focus_identity': lambda: tuple(state),
+            'active_editable_prompt': lambda: expected,
+            'focus_native_control': lambda hwnd, root, report: (state.__setitem__(2,hwnd) or True),
+            'send_text': sent.append,
+            'keyboardHandler': types.SimpleNamespace(KeyboardInputGesture=types.SimpleNamespace(
+                fromName=lambda name: types.SimpleNamespace(send=lambda: sent.append(name)))),
+        }
+        old = {key:namespace.get(key) for key in changes}
+        namespace.update(changes)
+        try:
+            send = namespace['send_targeted_edit']
+            self.assertEqual(send('77:99:123:0:1:private'), (False,'edit-target-changed'))
+            self.assertEqual(send('77:88:456:0:1:private'), (False,'edit-target-changed'))
+            self.assertEqual(send('77:88:123:1:1:private'), (False,'edit-target-changed'))
+            self.assertEqual(sent, [])
+            self.assertEqual(send('77:88:123:0:1:Tiếng Việt:123'), (True,'edit-input-dispatched'))
+            self.assertEqual(sent, ['Tiếng Việt:123','enter'])
+            state[2]=77
+            namespace['focus_native_control']=lambda *args:False
+            self.assertEqual(send('77:88:123:0:1:another'), (False,'edit-focus-unavailable'))
+            self.assertEqual(len(sent),2)
+        finally:
+            namespace.update(old)
 
     def test_old_natural_speech_cannot_silence_the_next_key_and_duplicate_is_ignored(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None

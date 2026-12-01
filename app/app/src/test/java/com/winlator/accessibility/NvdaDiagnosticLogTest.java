@@ -31,6 +31,8 @@ public class NvdaDiagnosticLogTest {
     }
     @Test public void directlyTypedCharactersAndPayloadsAreHiddenButControlKeysRemainUseful() {
         assertFalse(NvdaDiagnosticLog.action("text","PRIVATE_PASSWORD").contains("PRIVATE_PASSWORD"));
+        assertFalse(NvdaDiagnosticLog.action("edit_text","1:2:3:1:1:PRIVATE_PASSWORD").contains("PRIVATE_PASSWORD"));
+        assertFalse(NvdaDiagnosticLog.action("text_enter","PRIVATE_PASSWORD").contains("PRIVATE_PASSWORD"));
         assertFalse(NvdaDiagnosticLog.action("message","PRIVATE_PAYLOAD").contains("PRIVATE_PAYLOAD"));
         assertEquals("[phím nhập liệu đã che]",NvdaDiagnosticLog.shortcut("A"));
         assertEquals("[phím nhập liệu đã che]",NvdaDiagnosticLog.shortcut("Shift+A"));
