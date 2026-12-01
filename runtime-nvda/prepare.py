@@ -19,7 +19,7 @@ ASSETS = ROOT / 'app/app/src/main/assets/nvda'
 
 def templates():
     for source, target in [('default.ini', 'config-template.ini'), ('manifest.ini', 'addon-manifest.ini'),
-                           ('winlatorStartup.py', 'winlatorStartup.py'), ('winlatorAndroid.py', 'winlatorAndroid.py')]:
+                           ('winlatorStartup.py', 'winlatorStartup.py'), ('winlatorAndroid.py', 'winlatorAndroid.py'), ('winlator_safe_query.py', 'winlator_safe_query.py'), ('win32_xproc.py', 'win32_xproc.py'), ('win32_listview.py', 'win32_listview.py'), ('win32_treeview.py', 'win32_treeview.py'), ('win32_common_controls.py', 'win32_common_controls.py'), ('win32_labels.py', 'win32_labels.py'), ('win32_menu.py', 'win32_menu.py'), ('win32_dialogs.py', 'win32_dialogs.py'), ('nvda_object_browser.py', 'nvda_object_browser.py'), ('nvda_navigator.py', 'nvda_navigator.py'), ('nvda_native_overlay.py', 'nvda_native_overlay.py'), ('nvda_focus_speech.py', 'nvda_focus_speech.py'), ('winlator_shell.py', 'winlator_shell.py')]:
         shutil.copyfile(ROOT / 'runtime-nvda' / source, ASSETS / target)
 
 

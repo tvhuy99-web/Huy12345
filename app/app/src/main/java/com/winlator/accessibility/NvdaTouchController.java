@@ -35,8 +35,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         MENUS.put("navigation",new String[]{"up","down","left","right","tab","shift_tab","enter","space","escape","home","end","page_up","page_down"});
         MENUS.put("editing",new String[]{"select_all","copy","cut","paste","key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","backspace","delete"});
         MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
-        MENUS.put("reading",new String[]{"focus","window","read_all","inspect_controls","object_next","object_previous","object_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
-        MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","start_menu","close_window"});
+        MENUS.put("reading",new String[]{"focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
+        MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","win_run","start_menu","close_window"});
         MENUS.put("tools",new String[]{"help","toggle_display","export_diagnostics","restart","disable"});
     }
     private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",

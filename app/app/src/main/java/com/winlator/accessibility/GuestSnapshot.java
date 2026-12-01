@@ -28,16 +28,19 @@ public final class GuestSnapshot {
             id = o.getInt("id"); role = o.getInt("role"); state = o.getInt("state");
             if (id < 1 || id > MAX_NODES) throw new JSONException("Invalid node id");
             name = text(o, "name");
-            password = o.optBoolean("password");
+            password = o.optBoolean("password") || (state & 0x20000000) != 0;
             value = password ? "" : text(o, "value");
             source = o.getString("source");
             if (!source.equals("msaa") && !source.equals("win32")) throw new JSONException("Invalid source");
-            click = o.optBoolean("click"); edit = !password && o.optBoolean("edit");
+            click = o.optBoolean("click"); edit = !password && (state & 0x40) == 0 && o.optBoolean("edit");
         }
         public boolean enabled() { return (state & 1) == 0; }
         public boolean checked() { return (state & 16) != 0; }
         public boolean selected() { return (state & 2) != 0; }
         public boolean focused() { return (state & 4) != 0; }
+        public boolean mixed() { return (state & 0x20) != 0; }
+        public boolean readOnly() { return (state & 0x40) != 0; }
+        public boolean isProtected() { return password || (state & 0x20000000) != 0; }
     }
     public static final class GuestWindow {
         public final String id, name;

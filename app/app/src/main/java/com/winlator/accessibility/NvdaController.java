@@ -14,6 +14,10 @@ import com.winlator.XServerDisplayActivity;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -27,21 +31,27 @@ public final class NvdaController implements AutoCloseable {
     public static final String TOUCH_MODE = "nvda_touch_mode";
     public static final String AUTO_EDIT_DIALOG = "nvda_auto_edit_dialog";
     private final XServerDisplayActivity activity;
+    private final android.content.Context context;
     private final SharedPreferences preferences;
     private final NvdaKeySender keySender;
     private final NvdaCommandChannel channel;
     private final NvdaFeedbackScheduler feedback;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Executor worker;
     private final ThreadPoolExecutor commands = new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(16));
     private final ThreadPoolExecutor keyCommands=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(16));
     private volatile int inputEpoch;
     private volatile int speechEpoch;
     private Runnable queuedMessage;
-    private final java.util.concurrent.ScheduledExecutorService diagnosticWorker=Executors.newSingleThreadScheduledExecutor();
+    private final java.util.concurrent.ScheduledExecutorService diagnosticWorker;
     private final NvdaRuntimeDiagnostics runtimeDiagnostics=new NvdaRuntimeDiagnostics();
+    private final Set<String> retiredSessionIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile boolean closed;
     private volatile int generation;
+    private volatile String activeSessionId = "";
+    private volatile int activePid = 0;
+    private volatile long minHeartbeatSec = 0;
+    private int recoveryPollStep = 0;
     private int status = R.string.nvda_stopped;
     private boolean starting, ready;
     private volatile boolean active=true;
@@ -57,7 +67,9 @@ public final class NvdaController implements AutoCloseable {
     private Runnable pendingAutoEdit;
 
     public NvdaController(XServerDisplayActivity activity, SharedPreferences preferences) {
-        this.activity = activity; this.preferences = preferences;
+        this.activity = activity; this.context = activity; this.preferences = preferences;
+        this.worker = Executors.newSingleThreadExecutor();
+        this.diagnosticWorker = Executors.newSingleThreadScheduledExecutor();
         NvdaDiagnosticLog.record("runtime.create","container="+activity.getContainer().id);
         keySender=new NvdaKeySender(main,new NvdaKeySender.Sink() {
             public boolean pressed(com.winlator.xserver.XKeycode key) {return activity.getXServer().keyboard.isKeyPressed(key.id);}
@@ -80,12 +92,29 @@ public final class NvdaController implements AutoCloseable {
         catch(Exception e) {NvdaDiagnosticLog.error("speech.init.failed",e);}
         diagnosticWorker.scheduleWithFixedDelay(()->{if(!closed)runtimeDiagnostics.collect(new File(base,"config"));},0,300,TimeUnit.MILLISECONDS);
     }
+    NvdaController(android.content.Context context, File baseDir, SharedPreferences preferences, Executor worker) {
+        this.activity = null;
+        this.context = context;
+        this.preferences = preferences;
+        this.worker = worker != null ? worker : Executors.newSingleThreadExecutor();
+        this.diagnosticWorker = null;
+        this.keySender = new NvdaKeySender(main, new NvdaKeySender.Sink() {
+            public boolean pressed(com.winlator.xserver.XKeycode key) { return false; }
+            public void press(com.winlator.xserver.XKeycode key) { }
+            public void release(com.winlator.xserver.XKeycode key) { }
+        });
+        this.base = baseDir;
+        this.state = new File(base, "config/winlator-status.json");
+        this.channel = new NvdaCommandChannel(new File(base, "config"));
+        this.feedback = new NvdaFeedbackScheduler(main, (id, finished) -> finished.run());
+    }
     public static boolean autoStart(SharedPreferences preferences) { return preferences.getBoolean(AUTO_START,true); }
     public void onWineReady() { if (autoStart(preferences)) start(); }
     public void setActive(boolean active) {
         this.active=active;NvdaDiagnosticLog.record("runtime.active","active="+active);
         // Establish grace before the speech host invokes changed(), so resume cannot flash an error.
         if(active) {
+            recoveryPollStep=0;
             deadline=android.os.SystemClock.elapsedRealtime()+60000;
             resumeGrace=android.os.SystemClock.elapsedRealtime()+10000;
             if(ready)setStatus(R.string.nvda_resuming);
@@ -94,7 +123,7 @@ public final class NvdaController implements AutoCloseable {
         if(!active) {inputEpoch++;commands.getQueue().clear();keyCommands.getQueue().clear();feedback.cancel();keySender.cancel();}
     }
     private void setStatus(int message) {
-        if(status!=message)NvdaDiagnosticLog.record("runtime.status",activity.getString(message));
+        if(status!=message)NvdaDiagnosticLog.record("runtime.status",context.getString(message));
         status = message; if (statusView != null) statusView.setText(message);
         updateToggleButton();
     }
@@ -106,6 +135,8 @@ public final class NvdaController implements AutoCloseable {
     public void start() {
         if (closed || starting || ready) return;
         NvdaDiagnosticLog.record("runtime.start","Starting NVDA");
+        retireActiveSession();
+        recoveryPollStep = 0;
         starting = true; final int session = ++generation; setStatus(R.string.nvda_preparing);
         worker.execute(() -> {
             try {
@@ -125,6 +156,19 @@ public final class NvdaController implements AutoCloseable {
                 copyAsset("nvda/config-template.ini",new File(config,"nvda.ini"),true);
                 copyAsset("nvda/addon-manifest.ini",new File(plugin.getParentFile(),"manifest.ini"),false);
                 copyAsset("nvda/winlatorStartup.py",new File(plugin,"winlatorStartup.py"),false);
+                copyAsset("nvda/winlator_safe_query.py",new File(plugin,"winlator_safe_query.py"),false);
+                copyAsset("nvda/win32_xproc.py",new File(plugin,"win32_xproc.py"),false);
+                copyAsset("nvda/win32_listview.py",new File(plugin,"win32_listview.py"),false);
+                copyAsset("nvda/win32_treeview.py",new File(plugin,"win32_treeview.py"),false);
+                copyAsset("nvda/win32_common_controls.py",new File(plugin,"win32_common_controls.py"),false);
+                copyAsset("nvda/win32_labels.py",new File(plugin,"win32_labels.py"),false);
+                copyAsset("nvda/win32_menu.py",new File(plugin,"win32_menu.py"),false);
+                copyAsset("nvda/win32_dialogs.py",new File(plugin,"win32_dialogs.py"),false);
+                copyAsset("nvda/nvda_object_browser.py",new File(plugin,"nvda_object_browser.py"),false);
+                copyAsset("nvda/nvda_navigator.py",new File(plugin,"nvda_navigator.py"),false);
+                copyAsset("nvda/nvda_native_overlay.py",new File(plugin,"nvda_native_overlay.py"),false);
+                copyAsset("nvda/nvda_focus_speech.py",new File(plugin,"nvda_focus_speech.py"),false);
+                copyAsset("nvda/winlator_shell.py",new File(plugin,"winlator_shell.py"),false);
                 File synthDrivers=new File(plugin.getParentFile(),"synthDrivers");
                 if(!synthDrivers.isDirectory() && !synthDrivers.mkdirs())throw new IOException("Cannot prepare Android speech driver");
                 copyAsset("nvda/winlatorAndroid.py",new File(synthDrivers,"winlatorAndroid.py"),false);
@@ -134,9 +178,12 @@ public final class NvdaController implements AutoCloseable {
                 publishedVoiceEndpoint=voiceEndpoint.toString();
                 copyAsset("nvda/nvda-launcher.exe",new File(base.getParentFile(),"windows/nvda-launcher.exe"),false);
                 deployControllerShims();
+                retireStaleStateFile();
                 main.post(() -> {
                     if (closed || session != generation) return;
                     runtime = installed; state.delete();new File(base,"config/winlator-reply.json").delete();
+                    minHeartbeatSec = System.currentTimeMillis() / 1000;
+                    recoveryPollStep = 0;
                     setStatus(R.string.nvda_starting);
                     activity.getWinHandler().exec("C:\\windows\\nvda-launcher.exe","start "+runtime.getName());
                     deadline = android.os.SystemClock.elapsedRealtime()+60000;
@@ -192,6 +239,9 @@ public final class NvdaController implements AutoCloseable {
         // Winlator Wine compatibility & DLL redirect shims (AppInit_DLLs)
         copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
         copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
+        // Cross-process 32/64-bit Win32 control reader helpers
+        copyAssetStatic(context, "nvda/winlator-xproc-x86.exe", new File(shimBase, "winlator-xproc-x86.exe"));
+        copyAssetStatic(context, "nvda/winlator-xproc-x64.exe", new File(shimBase, "winlator-xproc-x64.exe"));
     }
     private static void copyAssetStatic(android.content.Context context, String asset, File to) {
         try {
@@ -214,54 +264,134 @@ public final class NvdaController implements AutoCloseable {
         }
         if (!temp.renameTo(to)) throw new IOException("Cannot update NVDA integration file");
     }
+    private void retireActiveSession() {
+        String current = activeSessionId;
+        if (current != null && !current.isEmpty()) retiredSessionIds.add(current);
+        activeSessionId = "";
+        activePid = 0;
+    }
+    void retireStaleStateFile() {
+        try {
+            if (!state.isFile()) return;
+            JSONObject stale = new JSONObject(NvdaPackage.read(state));
+            String staleSession = stale.optString("session", "");
+            if (!staleSession.isEmpty()) retiredSessionIds.add(staleSession);
+        } catch (Exception ignored) { }
+    }
+    private boolean isSessionAcceptable(String statusSession, int statusPid) {
+        if (statusSession != null && !statusSession.isEmpty() && retiredSessionIds.contains(statusSession)) {
+            return false;
+        }
+        String currentSession = activeSessionId;
+        if (!currentSession.isEmpty()) {
+            if (statusSession == null || !currentSession.equals(statusSession)) return false;
+        }
+        int currentPid = activePid;
+        if (currentPid > 0 && statusPid > 0 && currentPid != statusPid) return false;
+        return true;
+    }
+    private long nextRecoveryPollDelayMs() {
+        int step = recoveryPollStep;
+        if (recoveryPollStep < 2) recoveryPollStep++;
+        if (step == 0) return 2000;
+        if (step == 1) return 3000;
+        return 5000;
+    }
+    void startPollingForTest(int session, long deadlineMs, long minHeartbeatEpochSec) {
+        retireActiveSession();
+        retireStaleStateFile();
+        this.generation = session;
+        this.starting = true;
+        this.ready = false;
+        this.recoveryPollStep = 0;
+        this.minHeartbeatSec = minHeartbeatEpochSec;
+        this.deadline = android.os.SystemClock.elapsedRealtime() + deadlineMs;
+        setStatus(R.string.nvda_starting);
+        poll(session);
+    }
+    int getStatusForTest() { return status; }
+    boolean isReadyForTest() { return ready; }
+    String getActiveSessionIdForTest() { return activeSessionId; }
+    int getGenerationForTest() { return generation; }
     private void poll(int session) {
         if (closed || session!=generation) return;
         if(!active) {main.postDelayed(()->poll(session),2000);return;}
-        worker.execute(() -> {
-            boolean alive=false, silent=false, isAndroid=false;
-            int editHwnd=0;
-            boolean editPassword=false;
-            try {
-                JSONObject object=new JSONObject(NvdaPackage.read(state));
-                long age=System.currentTimeMillis()/1000-object.getLong("heartbeat");
-                alive=object.getInt("version")==1 && object.getString("state").equals("ready") && age>=-5 && age<15;
-                silent=object.optString("synth").equals("silence");
-                isAndroid=object.optString("synth").equals("winlatorAndroid");
-                JSONObject editPrompt=object.optJSONObject("editPrompt");
-                if (editPrompt != null) {
-                    editHwnd = editPrompt.optInt("hwnd", 0);
-                    editPassword = editPrompt.optBoolean("password", false);
-                }
-            } catch(Exception ignored) { }
-            final boolean healthy=alive;
-            final boolean silentSynth=silent;
-            final boolean usesAndroid=isAndroid;
-            final int detectedEditHwnd=editHwnd;
-            final boolean detectedEditPassword=editPassword;
-            main.post(() -> {
-                if (closed || session!=generation) return;
-                if(!active) {main.postDelayed(()->poll(session),2000);return;}
-                if (healthy) {
-                    starting=false;ready=true;androidSynth=usesAndroid;
-                    setStatus(silentSynth ? R.string.nvda_silent:usesAndroid?voiceStatus():R.string.nvda_ready);
-                    updateVoiceView();
-                    handleEditPrompt(detectedEditHwnd, detectedEditPassword);
-                }
-                else if (ready && android.os.SystemClock.elapsedRealtime()>resumeGrace
-                        || android.os.SystemClock.elapsedRealtime()>deadline) {
-                    starting=false;ready=false;setStatus(R.string.nvda_no_response);return;
-                }
-                main.postDelayed(() -> poll(session), healthy ? 600 : 2000);
+        try {
+            worker.execute(() -> {
+                boolean alive=false, silent=false, isAndroid=false;
+                int editHwnd=0;
+                boolean editPassword=false;
+                String statusSession="";
+                int statusPid=0;
+                try {
+                    JSONObject object=new JSONObject(NvdaPackage.read(state));
+                    long heartbeat=object.getLong("heartbeat");
+                    long age=System.currentTimeMillis()/1000-heartbeat;
+                    statusSession=object.optString("session","");
+                    statusPid=object.optInt("pid",0);
+                    boolean fresh=object.getInt("version")==1
+                            && object.getString("state").equals("ready")
+                            && age>=-5 && age<15
+                            && heartbeat>=minHeartbeatSec;
+                    alive=fresh && isSessionAcceptable(statusSession,statusPid);
+                    if (alive) {
+                        silent=object.optString("synth").equals("silence");
+                        isAndroid=object.optString("synth").equals("winlatorAndroid");
+                        JSONObject editPrompt=object.optJSONObject("editPrompt");
+                        if (editPrompt != null) {
+                            editHwnd = editPrompt.optInt("hwnd", 0);
+                            editPassword = editPrompt.optBoolean("password", false);
+                        }
+                    }
+                } catch(Exception ignored) { }
+                final boolean healthyCandidate=alive;
+                final boolean silentSynth=silent;
+                final boolean usesAndroid=isAndroid;
+                final int detectedEditHwnd=editHwnd;
+                final boolean detectedEditPassword=editPassword;
+                final String detectedSession=statusSession;
+                final int detectedPid=statusPid;
+                main.post(() -> {
+                    if (closed || session!=generation) return;
+                    if(!active) {main.postDelayed(()->poll(session),2000);return;}
+                    boolean healthy=healthyCandidate && isSessionAcceptable(detectedSession,detectedPid);
+                    long nextDelayMs;
+                    if (healthy) {
+                        if (activeSessionId.isEmpty() && !detectedSession.isEmpty()) {
+                            activeSessionId=detectedSession;
+                        }
+                        if (activePid<=0 && detectedPid>0) {
+                            activePid=detectedPid;
+                        }
+                        recoveryPollStep=0;
+                        starting=false;ready=true;androidSynth=usesAndroid;
+                        setStatus(silentSynth ? R.string.nvda_silent:usesAndroid?voiceStatus():R.string.nvda_ready);
+                        updateVoiceView();
+                        handleEditPrompt(detectedEditHwnd, detectedEditPassword);
+                        nextDelayMs=600;
+                    } else {
+                        long now=android.os.SystemClock.elapsedRealtime();
+                        if ((ready && now>resumeGrace) || now>deadline || status==R.string.nvda_no_response) {
+                            starting=false;ready=false;setStatus(R.string.nvda_no_response);
+                            nextDelayMs=nextRecoveryPollDelayMs();
+                        } else {
+                            nextDelayMs=2000;
+                        }
+                    }
+                    main.postDelayed(() -> poll(session), nextDelayMs);
+                });
             });
-        });
+        } catch (RejectedExecutionException ignored) { }
     }
     public void stop() {
         NvdaDiagnosticLog.record("runtime.stop","Stop NVDA");
         inputEpoch++;feedback.cancel();keyCommands.getQueue().clear();keySender.cancel();
         if(androidSpeech!=null)androidSpeech.stop();
         commands.getQueue().clear();
+        retireActiveSession();
+        recoveryPollStep=0;
         generation++; starting=false;ready=false;
-        if(runtime!=null) activity.getWinHandler().exec("C:\\windows\\nvda-launcher.exe","stop "+runtime.getName());
+        if(runtime!=null && activity!=null) activity.getWinHandler().exec("C:\\windows\\nvda-launcher.exe","stop "+runtime.getName());
         setStatus(R.string.nvda_stopped);
     }
     public void restart() {
@@ -475,7 +605,7 @@ public final class NvdaController implements AutoCloseable {
     }
     @Override public void close() {
         NvdaDiagnosticLog.record("runtime.close","Closing runtime bridge");runtimeDiagnostics.collect(new File(base,"config"));
-        closed=true;inputEpoch++;feedback.cancel();keyCommands.shutdownNow();diagnosticWorker.shutdownNow();keySender.cancel();generation++;main.removeCallbacksAndMessages(null);worker.shutdownNow();commands.shutdownNow();
+        closed=true;inputEpoch++;feedback.cancel();keyCommands.shutdownNow();if(diagnosticWorker!=null)diagnosticWorker.shutdownNow();keySender.cancel();generation++;main.removeCallbacksAndMessages(null);if(worker instanceof ExecutorService)((ExecutorService)worker).shutdownNow();commands.shutdownNow();
         if(androidSpeech!=null)androidSpeech.close();
         if(dialog!=null && dialog.isShowing())dialog.dismiss();
     }

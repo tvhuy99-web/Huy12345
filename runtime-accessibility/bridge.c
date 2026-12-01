@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
+#include <commctrl.h>
 #include <oleacc.h>
 #include <oleauto.h>
 #include <stdint.h>
@@ -69,7 +70,21 @@ static void clear_nodes(void) {
     memset(nodes, 0, sizeof(nodes)); node_count = 0;
 }
 static BOOL budget(void) { return node_count < MAX_NODES && GetTickCount() - scan_start < 1500; }
-static BOOL is_edit(HWND w) { WCHAR c[80] = {0}; GetClassNameW(w, c, 80); return !lstrcmpiW(c, L"Edit") || !wcsnicmp(c, L"RichEdit", 8); }
+static BOOL is_edit(HWND w) {
+    WCHAR c[80] = {0}; GetClassNameW(w, c, 80);
+    return !lstrcmpiW(c, L"Edit") || !wcsnicmp(c, L"RichEdit", 8) ||
+           !lstrcmpiW(c, L"TEdit") || !lstrcmpiW(c, L"TMaskEdit") ||
+           !lstrcmpiW(c, L"TMemo") || !lstrcmpiW(c, L"TRichEdit");
+}
+static BOOL is_listbox(HWND w) {
+    WCHAR c[80] = {0}; GetClassNameW(w, c, 80);
+    return !lstrcmpiW(c, L"ListBox") || !lstrcmpiW(c, L"TListBox") || !lstrcmpiW(c, L"TCheckListBox");
+}
+static BOOL is_static_label(HWND w) {
+    if (!w || !IsWindowVisible(w)) return FALSE;
+    WCHAR c[80] = {0}; GetClassNameW(w, c, 80);
+    return !lstrcmpiW(c, L"Static") || !lstrcmpiW(c, L"TStaticText");
+}
 static BOOL is_password(HWND w) { return is_edit(w) && (GetWindowLongPtrW(w, GWL_STYLE) & ES_PASSWORD); }
 static BOOL message(HWND w, UINT m, WPARAM wp, LPARAM lp, DWORD_PTR *result) {
     return SendMessageTimeoutW(w, m, wp, lp, SMTO_ABORTIFHUNG | SMTO_BLOCK, 250, result) != 0;
@@ -90,10 +105,25 @@ static LONG native_role(HWND w) {
         if (style == BS_GROUPBOX) return ROLE_SYSTEM_GROUPING;
         return ROLE_SYSTEM_PUSHBUTTON;
     }
-    if (!lstrcmpiW(c, L"Static")) return ROLE_SYSTEM_STATICTEXT;
-    if (!lstrcmpiW(c, L"ComboBox")) return ROLE_SYSTEM_COMBOBOX;
-    if (!lstrcmpiW(c, L"ListBox") || !lstrcmpiW(c, L"SysListView32")) return ROLE_SYSTEM_LIST;
-    if (!lstrcmpiW(c, L"SysTreeView32")) return ROLE_SYSTEM_OUTLINE;
+    if (!lstrcmpiW(c, L"Static") || !lstrcmpiW(c, L"TStaticText")) return ROLE_SYSTEM_STATICTEXT;
+    if (!lstrcmpiW(c, L"ComboBox") || !lstrcmpiW(c, L"ComboBoxEx32") || !lstrcmpiW(c, L"TComboBox")) return ROLE_SYSTEM_COMBOBOX;
+    if (!lstrcmpiW(c, L"ListBox") || !lstrcmpiW(c, L"SysListView32") ||
+        !lstrcmpiW(c, L"TListBox") || !lstrcmpiW(c, L"TCheckListBox") || !lstrcmpiW(c, L"TListView")) return ROLE_SYSTEM_LIST;
+    if (!lstrcmpiW(c, L"SysTreeView32") || !lstrcmpiW(c, L"TTreeView")) return ROLE_SYSTEM_OUTLINE;
+    if (!lstrcmpiW(c, L"SysTabControl32") || !lstrcmpiW(c, L"TPageControl") || !lstrcmpiW(c, L"TTabControl")) return ROLE_SYSTEM_PAGETABLIST;
+    if (!lstrcmpiW(c, L"ToolbarWindow32")) return ROLE_SYSTEM_TOOLBAR;
+    if (!lstrcmpiW(c, L"msctls_statusbar32") || !lstrcmpiW(c, L"TStatusBar")) return ROLE_SYSTEM_STATUSBAR;
+    if (!lstrcmpiW(c, L"msctls_progress32") || !lstrcmpiW(c, L"TProgressBar")) return ROLE_SYSTEM_PROGRESSBAR;
+    if (!lstrcmpiW(c, L"msctls_trackbar32") || !lstrcmpiW(c, L"TTrackBar")) return ROLE_SYSTEM_SLIDER;
+    if (!lstrcmpiW(c, L"msctls_updown32")) return ROLE_SYSTEM_SPINBUTTON;
+    if (!lstrcmpiW(c, L"SysLink")) return ROLE_SYSTEM_LINK;
+    if (!lstrcmpiW(c, L"SysDateTimePick32")) return ROLE_SYSTEM_DROPLIST;
+    if (!lstrcmpiW(c, L"SysHeader32")) return ROLE_SYSTEM_COLUMNHEADER;
+    if (!lstrcmpiW(c, L"ScrollBar")) return ROLE_SYSTEM_SCROLLBAR;
+    if (!lstrcmpiW(c, L"TButton") || !lstrcmpiW(c, L"TBitBtn") || !lstrcmpiW(c, L"TSpeedButton")) return ROLE_SYSTEM_PUSHBUTTON;
+    if (!lstrcmpiW(c, L"TCheckBox")) return ROLE_SYSTEM_CHECKBUTTON;
+    if (!lstrcmpiW(c, L"TRadioButton")) return ROLE_SYSTEM_RADIOBUTTON;
+    if (!lstrcmpiW(c, L"TGroupBox")) return ROLE_SYSTEM_GROUPING;
     return 0;
 }
 static BOOL add_accessible(IAccessible *acc, LONG child, HWND owner) {
@@ -165,16 +195,81 @@ static BOOL CALLBACK native_child(HWND w, LPARAM ignored) {
     if (input_focus == w) n.state |= STATE_SYSTEM_FOCUSED;
     if (role == ROLE_SYSTEM_CHECKBUTTON || role == ROLE_SYSTEM_RADIOBUTTON) {
         DWORD_PTR checked = 0;
-        if (message(w, BM_GETCHECK, 0, 0, &checked) && checked == BST_CHECKED) n.state |= STATE_SYSTEM_CHECKED;
+        if (message(w, BM_GETCHECK, 0, 0, &checked)) {
+            if (checked == BST_CHECKED) n.state |= STATE_SYSTEM_CHECKED;
+            else if (checked == BST_INDETERMINATE) n.state |= STATE_SYSTEM_MIXED;
+        }
     }
-    n.actionable = role == ROLE_SYSTEM_PUSHBUTTON || role == ROLE_SYSTEM_CHECKBUTTON || role == ROLE_SYSTEM_RADIOBUTTON;
-    n.editable = is_edit(w) && !(GetWindowLongPtrW(w, GWL_STYLE) & ES_READONLY) && !n.password;
+    BOOL readonly = is_edit(w) && (GetWindowLongPtrW(w, GWL_STYLE) & ES_READONLY) != 0;
+    if (readonly) n.state |= STATE_SYSTEM_READONLY;
+    n.actionable = role == ROLE_SYSTEM_PUSHBUTTON || role == ROLE_SYSTEM_CHECKBUTTON ||
+                   role == ROLE_SYSTEM_RADIOBUTTON || role == ROLE_SYSTEM_LINK;
+    n.editable = is_edit(w) && !readonly && !n.password;
     if (role == ROLE_SYSTEM_TEXT) {
         if (!n.password) window_text(w, n.value);
         HWND label = GetWindow(w, GW_HWNDPREV);
-        WCHAR c[80] = {0}; GetClassNameW(label, c, 80);
-        if (!lstrcmpiW(c, L"Static")) window_text(label, n.name);
-    } else window_text(w, n.name);
+        if (is_static_label(label)) window_text(label, n.name);
+    } else {
+        window_text(w, n.name);
+        if (!n.name[0]) {
+            HWND label = GetWindow(w, GW_HWNDPREV);
+            if (is_static_label(label)) window_text(label, n.name);
+        }
+        if (role == ROLE_SYSTEM_SLIDER) {
+            DWORD_PTR pos = 0;
+            if (message(w, TBM_GETPOS, 0, 0, &pos)) {
+                swprintf(n.value, MAX_TEXT, L"%ld", (long)(int)(intptr_t)pos);
+            }
+        } else if (role == ROLE_SYSTEM_PROGRESSBAR) {
+            DWORD_PTR pos = 0, low = 0, high = 100;
+            if (message(w, PBM_GETPOS, 0, 0, &pos)) {
+                BOOL has_low = message(w, PBM_GETRANGE, TRUE, 0, &low);
+                BOOL has_high = message(w, PBM_GETRANGE, FALSE, 0, &high);
+                long long p = (long long)(int)(intptr_t)pos;
+                long long lo = has_low ? (long long)(int)(intptr_t)low : 0;
+                long long hi = has_high ? (long long)(int)(intptr_t)high : 100;
+                if (hi > lo) {
+                    long long pct = (p - lo) * 100 / (hi - lo);
+                    if (pct < 0) pct = 0;
+                    if (pct > 100) pct = 100;
+                    swprintf(n.value, MAX_TEXT, L"%lld%%", pct);
+                } else {
+                    swprintf(n.value, MAX_TEXT, L"%lld", p);
+                }
+            }
+        } else if (is_listbox(w)) {
+            DWORD_PTR idx = 0;
+            if (message(w, LB_GETCURSEL, 0, 0, &idx) && (int)(intptr_t)idx != LB_ERR) {
+                DWORD_PTR len = 0, got = 0;
+                if (message(w, LB_GETTEXTLEN, (WPARAM)idx, 0, &len) &&
+                    (int)(intptr_t)len != LB_ERR && len < (DWORD_PTR)MAX_TEXT &&
+                    message(w, LB_GETTEXT, (WPARAM)idx, (LPARAM)n.value, &got) &&
+                    (int)(intptr_t)got != LB_ERR) {
+                    n.value[MAX_TEXT - 1] = 0;
+                } else {
+                    swprintf(n.value, MAX_TEXT, L"%d", (int)(intptr_t)idx);
+                }
+            }
+        } else if (role == ROLE_SYSTEM_COMBOBOX) {
+            DWORD_PTR idx = 0;
+            if (message(w, CB_GETCURSEL, 0, 0, &idx) && (int)(intptr_t)idx != CB_ERR) {
+                DWORD_PTR len = 0, got = 0;
+                if (message(w, CB_GETLBTEXTLEN, (WPARAM)idx, 0, &len) &&
+                    (int)(intptr_t)len != CB_ERR && len < (DWORD_PTR)MAX_TEXT &&
+                    message(w, CB_GETLBTEXT, (WPARAM)idx, (LPARAM)n.value, &got) &&
+                    (int)(intptr_t)got != CB_ERR) {
+                    n.value[MAX_TEXT - 1] = 0;
+                } else {
+                    swprintf(n.value, MAX_TEXT, L"%d", (int)(intptr_t)idx);
+                }
+            }
+        } else if (role == ROLE_SYSTEM_PAGETABLIST) {
+            DWORD_PTR idx = 0;
+            if (message(w, TCM_GETCURSEL, 0, 0, &idx) && (int)(intptr_t)idx >= 0) {
+                swprintf(n.value, MAX_TEXT, L"%d", (int)(intptr_t)idx);
+            }
+        }
+    }
     if (!n.name[0] && !n.value[0] && !n.actionable && !n.editable && !n.password) return TRUE;
     nodes[node_count++] = n;
     return TRUE;

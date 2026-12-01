@@ -8,6 +8,34 @@ import os
 import re
 import secrets
 import time
+try:
+    from winlator_safe_query import Win32ControlInfo, QueryCache, SafeQueryExecutor, FocusToken
+    from win32_xproc import CrossProcessReader
+    from win32_listview import read_listview_focus, format_listview_speech
+    from win32_treeview import read_treeview_focus, format_treeview_speech
+    from win32_common_controls import classify_control_family, read_common_control, format_common_control_speech
+    from win32_labels import enrich_control_info
+    from win32_menu import read_active_menu, format_menu_speech, navigate_menu
+    from win32_dialogs import read_dialog_snapshot, format_dialog_speech, WizardPageTracker
+    from nvda_object_browser import ObjectBrowser, activate_browsed_object
+    from nvda_navigator import execute_navigator_action, NAV_AND_READING_ACTIONS
+    from nvda_native_overlay import WinlatorNativeOverlay, should_apply_overlay, UIAConfigGuard, BrowseModeNavigator
+    from nvda_focus_speech import FocusSyncCoordinator, SpeechCoordinator
+    from winlator_shell import StartMenuController, DesktopController, detect_native_start_menu, detect_native_desktop
+except ImportError:
+    Win32ControlInfo = QueryCache = SafeQueryExecutor = FocusToken = None
+    CrossProcessReader = None
+    read_listview_focus = format_listview_speech = None
+    read_treeview_focus = format_treeview_speech = None
+    classify_control_family = read_common_control = format_common_control_speech = None
+    enrich_control_info = None
+    read_active_menu = format_menu_speech = navigate_menu = None
+    read_dialog_snapshot = format_dialog_speech = WizardPageTracker = None
+    ObjectBrowser = activate_browsed_object = None
+    execute_navigator_action = NAV_AND_READING_ACTIONS = None
+    WinlatorNativeOverlay = should_apply_overlay = UIAConfigGuard = BrowseModeNavigator = None
+    FocusSyncCoordinator = SpeechCoordinator = None
+    StartMenuController = DesktopController = detect_native_start_menu = detect_native_desktop = None
 import threading
 import traceback
 import api
@@ -218,6 +246,17 @@ def menu_context():
 def native_menu_text():
     if not menu_context():
         return None
+    ram = globals().get('read_active_menu')
+    fms = globals().get('format_menu_speech')
+    if ram is not None and fms is not None:
+        try:
+            menu_info = ram()
+            if menu_info is not None:
+                spoken = fms(menu_info)
+                if spoken:
+                    return spoken
+        except Exception:
+            pass
     popup = None; inaccessible = False
     for unused in range(16):
         popup = USER32.FindWindowExW(None, popup, '#32768', None)
@@ -243,6 +282,14 @@ def native_menu_text():
 
 
 def native_menu_key(action):
+    nav = globals().get('navigate_menu')
+    if nav is not None and action in ('up', 'down', 'left', 'right', 'enter', 'escape', 'home', 'end'):
+        try:
+            res = nav(action)
+            if isinstance(res, dict) and res.get('handled'):
+                return True
+        except Exception:
+            pass
     info = menu_context()
     keys = {'up':0x26, 'down':0x28, 'left':0x25, 'right':0x27, 'enter':0x0d,
             'escape':0x1b, 'home':0x24, 'end':0x23}
@@ -256,13 +303,18 @@ def native_menu_key(action):
 
 
 def control_family(kind):
-    value = kind.lower()
+    value = (kind or '').lower()
     match = re.match(r'^windowsforms10\.([a-z0-9_]+)\.', value)
     family = match.group(1) if match else value
     if family.startswith('richedit'):
         return 'edit'
     if family == '_el_label':
         return 'static'
+    clf = globals().get('classify_control_family')
+    if clf is not None:
+        mapped = clf(family)
+        if mapped and mapped != 'unknown':
+            return mapped
     return family
 
 
@@ -313,10 +365,27 @@ def recover_legacy_text(text):
 def native_role(hwnd):
     kind = ctypes.create_unicode_buffer(256)
     USER32.GetClassNameW(hwnd, kind, len(kind))
-    family = control_family(kind.value)
+    raw_kind = kind.value
+    style = USER32.GetWindowLongW(hwnd, -16)
+    clf = globals().get('classify_control_family')
+    if clf is not None:
+        fam = clf(raw_kind, style)
+        role_map = {
+            'button': 'BUTTON', 'checkbox': 'CHECKBOX', 'radiobutton': 'RADIOBUTTON',
+            'groupbox': 'GROUPING', 'edit': 'EDITABLETEXT', 'richedit': 'EDITABLETEXT',
+            'listbox': 'LIST', 'combobox': 'COMBOBOX', 'comboboxex': 'COMBOBOX',
+            'listview': 'LIST', 'treeview': 'TREEVIEW', 'tabcontrol': 'TABCONTROL',
+            'toolbar': 'TOOLBAR', 'statusbar': 'STATUSBAR', 'progressbar': 'PROGRESSBAR',
+            'trackbar': 'SLIDER', 'updown': 'SPINBUTTON', 'syslink': 'LINK',
+            'datetimepick': 'EDITABLETEXT', 'header': 'HEADER', 'scrollbar': 'SCROLLBAR',
+            'static': 'STATICTEXT',
+        }
+        if fam in role_map:
+            return role_map[fam]
+    family = control_family(raw_kind)
     if family == 'button':
-        style = USER32.GetWindowLongW(hwnd, -16) & 15
-        return 'GROUPING' if style == 7 else 'RADIOBUTTON' if style in (4, 9) else 'CHECKBOX' if style in (2, 3, 5, 6) else 'BUTTON' if style in (0, 1, 11) else None
+        btn_style = style & 15
+        return 'GROUPING' if btn_style == 7 else 'RADIOBUTTON' if btn_style in (4, 9) else 'CHECKBOX' if btn_style in (2, 3, 5, 6) else 'BUTTON' if btn_style in (0, 1, 11) else None
     return {'edit':'EDITABLETEXT', 'listbox':'LIST', 'combobox':'COMBOBOX', 'syslistview32':'LIST',
             'systreeview32':'TREEVIEW', 'msctls_trackbar32':'SLIDER', 'static':'STATICTEXT'}.get(family)
 
@@ -658,6 +727,39 @@ def native_focus_text(edit_action=None):
             state = _message(info.focus, 0xF0)
             return name.value + ('. Chọn một phần.' if state == 2 else '. Đã chọn.' if state else '. Chưa chọn.')
         return name.value + ('. Nhóm.' if style & 0xf == 7 else '. Nút.')
+    if kind in ('syslistview32', 'listview') and globals().get('read_listview_focus') is not None:
+        try:
+            lv_info = read_listview_focus(info.focus)
+            if lv_info is not None:
+                if globals().get('enrich_control_info') is not None:
+                    lv_info = enrich_control_info(lv_info, hwnd=info.focus)
+                return format_listview_speech(lv_info)
+        except Exception:
+            pass
+    if kind in ('systreeview32', 'treeview') and globals().get('read_treeview_focus') is not None:
+        try:
+            tv_info = read_treeview_focus(info.focus)
+            if tv_info is not None:
+                if globals().get('enrich_control_info') is not None:
+                    tv_info = enrich_control_info(tv_info, hwnd=info.focus)
+                return format_treeview_speech(tv_info)
+        except Exception:
+            pass
+    if globals().get('read_common_control') is not None and kind in (
+        'tabcontrol', 'toolbar', 'statusbar', 'progressbar', 'trackbar', 'msctls_trackbar32',
+        'updown', 'syslink', 'comboboxex', 'datetimepick', 'header', 'scrollbar',
+        'checkbox', 'radiobutton', 'button', 'listbox', 'combobox'
+    ):
+        try:
+            cc_info = read_common_control(info.focus)
+            if cc_info is not None:
+                if globals().get('enrich_control_info') is not None:
+                    cc_info = enrich_control_info(cc_info, hwnd=info.focus)
+                text = format_common_control_speech(cc_info)
+                if text:
+                    return text
+        except Exception:
+            pass
     if kind == 'msctls_trackbar32':
         USER32.GetWindowTextW(info.focus, name, len(name))
         return f'{name.value or "Thanh trượt"}. Giá trị {_message(info.focus, 0x400)}.'
@@ -1035,6 +1137,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._pendingGuiKey = None
         self._latestKeyId = None
         self._lastDialog = None
+        wpt = globals().get('WizardPageTracker')
+        self._wizardTracker = wpt() if wpt is not None else None
         self._dialogDetails = ''
         self._registrationFailures = {}
         self._wfmPending = None
@@ -1048,6 +1152,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._observedExternalKeys = deque(maxlen=128)
         self._objects = []
         self._objectRoot = None
+        ob_cls = globals().get('ObjectBrowser')
+        self._objectBrowser = ob_cls() if ob_cls is not None else None
+        uia_cls = globals().get('UIAConfigGuard')
+        self._uiaGuard = uia_cls() if uia_cls is not None else None
+        fsc_cls = globals().get('FocusSyncCoordinator')
+        self._focusSync = fsc_cls() if fsc_cls is not None else None
+        sc_cls = globals().get('SpeechCoordinator')
+        self._speechCoord = sc_cls() if sc_cls is not None else None
+        bmn_cls = globals().get('BrowseModeNavigator')
+        self._browseNav = bmn_cls() if bmn_cls is not None else None
+        smc_cls = globals().get('StartMenuController')
+        dc_cls = globals().get('DesktopController')
+        self._startMenu = smc_cls() if smc_cls is not None else None
+        self._desktop = dc_cls() if dc_cls is not None else None
+        sq_cls = globals().get('SafeQueryExecutor')
+        self._safeQuery = sq_cls() if sq_cls is not None else None
         self._objectIndex = -1
         self._lastInventory = None
         self._unchangedFocus = None
@@ -1163,6 +1283,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._diagnosticProtected = controlTypes.State.PROTECTED in obj.states
         except Exception:
             self._diagnosticProtected = None
+        fs = getattr(self, '_focusSync', None)
+        if fs is not None:
+            try:
+                fg = USER32.GetForegroundWindow()
+                fg_pid = wintypes.DWORD()
+                if fg:
+                    USER32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))
+                fs.record_gain_focus(
+                    int(fg or 0),
+                    int(getattr(obj, 'windowHandle', 0) or 0),
+                    int(fg_pid.value or 0),
+                )
+            except Exception:
+                pass
         self._trace_context('NVDA gainFocus', obj)
 
     def _flush_diagnostics(self, force=False):
@@ -1199,6 +1333,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if not self._controlSpeech and not self._bridgeSpeech:
                 self._lastNaturalSpeech = self._lastSpeech
                 self._naturalSpeechFocus = native_focus_identity()
+                sc = getattr(self, '_speechCoord', None)
+                if sc is not None and not self._protected_focus():
+                    try:
+                        spoken_str = ' '.join(part for part in speechSequence if isinstance(part, str)).strip()
+                        if spoken_str:
+                            _root, _pid, _focus = self._naturalSpeechFocus
+                            sc.record_natural_speech(spoken_str, int(_focus or 0), int(_pid or 0))
+                    except Exception:
+                        pass
                 # Attribute a natural speech event to at most one recent
                 # route. This is a correlation, not proof of key delivery.
                 with self._requestLock:
@@ -1552,7 +1695,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 body_available = any(control['family'] == 'static' for control in snapshot['controls'])
                 snapshot['bodyAvailable'] = body_available
                 self._trace('dialog', json.dumps(snapshot, ensure_ascii=False))
+                rds = globals().get('read_dialog_snapshot')
+                wt = getattr(self, '_wizardTracker', None)
                 content = native_window_text(snapshot)
+                if rds is not None and wt is not None:
+                    try:
+                        dsnap = rds(snapshot['hwnd'])
+                        wres = wt.update(dsnap)
+                        if wres.changed and wres.speech:
+                            content = wres.speech
+                    except Exception:
+                        pass
                 self._dialogDetails = content
                 pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(snapshot['hwnd'], ctypes.byref(pid))
                 now = time.monotonic()
@@ -1887,6 +2040,45 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _browse_objects(self, action):
         root = USER32.GetForegroundWindow()
+        ob = getattr(self, '_objectBrowser', None)
+        abo = globals().get('activate_browsed_object')
+        if ob is not None and root:
+            try:
+                if action in ('inspect_controls', 'object_next', 'object_previous'):
+                    if action == 'inspect_controls' or ob.root_hwnd != int(root) or not ob.items:
+                        pid_val = wintypes.DWORD()
+                        USER32.GetWindowThreadProcessId(root, ctypes.byref(pid_val))
+                        fg_obj = None
+                        try:
+                            fg_obj = api.getForegroundObject()
+                        except Exception:
+                            fg_obj = None
+                        res = ob.browse(int(root), int(pid_val.value or 0), provider_root=fg_obj)
+                        if not res.items:
+                            self._control_message('Chưa lấy được thành phần trợ năng trong cửa sổ này.')
+                            return 'unavailable'
+                        self._objectRoot = (int(root), int(pid_val.value or 0))
+                        self._objectIndex = -1
+                    count = len(ob.items)
+                    self._objectIndex = (self._objectIndex + (-1 if action == 'object_previous' else 1)) % count
+                    item = ob.items[self._objectIndex]
+                    label_text = getattr(item, 'label', '') or getattr(item, 'role', '')
+                    disabled_suffix = '. Không khả dụng.' if not getattr(item, 'enabled', True) else ''
+                    self._control_message(f'Thành phần {self._objectIndex+1} trên {count}. {label_text}{disabled_suffix}')
+                    return 'reviewed'
+                if action == 'object_activate' and abo is not None:
+                    if self._objectIndex < 0 or self._objectIndex >= len(ob.items):
+                        self._control_message('Hãy chọn một thành phần trước.')
+                        return 'unavailable'
+                    act_res = abo(ob.items[self._objectIndex], int(root), focus_fn=focus_native_control)
+                    if act_res.get('ok'):
+                        self._feedbackSerial += 1
+                        wx.CallLater(180, self._external_feedback, '', self._feedbackSerial)
+                        return act_res.get('effect', 'pending')
+                    self._control_message(act_res.get('speech') or 'Thành phần không còn khả dụng.')
+                    return 'unavailable'
+            except Exception:
+                pass
         pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(root, ctypes.byref(pid))
         identity = (int(root or 0), pid.value)
         if not root:
@@ -1974,6 +2166,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
         if action == 'close_window':
             self._close_window(request); return
+        nav_exec = globals().get('execute_navigator_action')
+        nav_actions = globals().get('NAV_AND_READING_ACTIONS') or (
+            'nav_current', 'nav_next', 'nav_previous', 'nav_parent', 'nav_first_child',
+            'nav_to_focus', 'focus_to_nav', 'nav_activate',
+            'read_status_bar', 'toggle_browse_mode', 'read_current_line', 'read_current_word', 'read_current_char'
+        )
+        if action in nav_actions and nav_exec is not None:
+            res = nav_exec(action)
+            spoken = res.get('speech') if isinstance(res, dict) else None
+            if spoken:
+                self._control_message(spoken)
+            self._reply(request, bool(res.get('ok')) if isinstance(res, dict) else False,
+                        res.get('effect', 'ok') if isinstance(res, dict) else 'unavailable')
+            return
+        if action.startswith('browse_') and getattr(self, '_browseNav', None) is not None:
+            parts = action.split('_')
+            direction = 'previous' if parts[-1] in ('prev', 'previous') else 'next'
+            elem = 'form_field' if len(parts) > 1 and parts[1] == 'form' else (parts[1] if len(parts) > 1 else 'heading')
+            res = self._browseNav.navigate(elem, direction=direction)
+            if res.get('speech'):
+                self._control_message(res['speech'])
+            self._reply(request, bool(res.get('ok')), res.get('effect', 'ok' if res.get('ok') else 'unavailable'))
+            return
         if action in ('inspect_controls', 'object_next', 'object_previous', 'object_activate'):
             effect = self._browse_objects(action)
             self._reply(request, effect in ('reviewed', 'focused', 'pending'), effect or 'unavailable'); return
@@ -2028,12 +2243,32 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         if action == 'windows':
             self._touchMenu.open_windows(); self._reply(request, True); return
+        if self._startMenu is not None and getattr(self._startMenu, 'active', False) and action in ('up', 'down', 'left', 'right', 'enter', 'escape'):
+            res = self._startMenu.navigate(action)
+            if res.speech:
+                self._control_message(res.speech)
+            self._reply(request, res.ok, res.effect)
+            return
+        if self._desktop is not None and getattr(self._desktop, 'active', False) and action in ('up', 'down', 'left', 'right', 'enter', 'escape', 'context_menu'):
+            res = self._desktop.navigate(action)
+            if res.speech:
+                self._control_message(res.speech)
+            self._reply(request, res.ok, res.effect)
+            return
         if action in ('desktop', 'start_menu'):
             effect = shell_action(action)
             if effect == 'pending':
                 self._feedbackTimer = wx.CallLater(250, self._shell_feedback, request)
-            else:
-                self._reply(request, True, effect)
+                return
+            if effect == 'unavailable':
+                ctrl = self._startMenu if action == 'start_menu' else self._desktop
+                if ctrl is not None:
+                    res = ctrl.open()
+                    if res.speech:
+                        self._control_message(res.speech)
+                    self._reply(request, res.ok, res.effect)
+                    return
+            self._reply(request, True, effect)
             return
         if action == 'nvda_menu':
             self._touchMenu.open()
@@ -2319,4 +2554,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             os.remove(self._path)
         except OSError:
             pass
+        if getattr(self, '_safeQuery', None) is not None:
+            try:
+                self._safeQuery.shutdown(wait=False)
+            except Exception:
+                pass
         super().terminate()

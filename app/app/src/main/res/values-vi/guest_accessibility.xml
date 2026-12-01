@@ -34,7 +34,21 @@
     <string name="guest_role_tree">Cây thư mục</string>
     <string name="guest_role_menu">Mục trình đơn</string>
     <string name="guest_role_progress">Tiến độ</string>
+    <string name="guest_role_tab_list">Danh sách thẻ</string>
+    <string name="guest_role_tab">Thẻ</string>
+    <string name="guest_role_toolbar">Thanh công cụ</string>
+    <string name="guest_role_statusbar">Thanh trạng thái</string>
+    <string name="guest_role_slider">Thanh trượt</string>
+    <string name="guest_role_spinbutton">Nút tăng giảm</string>
+    <string name="guest_role_link">Liên kết</string>
+    <string name="guest_role_scrollbar">Thanh cuộn</string>
+    <string name="guest_role_columnheader">Tiêu đề cột</string>
     <string name="guest_role_text">Văn bản</string>
+    <string name="guest_state_unavailable">không khả dụng</string>
+    <string name="guest_state_checked">đã đánh dấu</string>
+    <string name="guest_state_mixed">đánh dấu một phần</string>
+    <string name="guest_state_selected">đang chọn</string>
+    <string name="guest_state_readonly">chỉ đọc</string>
     <string-array name="guest_key_names">
         <item>Tab — mục tiếp theo</item><item>Shift+Tab — mục trước</item>
         <item>Enter — xác nhận</item><item>Escape — hủy</item>

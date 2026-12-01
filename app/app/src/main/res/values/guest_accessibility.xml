@@ -34,7 +34,21 @@
     <string name="guest_role_tree">Tree</string>
     <string name="guest_role_menu">Menu item</string>
     <string name="guest_role_progress">Progress</string>
+    <string name="guest_role_tab_list">Tab list</string>
+    <string name="guest_role_tab">Tab</string>
+    <string name="guest_role_toolbar">Toolbar</string>
+    <string name="guest_role_statusbar">Status bar</string>
+    <string name="guest_role_slider">Slider</string>
+    <string name="guest_role_spinbutton">Spin button</string>
+    <string name="guest_role_link">Link</string>
+    <string name="guest_role_scrollbar">Scroll bar</string>
+    <string name="guest_role_columnheader">Column header</string>
     <string name="guest_role_text">Text</string>
+    <string name="guest_state_unavailable">unavailable</string>
+    <string name="guest_state_checked">checked</string>
+    <string name="guest_state_mixed">mixed</string>
+    <string name="guest_state_selected">selected</string>
+    <string name="guest_state_readonly">read-only</string>
     <string-array name="guest_key_names">
         <item>Tab — next control</item><item>Shift+Tab — previous control</item>
         <item>Enter — confirm</item><item>Escape — cancel</item>

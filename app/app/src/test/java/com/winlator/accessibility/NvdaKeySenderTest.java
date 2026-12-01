@@ -114,4 +114,21 @@ public class NvdaKeySenderTest {
         for(int i=0;i<10;i++)assertEquals(i%2==0?"+KEY_RIGHT":"-KEY_RIGHT",out.events.get(i));
         assertTrue(out.held.isEmpty());
     }
+
+    @Test public void standaloneWindowsAndCustomWindowsChordsSendOrderedSuperEvents() {
+        Output out=new Output();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        sender.send(NvdaShortcut.parse("Windows"),()->{});
+        sender.send(NvdaShortcut.parse("Windows+R"),()->{});
+        sender.send(NvdaShortcut.parse("Windows+E"),()->{});
+        sender.send(NvdaShortcut.parse("Windows+Tab"),()->{});
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of(
+                "+KEY_SUPER_L","-KEY_SUPER_L",
+                "+KEY_SUPER_L","+KEY_R","-KEY_R","-KEY_SUPER_L",
+                "+KEY_SUPER_L","+KEY_E","-KEY_E","-KEY_SUPER_L",
+                "+KEY_SUPER_L","+KEY_TAB","-KEY_TAB","-KEY_SUPER_L"
+        ),out.events);
+        assertTrue(out.held.isEmpty());
+    }
 }

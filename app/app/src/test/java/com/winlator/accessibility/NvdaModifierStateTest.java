@@ -16,6 +16,24 @@ public class NvdaModifierStateTest {
         assertFalse(m.isHeld());
         assertEquals("e",m.consume(NvdaShortcut.parse("e")).canonical());
     }
+    @Test public void heldWindowsCombinesWithDRunAndTabWithoutAffectingOtherModifiers() {
+        NvdaModifierState m=new NvdaModifierState();
+        assertEquals(NvdaModifierState.Effect.HELD,m.toggle("windows",10));
+        assertEquals("windows+d",m.consume(NvdaShortcut.parse("d")).canonical());
+        assertFalse(m.isHeld());
+
+        assertEquals(NvdaModifierState.Effect.HELD,m.toggle("windows",20));
+        assertEquals("windows+r",m.consume(NvdaShortcut.parse("r")).canonical());
+        assertFalse(m.isHeld());
+
+        assertEquals(NvdaModifierState.Effect.HELD,m.toggle("windows",30));
+        assertEquals("windows+tab",m.consume(NvdaShortcut.parse("tab")).canonical());
+        assertFalse(m.isHeld());
+
+        assertEquals(NvdaModifierState.Effect.HELD,m.toggle("alt",40));
+        assertEquals("alt+tab",m.consume(NvdaShortcut.parse("tab")).canonical());
+        assertFalse(m.isHeld());
+    }
     @Test public void switchingToAnotherModifierReplacesHeldKeyForTwoKeyCombos() {
         NvdaModifierState m=new NvdaModifierState();
         assertEquals(NvdaModifierState.Effect.HELD,m.toggle("windows",0));

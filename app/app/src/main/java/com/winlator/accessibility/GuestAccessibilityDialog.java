@@ -2,6 +2,7 @@ package com.winlator.accessibility;
 
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.Context;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.view.Gravity;
@@ -116,22 +117,26 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
         Set<String> present = new HashSet<>();
         int index = 0;
         for (GuestSnapshot.Node node : next.nodes) {
-            String key = node.id + ":" + node.role + ":" + node.source + ":" + node.name + ":" + node.click + ":" + node.edit;
+            boolean canEdit = canEdit(node);
+            boolean canAction = node.click || canEdit;
+            String key = node.id + ":" + node.role + ":" + node.source + ":" + node.name + ":" + node.click + ":" + canEdit + ":" + node.isProtected();
             present.add(key);
             TextView row = rows.get(key);
             if (row == null) {
-                row = node.click || node.edit ? new Button(activity) : new TextView(activity);
+                row = canAction ? new Button(activity) : new TextView(activity);
                 row.setMinHeight(dp(48)); row.setPadding(dp(8), dp(12), dp(8), dp(12));
                 row.setFocusable(true); row.setTextSize(16); rows.put(key, row);
                 final TextView item = row;
-                row.setOnClickListener(v -> operate((GuestSnapshot.Node)item.getTag()));
-                row.setClickable(node.click || node.edit);
+                if (canAction) {
+                    row.setOnClickListener(v -> operate((GuestSnapshot.Node)item.getTag()));
+                }
+                row.setClickable(canAction);
                 row.setOnLongClickListener(v -> { focus((GuestSnapshot.Node)item.getTag()); return true; });
                 row.setAccessibilityDelegate(new GuestControlAccessibilityDelegate());
             }
             GuestSnapshot.Node previous = (GuestSnapshot.Node)row.getTag();
             row.setTag(node); row.setEnabled(node.enabled());
-            String summary = summary(node);
+            String summary = summary(activity, node);
             if (!summary.contentEquals(row.getText())) row.setText(summary);
             if (previous != null && previous.state != node.state)
                 row.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
@@ -148,29 +153,49 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
         }
         if (lostFocus) AccessibilitySupport.restoreFocus(heading);
     }
-    private String summary(GuestSnapshot.Node node) {
+    static boolean canEdit(GuestSnapshot.Node node) {
+        return node.edit && !node.isProtected() && !node.readOnly();
+    }
+    static String summary(Context context, GuestSnapshot.Node node) {
         String name = node.name;
         if (node.role == 43 || node.role == 44 || node.role == 45)
             name = name.replace("&&", "\0").replace("&", "").replace('\0', '&');
-        if (name.trim().isEmpty()) name = activity.getString(R.string.guest_unnamed);
-        String label = name + ", " + activity.getString(roleString(node.role));
-        if (node.password) label += ", " + activity.getString(R.string.guest_password);
-        else if (!node.value.isEmpty() && !node.value.equals(node.name)) label += ": " + node.value;
-        if (node.focused()) label += ", " + activity.getString(R.string.guest_focused);
-        return label;
+        if (name.trim().isEmpty()) name = context.getString(R.string.guest_unnamed);
+        StringBuilder label = new StringBuilder(name).append(", ").append(context.getString(roleString(node.role)));
+        if (node.isProtected()) {
+            label.append(", ").append(context.getString(R.string.guest_password));
+        } else if (!node.value.isEmpty() && !node.value.equals(node.name)) {
+            label.append(": ").append(node.value);
+        }
+        if (!node.enabled()) label.append(", ").append(context.getString(R.string.guest_state_unavailable));
+        if (node.mixed()) label.append(", ").append(context.getString(R.string.guest_state_mixed));
+        else if (node.checked()) label.append(", ").append(context.getString(R.string.guest_state_checked));
+        if (node.selected()) label.append(", ").append(context.getString(R.string.guest_state_selected));
+        if (node.readOnly()) label.append(", ").append(context.getString(R.string.guest_state_readonly));
+        if (node.focused()) label.append(", ").append(context.getString(R.string.guest_focused));
+        return label.toString();
     }
-    private static int roleString(int role) {
+    static int roleString(int role) {
         switch (role) {
-            case 43: return R.string.guest_role_button;
-            case 44: return R.string.guest_role_checkbox;
-            case 45: return R.string.guest_role_radio;
-            case 42: return R.string.guest_role_edit;
-            case 46: return R.string.guest_role_combo;
+            case 0x03: return R.string.guest_role_scrollbar;
+            case 12: return R.string.guest_role_menu;
+            case 0x16: return R.string.guest_role_toolbar;
+            case 0x17: return R.string.guest_role_statusbar;
+            case 0x19: return R.string.guest_role_columnheader;
+            case 0x1E: return R.string.guest_role_link;
             case 33: return R.string.guest_role_list;
             case 34: return R.string.guest_role_item;
             case 35: return R.string.guest_role_tree;
-            case 12: return R.string.guest_role_menu;
+            case 0x25: return R.string.guest_role_tab;
+            case 42: return R.string.guest_role_edit;
+            case 43: return R.string.guest_role_button;
+            case 44: return R.string.guest_role_checkbox;
+            case 45: return R.string.guest_role_radio;
+            case 46: return R.string.guest_role_combo;
             case 48: return R.string.guest_role_progress;
+            case 0x33: return R.string.guest_role_slider;
+            case 0x34: return R.string.guest_role_spinbutton;
+            case 0x3C: return R.string.guest_role_tab_list;
             default: return R.string.guest_role_text;
         }
     }
@@ -179,10 +204,11 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
     }
     private void operate(GuestSnapshot.Node node) {
         if (snapshot == null || !node.enabled()) return;
-        if (node.edit) { edit(node); return; }
+        if (canEdit(node)) { edit(node); return; }
         if (node.click) send(GuestProtocol.action(snapshot.revision, node.id, "click", ""));
     }
     private void edit(GuestSnapshot.Node node) {
+        if (!canEdit(node)) return;
         // Capture this revision now; submitting after the guest changes must be rejected.
         long revision = snapshot.revision;
         EditText input = new EditText(activity); input.setSingleLine(false);

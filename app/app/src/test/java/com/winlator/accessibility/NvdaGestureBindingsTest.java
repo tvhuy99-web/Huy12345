@@ -127,4 +127,33 @@ public class NvdaGestureBindingsTest {
         NvdaModifierState modifiers=new NvdaModifierState();modifiers.toggle("alt",0);
         assertFalse(b.allowCancelledTap(3,"tap",modifiers.preview(NvdaShortcut.parse("F4")),false));
     }
+    @Test public void newNvdaNavigationAndReadingActionsAreLabeledRoutedWithoutXKeysAndPreserveV1Profiles() {
+        String[] newActions = {
+            "nav_current", "nav_next", "nav_previous", "nav_parent",
+            "nav_first_child", "nav_to_focus", "focus_to_nav", "nav_activate",
+            "read_status_bar", "toggle_browse_mode", "read_current_line",
+            "read_current_word", "read_current_char"
+        };
+        java.util.List<String> all = java.util.Arrays.asList(NvdaGestureBindings.ACTIONS);
+        java.util.List<String> readingMenu = java.util.Arrays.asList(NvdaTouchController.menuItems("reading"));
+        for (String action : newActions) {
+            assertTrue("Missing action " + action, all.contains(action));
+            assertTrue("Missing in reading menu " + action, readingMenu.contains(action));
+            assertNull("Must not map to X key: " + action, NvdaGestureBindings.shortcutFor(action));
+            assertFalse(NvdaGestureBindings.actionLabel(action).trim().isEmpty());
+        }
+        NvdaGestureBindings riskyCheck = new NvdaGestureBindings("");
+        riskyCheck.set("3:tap", "nav_activate");
+        assertFalse(riskyCheck.allowCancelledTap(3, "tap", null, false));
+        assertTrue(riskyCheck.allowCancelledTap(3, "tap", null, true));
+
+        // Existing version 1 profile with old mappings and defaults stays intact.
+        String legacyProfile = "{\"version\":1,\"mappings\":{\"4:tap\":\"nav_current\",\"3:hold\":\"read_status_bar\",\"1:up\":\"key:Ctrl+Z\"}}";
+        NvdaGestureBindings loaded = NvdaGestureBindings.parseStrict(legacyProfile);
+        assertEquals("nav_current", loaded.action("4:tap"));
+        assertEquals("read_status_bar", loaded.action("3:hold"));
+        assertEquals("key:Ctrl+Z", loaded.action("1:up"));
+        assertEquals("up", new NvdaGestureBindings("").action("1:up"));
+        assertEquals("repeat_last", loaded.action("3:double"));
+    }
 }
