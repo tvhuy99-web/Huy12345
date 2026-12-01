@@ -10,8 +10,7 @@ public final class NvdaDiagnosticLog {
     private final ArrayDeque<String> entries=new ArrayDeque<>();
     private final SimpleDateFormat clock=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT);
     private int characters;private long sequence,removed;
-    private String timingGesture;
-    private long tGesture,tSend,tRoute,tKeyDone,tFbReq,tFbSched,tTtsQueue;
+    private final LinkedHashMap<String,Long> speechQueued = new LinkedHashMap<>();
     public NvdaDiagnosticLog() {clock.setTimeZone(TimeZone.getTimeZone("UTC"));}
     public static void record(String category,String details) {INSTANCE.append(category,details);}
     public static NvdaDiagnosticLog shared() {return INSTANCE;}
@@ -29,46 +28,18 @@ public final class NvdaDiagnosticLog {
         }
         trackTiming(kind,value);
     }
-    private void resetTiming() {timingGesture=null;tGesture=tSend=tRoute=tKeyDone=tFbReq=tFbSched=tTtsQueue=0;}
-    private static long msBetween(long a,long b) {return a>0&&b>=a?(b-a)/1000000L:-1L;}
     private void trackTiming(String kind,String value) {
-        if("gesture.timing".equals(kind))return;
-        long now=System.nanoTime();
-        if("gesture.recognized".equals(kind)) {
-            resetTiming();
-            String f="",g="";
-            for(String part:value.split(";")) {
-                String trimmed=part.trim();
-                if(trimmed.startsWith("fingers="))f=trimmed.substring(8);
-                else if(trimmed.startsWith("kind="))g=trimmed.substring(5);
-            }
-            if(!g.isEmpty()) {timingGesture=(f.isEmpty()?"":f+":")+g;tGesture=now;}
-            return;
-        }
-        if(timingGesture==null)return;
-        if("command.send".equals(kind)&&value.contains("channel=keys")&&tSend==0) {tSend=now;return;}
-        if("command.reply".equals(kind)&&tSend>0&&tRoute==0&&tFbReq==0) {tRoute=now;return;}
-        if("keys.delivered".equals(kind)&&tKeyDone==0) {tKeyDone=now;return;}
-        if("feedback.request".equals(kind)&&tFbReq==0) {tFbReq=now;return;}
-        if("command.reply".equals(kind)&&tFbReq>0&&tFbSched==0) {tFbSched=now;return;}
-        if("tts.queue".equals(kind)&&tTtsQueue==0) {tTtsQueue=now;return;}
-        if("tts.start".equals(kind)&&tTtsQueue>0) {
-            StringBuilder out=new StringBuilder("gesture=").append(timingGesture);
-            long send=msBetween(tGesture,tSend),route=msBetween(tSend,tRoute),keyX=msBetween(tRoute,tKeyDone);
-            long fbWait=msBetween(tKeyDone,tFbReq),fbAck=msBetween(tFbReq,tFbSched);
-            long gameBase=tFbSched>0?tFbSched:(tRoute>0?tRoute:tGesture);
-            long gameWait=msBetween(gameBase,tTtsQueue),tts=msBetween(tTtsQueue,now),total=msBetween(tGesture,now);
-            if(send>=0)out.append("; send=").append(send).append("ms");
-            if(route>=0)out.append("; route=").append(route).append("ms");
-            if(keyX>=0)out.append("; keyX=").append(keyX).append("ms");
-            if(fbWait>=0)out.append("; fbWait=").append(fbWait).append("ms");
-            if(fbAck>=0)out.append("; fbAck=").append(fbAck).append("ms");
-            if(gameWait>=0)out.append("; gameWait=").append(gameWait).append("ms");
-            if(tts>=0)out.append("; tts=").append(tts).append("ms");
-            if(total>=0)out.append("; total=").append(total).append("ms");
-            resetTiming();
-            append("gesture.timing",out.toString());
-        }
+        // Natural speech need not belong to the most recent command.
+        if ("tts.queue".equals(kind) && value.startsWith("id=")) {
+            String id=value.substring(3).split(";",2)[0];
+            speechQueued.put(id,System.nanoTime());
+            while(speechQueued.size()>128) speechQueued.remove(speechQueued.keySet().iterator().next());
+        } else if ("tts.start".equals(kind)) {
+            Long queued=speechQueued.remove(value);
+            if(queued!=null)append("tts.timing","id="+value+"; queueToStartMs="+((System.nanoTime()-queued)/1000000));
+        } else if ("tts.stop".equals(kind)) speechQueued.clear();
+        else if ("tts.done".equals(kind)||"tts.error".equals(kind)||"tts.interrupted".equals(kind))
+            speechQueued.remove(value.split(";",2)[0]);
     }
     public synchronized String snapshot(String header) {
         String prefix=String.valueOf(header)+"\nGiới hạn: "+MAX_CHARACTERS+" ký tự; bản ghi cũ đã bỏ: "+removed+"\n";
@@ -78,7 +49,7 @@ public final class NvdaDiagnosticLog {
         for(String entry:entries) {if(skip>0) {skip-=entry.length();continue;}result.append(entry);}
         return result.toString();
     }
-    public synchronized void clear() {entries.clear();characters=0;removed=0;resetTiming();}
+    public synchronized void clear() {entries.clear();characters=0;removed=0;speechQueued.clear();}
     public static String action(String action,String text) {
         if("text".equals(action)||"message".equals(action))return action+"; nội dung đã che; ký tự="+(text==null?0:text.length());
         if("shortcut".equals(action))return action+"; "+shortcut(text);

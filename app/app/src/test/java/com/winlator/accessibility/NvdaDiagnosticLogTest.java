@@ -44,20 +44,21 @@ public class NvdaDiagnosticLogTest {
         String report=log.snapshot("");assertTrue(report.length()<=500000);assertTrue(report.contains("#6000 "));
         log.clear();assertFalse(log.snapshot("").contains("[worker]"));
     }
-    @Test public void emitsGestureTimingSummaryWhenSpeechStartsAfterGesture() {
+    @Test public void speechTimingUsesActualUtteranceIdEvenWhenGesturesOverlap() {
         NvdaDiagnosticLog log=new NvdaDiagnosticLog();
-        log.append("gesture.recognized","fingers=1; kind=up_left; mode=NORMAL");
-        log.append("command.send","id=1; channel=keys; waitMs=1; shortcut; right");
-        log.append("command.reply","id=1; elapsedMs=20; ok=true; effect=external");
-        log.append("keys.delivered","right");
-        log.append("feedback.request","trigger=1; read-only observation");
-        log.append("command.reply","id=2; elapsedMs=15; ok=true; effect=scheduled");
+        log.append("gesture.recognized","fingers=1; kind=right");
         log.append("tts.queue","id=nvda-1; characters=10");
+        log.append("gesture.recognized","fingers=1; kind=left");
+        log.append("tts.queue","id=nvda-2; characters=10");
         log.append("tts.start","nvda-1");
+        log.append("tts.start","nvda-2");
         String report=log.snapshot("");
-        assertTrue(report.contains("[gesture.timing] gesture=1:up_left;"));
-        assertTrue(report.contains("route="));
-        assertTrue(report.contains("keyX="));
-        assertTrue(report.contains("total="));
+        assertTrue(report.contains("[tts.timing] id=nvda-1; queueToStartMs="));
+        assertTrue(report.contains("[tts.timing] id=nvda-2; queueToStartMs="));
+        assertFalse(report.contains("[gesture.timing]"));
+        log.append("tts.queue","id=nvda-3; characters=10");
+        log.append("tts.stop","cancel");
+        log.append("tts.start","nvda-3");
+        assertFalse(log.snapshot("").contains("[tts.timing] id=nvda-3;"));
     }
 }
