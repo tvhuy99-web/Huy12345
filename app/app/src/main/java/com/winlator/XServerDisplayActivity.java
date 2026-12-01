@@ -409,7 +409,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onBackPressed() {
-        if (nvdaTouch != null && nvdaTouch.isEnabled()) { nvdaTouch.openMenu(); return; }
+        if (nvdaTouch != null && nvdaTouch.isEnabled()) {
+            if (!nvdaTouch.closeAssignedOverlay()) nvdaTouch.openMenu();
+            return;
+        }
         if (environment != null) {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
                 drawerLayout.openDrawer(GravityCompat.START);
@@ -970,6 +973,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (nvdaTouch != null && nvdaTouch.dispatchAssignedEscape(event)) return true;
         return (!inputControlsView.onKeyEvent(event) && !winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event)) ||
                (!ExternalController.isGameController(event.getDevice()) && super.dispatchKeyEvent(event));
     }

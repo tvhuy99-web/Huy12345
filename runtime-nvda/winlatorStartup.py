@@ -1445,6 +1445,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-natural-content')
                     return
             if sample is None:
+                key.pop('_singleItemStableSince', None)
                 if attempt < max_attempts:
                     self._schedule_game_observation(key, serial, attempt + 1, True, poll_ms)
                     if attempt == 0:
@@ -1453,7 +1454,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-sample-unavailable')
                 return
             text = game_content_change(key['gameSample'], sample)
-            if not text and saw_reset and sample['item'] is not None:
+            if not text and saw_reset and not key.get('_singleItemRepeated') and sample['item'] is not None:
                 # The list temporarily cleared or refreshed after the key, then
                 # repopulated with the same text (e.g. re-reading coordinates).
                 text = game_content_change(dict(key['gameSample'], item=None), sample)
@@ -1465,13 +1466,45 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._bridgeSpeech -= 1
                 self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt)
                             + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
-            elif attempt < max_attempts:
-                next_reset = saw_reset or (sample['count'] == 0 and key['gameSample']['count'] > 0)
-                self._schedule_game_observation(key, serial, attempt + 1, next_reset, poll_ms)
-                if attempt == 0:
-                    self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
             else:
-                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-content-unchanged')
+                # A plain arrow is also a request to navigate/read the current
+                # selected row. A one-row list cannot move to another item.
+                # Wait for a stable live sample, giving actual updates and
+                # natural speech priority. Never guess an unselected row,
+                # repeat an Enter/custom key, or reuse a cached speech string.
+                before = key['gameSample']
+                repeatable = (key['shortcut'].lower() in ('up', 'down', 'left', 'right')
+                              and sample['count'] == 1 and sample['item'] is not None
+                              and sample['item'][0] == 0 and sample == before
+                              and not saw_reset)
+                if repeatable and not key.get('_singleItemRepeated'):
+                    now = time.monotonic()
+                    stable_since = key.setdefault('_singleItemStableSince', now)
+                    if now-stable_since >= .5:
+                        # Use the same banner/empty/role filter as changed content.
+                        current = game_content_change(dict(before, item=None), sample)
+                        if current and self._game_observation_current(key, serial) and not self._protected_focus():
+                            key['_singleItemRepeated'] = True
+                            self._bridgeSpeech += 1
+                            try:
+                                ui.message(current)
+                            finally:
+                                self._bridgeSpeech -= 1
+                            self._trace('feedback.observed', 'trigger=' + trigger
+                                        + '; source=game-single-selected-item; unchanged=true; attempt=' + str(attempt))
+                elif not repeatable:
+                    key.pop('_singleItemStableSince', None)
+                # Retain the original observation window so late real changes
+                # are still spoken. The unchanged row is read at most once.
+                if attempt < max_attempts:
+                    next_reset = saw_reset or (sample['count'] == 0 and before['count'] > 0)
+                    self._schedule_game_observation(key, serial, attempt + 1, next_reset, poll_ms)
+                    if attempt == 0:
+                        self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
+                elif key.get('_singleItemRepeated'):
+                    self._trace('feedback.complete', 'trigger=' + trigger + '; reason=single-item-read')
+                else:
+                    self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-content-unchanged')
         except Exception as error:
             self._trace_error('feedback.error', error, trigger=trigger)
 

@@ -148,6 +148,10 @@ public final class NvdaGestureBindings {
             default:return null;
         }
     }
+    static boolean isEscapeAction(String action) {
+        String shortcut=shortcutFor(action);
+        return shortcut!=null&&"escape".equalsIgnoreCase(shortcut);
+    }
     public static String actionLabel(String action) {
         if(action.startsWith("key:"))return NvdaShortcut.parse(action.substring(4)).display();
         switch(action) {
