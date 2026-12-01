@@ -522,7 +522,7 @@ def native_edit_text(hwnd, action=None):
     return (text or 'Dòng trống') + ('. Ô nhập liệu.' if action is None else '')
 
 
-def game_list_sample(identity):
+def game_list_sample(identity, budget_ms=150):
     """Read the real game list/speech surface, without moving focus or reading edit values.
     This is a bounded, Win32-only observation; safe to call on the key mailbox thread.
     None means no trustworthy sample, not an empty list.
@@ -543,8 +543,17 @@ def game_list_sample(identity):
     # Owner-drawn lists without strings return item data, not text.
     if style & 0x2000 or (style & 0x30 and not style & 0x40):
         return None
-    count = _message(focus, 0x18B, timeout=50)  # LB_GETCOUNT
-    index = _message(focus, 0x188, timeout=50)  # LB_GETCURSEL
+    deadline = time.monotonic() + budget_ms / 1000.0
+    def read(message, wparam=0, lparam=0):
+        remaining = int((deadline-time.monotonic())*1000)
+        if remaining <= 0:
+            raise TimeoutError('Game sample budget exhausted')
+        return _message(focus, message, wparam, lparam, timeout=min(50, remaining))
+    try:
+        count = read(0x18B)  # LB_GETCOUNT
+        index = read(0x188)  # LB_GETCURSEL
+    except OSError:
+        return None
     if count < 0 or index >= count:
         return None
     item = None
@@ -553,20 +562,26 @@ def game_list_sample(identity):
         # payload. It is NOT a selected first item. Only a real change in
         # that payload after a key may be announced.
         row = index if index >= 0 else 0
-        length = _message(focus, 0x18A, row, timeout=50)
+        try:
+            length = read(0x18A, row)
+        except OSError:
+            return None
         if not 0 <= length <= 2048:
             return None
         # LB_GETTEXT has no capacity parameter; allow substantial headroom
         # instead of a length-sized allocation that races changing content.
         value = ctypes.create_unicode_buffer(32769)
-        copied = _message(focus, 0x189, row, ctypes.addressof(value), timeout=50)
-        if not 0 <= copied <= 2048:
-            return None
-        if _message(focus, 0x188, timeout=50) != index:
+        try:
+            copied = read(0x189, row, ctypes.addressof(value))
+            if not 0 <= copied <= 2048 or read(0x188) != index:
+                return None
+        except OSError:
             return None
         item = (index, recover_legacy_text(value.value).strip())
+    if time.monotonic() >= deadline:
+        return None
     snapshot = native_window_snapshot()
-    if snapshot['hwnd'] != root or snapshot['kind'] != 'WTWindow' or native_focus_identity() != identity:
+    if time.monotonic() >= deadline or snapshot['hwnd'] != root or snapshot['kind'] != 'WTWindow' or native_focus_identity() != identity:
         return None
     # Only actual static labels; never combine a window title with old text.
     labels = {c['hwnd']: recover_legacy_text(c['text']).strip()
@@ -1014,6 +1029,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._requestLock = threading.RLock()
         self._diagnosticLock = threading.RLock()
         self._writeLock = threading.RLock()
+        self._diagnosticWriteLock = threading.RLock()
+        self._diagnosticStop = threading.Event()
         self._keyStop = threading.Event()
         self._pendingGuiKey = None
         self._latestKeyId = None
@@ -1052,6 +1069,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._commandTimer = None
         self._feedbackTimer = None
         pre_speech.register(self._spoke)
+        self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
+        self._diagnosticThread.start()
         self._timer = wx.CallLater(2500, self._started)
 
     def chooseNVDAObjectOverlayClasses(self, obj, clsList):
@@ -1149,11 +1168,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def _flush_diagnostics(self, force=False):
         with self._diagnosticLock:
             now = time.monotonic()
-            if self._diagnosticDirty and (force or now-self._diagnosticFlush >= .2):
-                self._write('winlator-diagnostics.json', dict(version=1, session=self._session,
-                            events=list(self._diagnosticEvents)))
-                self._diagnosticDirty = False
-                self._diagnosticFlush = now
+            if not self._diagnosticDirty or (not force and now-self._diagnosticFlush < .2):
+                return
+            frame = dict(version=1, session=self._session, events=list(self._diagnosticEvents))
+            self._diagnosticDirty = False
+            self._diagnosticFlush = now
+        self._write('winlator-diagnostics.json', frame)
+
+    def _diagnostic_loop(self):
+        while not self._diagnosticStop.wait(.2):
+            try:
+                self._flush_diagnostics()
+            except Exception:
+                # Diagnostic disk I/O must never stop key or speech processing.
+                pass
 
     def _spoke(self, speechSequence, **kwargs):
         if not self._protected_focus() and isinstance(speechSequence, list):
@@ -1268,7 +1296,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         sample = None
         try:
             if not self._protected_focus():
-                sample = game_list_sample(focus)
+                sample = game_list_sample(focus, budget_ms=100)
         except Exception as error:
             self._trace_error('feedback.baseline.error', error, trigger=request['id'])
         with self._requestLock:
@@ -1301,8 +1329,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._write('winlator-key-reply.json' if request.get('_keyChannel') else 'winlator-reply.json', reply)
         self._trace('reply', 'id=' + request.get('id','') + '; ok=' + str(bool(ok)) + '; effect=' + effect + '; processingMs=' + str(elapsed))
         phase = 'route acknowledgement; X outcome logged separately' if effect == 'external' else 'after ' + request.get('action','')
-        self._trace_context(phase, windows=True)
-        self._flush_diagnostics(True)
+        if request.get('_keyChannel'):
+            # Do not enumerate windows or wait for disk diagnostics on the key path.
+            self._trace('context', phase + '; id=' + request.get('id', ''))
+        else:
+            self._trace_context(phase, windows=False)
         if text is not None:
             wx.CallLater(3000, self._erase_reply, reply['id'])
 
@@ -1318,7 +1349,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _write(self, name, value):
         path = os.path.join(self._config, name)
-        with self._writeLock:
+        lock = self._diagnosticWriteLock if name == 'winlator-diagnostics.json' else self._writeLock
+        with lock:
             try:
                 with open(path + '.tmp', 'w', encoding='utf-8') as stream:
                     json.dump(value, stream, ensure_ascii=False)
@@ -1333,6 +1365,54 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         with self._requestLock:
             return bool(self._externalKeys and self._externalKeys[-1]['id'] == key['id']
                         and (not key.get('keyChannel') or self._latestKeyId == key['id']))
+
+    def _schedule_game_observation(self, key, serial, attempt, saw_reset, delay):
+        token = (key, serial, attempt, saw_reset)
+        self._gameObservation = token
+        wx.CallLater(delay, self._run_game_observation, token)
+
+    def _run_game_observation(self, token):
+        if getattr(self, '_gameObservation', None) is not token:
+            return
+        self._gameObservation = None
+        self._game_list_feedback(*token)
+
+    def _game_event(self, obj):
+        token = getattr(self, '_gameObservation', None)
+        if token is None:
+            return
+        key, serial, attempt, saw_reset = token
+        if not self._game_observation_current(key, serial):
+            self._gameObservation = None
+            return
+        if int(getattr(obj, 'windowHandle', 0) or 0) not in (key['focus'][0], key['focus'][2]):
+            return
+        now = time.monotonic()
+        if now-key.get('_eventWakeAt', 0) < .03 or key.get('_eventWakes', 0) >= 8:
+            return
+        key['_eventWakeAt'] = now
+        key['_eventWakes'] = key.get('_eventWakes', 0)+1
+        wx.CallAfter(self._run_game_observation, token)
+
+    def event_valueChange(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_nameChange(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_selection(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_selectionAdd(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_selectionRemove(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
 
     def _game_list_feedback(self, key, serial, attempt=0, saw_reset=False):
         trigger = key['id']
@@ -1360,7 +1440,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     return
             if sample is None:
                 if attempt < max_attempts:
-                    wx.CallLater(poll_ms, self._game_list_feedback, key, serial, attempt + 1, True)
+                    self._schedule_game_observation(key, serial, attempt + 1, True, poll_ms)
                     if attempt == 0:
                         self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-sample-updating')
                 else:
@@ -1380,7 +1460,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt))
             elif attempt < max_attempts:
                 next_reset = saw_reset or (sample['count'] == 0 and key['gameSample']['count'] > 0)
-                wx.CallLater(poll_ms, self._game_list_feedback, key, serial, attempt + 1, next_reset)
+                self._schedule_game_observation(key, serial, attempt + 1, next_reset, poll_ms)
                 if attempt == 0:
                     self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
             else:
@@ -1537,6 +1617,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._closed:
             return
         try:
+            if request.get('_wfmRoot') and USER32.GetForegroundWindow() != request['_wfmRoot']:
+                self._reply(request, True, effect)
+                return
             # Let normal NVDA speech finish. Fill in missing Wine focus/selection events only.
             text = native_focus_text()
             if direct and text:
@@ -1594,7 +1677,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._trace('operation.submitted', 'id=' + request['id'] + '; token=' + str(token) + '; action=' + action)
         # A submitted operation is not a completed operation. Android can now reject new WFM keys as busy.
         self._reply(request, True, 'pending')
-        wx.CallLater(100, self._wfm_poll, pending)
+        wx.CallLater(30, self._wfm_poll, pending)
         return True
 
     def _wfm_poll(self, pending):
@@ -1633,7 +1716,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace('operation.progress', 'id=' + pending['request']['id'] + '; state=' + (parts[1] if len(parts)==3 and parts[0]==str(pending['token']) else 'submitted'))
             if USER32.GetForegroundWindow() == pending['root']:
                 self._control_message('Đang xử lý thao tác. Hãy chờ.')
-        wx.CallLater(100, self._wfm_poll, pending)
+        wx.CallLater(50 if age < 1 else 100, self._wfm_poll, pending)
 
     def _collect_launches(self, root=None):
         root = root or wfm_root()
@@ -1875,7 +1958,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
             serial = self._feedbackSerial
             self._reply(request, True, 'scheduled')
-            wx.CallLater(20, self._external_feedback, trigger, serial, True)
+            wx.CallAfter(self._external_feedback, trigger, serial, True)
             return
         if action == 'window':
             snapshot = native_window_snapshot()
@@ -1961,7 +2044,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         self._reply(request,True,'external'); return
                     raise RuntimeError('File manager did not handle the action')
                 effect = {1: 'handled', 2: 'changed', 3: 'boundary'}[result]
-                self._feedbackTimer = wx.CallLater(100, self._feedback, request, started, effect, True)
+                request['_wfmRoot'] = root
+                self._feedbackTimer = wx.CallLater(1 if effect in ('changed', 'boundary') else 100,
+                                                    self._feedback, request, started, effect, True)
                 return
             if external and action not in ('window','read_all'):
                 self._reply(request,True,'external'); return
@@ -2100,7 +2185,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if request is not None:
                     request['_keyChannel'] = True
                     self._reply(request, False, 'rejected')
-            self._flush_diagnostics()
             self._keyStop.wait(.010)
 
     def _execute_key_on_gui(self, request):
@@ -2117,7 +2201,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not -5 < time.time()-request['created'] < 3:
             self._reply(request, False, 'expired'); return
         try:
-            self._trace_context('before native shortcut', windows=True)
+            self._trace('context', 'before native shortcut; id=' + request['id'])
             self._execute(request)
         except Exception as error:
             self._trace_error('key.error', error, id=request['id'])
@@ -2137,7 +2221,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace_error('command.error', error)
             if request is not None:
                 self._reply(request, False)
-        self._flush_diagnostics()
         self._commandTimer = wx.CallLater(15, self._commands)
 
     def _heartbeat(self):
@@ -2150,7 +2233,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._closed:
             return
         self._trace_context('heartbeat')
-        self._flush_diagnostics()
         synth = synthDriverHandler.getSynth()
         edit_prompt = None
         try:
@@ -2169,6 +2251,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         for key in list(self._launchWatch):
             self._finish_launch_watch(key, 'nvda-stopped')
         self._keyStop.set()
+        self._diagnosticStop.set()
+        self._diagnosticThread.join(timeout=1)
         if hasattr(self, "_keyThread"):
             self._keyThread.join(timeout=1)
         self._touchMenu.close()

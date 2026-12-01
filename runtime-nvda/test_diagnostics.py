@@ -24,9 +24,9 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
-namespace = dict(game_list_sample=lambda identity:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
+namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'game_content_change', 'game_list_sample'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
@@ -35,7 +35,7 @@ class DiagnosticTests(unittest.TestCase):
     def setUp(self):
         old=namespace['game_list_sample']
         self.addCleanup(lambda:namespace.__setitem__('game_list_sample',old))
-        namespace['game_list_sample']=lambda identity:None
+        namespace['game_list_sample']=lambda identity, **kwargs:None
 
     def subject(self):
         obj = namespace['Trace']()
@@ -666,9 +666,9 @@ class DiagnosticTests(unittest.TestCase):
 
     def game_change_subject(self, before, after, key='z'):
         obj,spoken,cancelled,scheduled=self.game_feedback_subject()
-        namespace['game_list_sample']=lambda identity:before
+        namespace['game_list_sample']=lambda identity, **kwargs:before
         obj._remember_external_key(dict(id='game-key',text=key))
-        namespace['game_list_sample']=lambda identity:after
+        namespace['game_list_sample']=lambda identity, **kwargs:after
         return obj,spoken,cancelled,scheduled
 
     def test_selected_game_item_changed_reads_new_content_without_cancel(self):
@@ -712,7 +712,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
         delay,func,args=scheduled.pop()
         self.assertEqual(delay,50)
-        namespace['game_list_sample']=lambda identity:self.sample((0,'New item'))
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
         func(*args)
         self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))
 
@@ -724,7 +724,7 @@ class DiagnosticTests(unittest.TestCase):
             delay,func,args=scheduled.pop()
             func(*args)
         self.assertEqual(spoken,[])
-        namespace['game_list_sample']=lambda identity:self.sample((0,'坐标 x6 y1 z0'),count=1)
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'坐标 x6 y1 z0'),count=1)
         delay,func,args=scheduled.pop();func(*args)
         self.assertEqual((spoken,cancelled,scheduled),(['坐标 x6 y1 z0'],[],[]))
 
@@ -733,7 +733,7 @@ class DiagnosticTests(unittest.TestCase):
         obj,spoken,cancelled,scheduled=self.game_change_subject(before,self.sample(None,count=0),'z')
         obj._external_feedback('game-key',0)
         self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
-        namespace['game_list_sample']=lambda identity:self.sample((0,'坐标 x6 y1 z0'),count=1)
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'坐标 x6 y1 z0'),count=1)
         delay,func,args=scheduled.pop();func(*args)
         self.assertEqual((spoken,cancelled,scheduled),(['坐标 x6 y1 z0'],[],[]))
 
@@ -741,16 +741,34 @@ class DiagnosticTests(unittest.TestCase):
         before=self.sample()
         obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
         obj._external_feedback('game-key',0)
-        namespace['game_list_sample']=lambda identity:self.sample((0,'New item'))
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
         delay,func,args=scheduled.pop();func(*args)
         self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))
+
+    def test_game_change_event_wakes_pending_sample_once_before_timer(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+        obj._external_feedback('game-key',0)
+        delay,func,args=scheduled.pop()
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
+        wakes=[]
+        namespace['wx'].CallAfter=lambda fn,*a:wakes.append((fn,a))
+        called=[]
+        obj.event_valueChange(types.SimpleNamespace(windowHandle=88),lambda:called.append(True))
+        self.assertEqual(called,[True])
+        self.assertEqual(len(wakes),1)
+        wake,wa=wakes.pop();wake(*wa)
+        func(*args)
+        self.assertEqual(spoken,['New item'])
+        self.assertEqual(cancelled,[])
+        self.assertEqual(scheduled,[])
 
     def test_late_natural_speech_takes_priority_over_changed_row(self):
         before=self.sample()
         obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
         obj._external_feedback('game-key',0)
         obj._spoke(['New item'])
-        namespace['game_list_sample']=lambda identity:self.sample((0,'New item'))
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
         delay,func,args=scheduled.pop();func(*args)
         self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
 
@@ -768,7 +786,7 @@ class DiagnosticTests(unittest.TestCase):
             if change=='key':obj._remember_external_key(dict(id='new',text='right'))
             elif change=='focus':namespace['native_focus_identity']=lambda:(99,123,100)
             else:obj._feedbackSerial+=1
-            namespace['game_list_sample']=lambda identity:self.fail('Superseded observation must not query list')
+            namespace['game_list_sample']=lambda identity, **kwargs:self.fail('Superseded observation must not query list')
             delay,func,args=scheduled.pop();func(*args)
             self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
 
