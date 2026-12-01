@@ -60,14 +60,11 @@
     <string name="skip_graphics_rendering">Skip graphics rendering (Performance mode)</string>
     <string name="graphics_performance_mode">Display and performance mode</string>
     <string name="graphics_mode_normal">Normal display</string>
-    <string name="graphics_mode_compatible">Hidden display – High compatibility (recommended)</string>
-    <string name="graphics_mode_maximum">Hidden display – Maximum performance</string>
-    <string name="graphics_mode_normal_hint">Full display and graphics components.</string>
-    <string name="graphics_mode_compatible_hint">Hide presentation while keeping resolution, DirectX and graphics drivers. Toggle display from NVDA Tools.</string>
-    <string name="graphics_mode_maximum_hint">Limit the Windows desktop to 640 × 480 (or 480 × 640), reduce effects and omit optional graphics services. Some games may fail to run. Change mode and restart the environment if needed.</string>
+    <string name="graphics_mode_compatible">Hidden display – High compatibility</string>
+    <string name="graphics_mode_maximum">Hidden display – Maximum performance (some games may fail)</string>
     <string name="graphics_display_hidden">Display hidden.</string>
     <string name="graphics_display_visible">Display visible.</string>
-    <string name="graphics_mode_restart_required">Maximum mode requires changing the container mode and restarting the environment.</string>
+    <string name="graphics_mode_restart_required">Change mode and restart the environment.</string>
     <string-array name="graphics_performance_entries">
         <item>@string/graphics_mode_normal</item>
         <item>@string/graphics_mode_compatible</item>

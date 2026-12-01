@@ -21,9 +21,6 @@ final class NvdaGestureSensitivityControls {
         heading.setTextSize(18);
         ViewCompat.setAccessibilityHeading(heading,true);
         parent.addView(heading);
-        TextView explanation=new TextView(context);
-        explanation.setText(R.string.nvda_swipe_tuning_help);
-        parent.addView(explanation);
         SeekBar distance=slider(context,parent,preferences,NvdaGesturePreferences.DISTANCE,
                 current.distanceLevel,R.string.nvda_swipe_distance_value,new int[]{
                         R.string.nvda_swipe_distance_short,R.string.nvda_swipe_distance_standard,

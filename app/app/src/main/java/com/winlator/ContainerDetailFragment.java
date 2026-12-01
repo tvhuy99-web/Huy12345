@@ -172,15 +172,6 @@ public class ContainerDetailFragment extends Fragment {
         final Spinner sGraphicsPerformance = view.findViewById(R.id.SGraphicsPerformance);
         final int initialGraphicsMode = isEditMode() ? container.getGraphicsPerformanceMode().ordinal() : GraphicsPerformanceMode.COMPATIBLE.ordinal();
         sGraphicsPerformance.setSelection(initialGraphicsMode);
-        final TextView graphicsPerformanceHint = view.findViewById(R.id.TVGraphicsPerformanceHint);
-        final int[] graphicsHints = {R.string.graphics_mode_normal_hint, R.string.graphics_mode_compatible_hint, R.string.graphics_mode_maximum_hint};
-        graphicsPerformanceHint.setText(graphicsHints[initialGraphicsMode]);
-        sGraphicsPerformance.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View selected, int position, long id) {
-                graphicsPerformanceHint.setText(graphicsHints[position]);
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
 
         final Spinner sScreenOrientation = view.findViewById(R.id.SScreenOrientation);
         String currentOrientation = isEditMode() ? container.getScreenOrientation() : Container.SCREEN_ORIENTATION_PORTRAIT;

@@ -1227,8 +1227,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 synth.saveSettings()
                 with open(marker, 'w', encoding='utf-8') as stream:
                     stream.write(voices[0][0])
-        ui.message('NVDA đã khởi động. Khi tự tắt TalkBack, bạn có thể vuốt một ngón để điều hướng, '
-                   'chạm hai lần để Enter. Nhấn Quay lại để mở menu điều khiển.')
+        ui.message('NVDA đã khởi động.')
         self._heartbeat()
         self._commands()
         self._keyThread = threading.Thread(target=self._key_loop, name='WinlatorKeys', daemon=True)
