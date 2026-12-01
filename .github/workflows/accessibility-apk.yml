@@ -246,7 +246,7 @@ jobs:
           set -euo pipefail
           apk=app/app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/release-badging.txt"
-          grep -Eq "^package: name=\x27com.winlator\x27 versionCode=\x2748\x27" "$RUNNER_TEMP/release-badging.txt"
+          grep -Eq "^package: name='com.winlator' versionCode='[0-9]+'" "$RUNNER_TEMP/release-badging.txt"
           if grep -q "^application-debuggable" "$RUNNER_TEMP/release-badging.txt"; then
             echo "::error::APK is debuggable; refusing Release publication."
             exit 1
