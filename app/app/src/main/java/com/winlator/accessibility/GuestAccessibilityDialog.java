@@ -64,7 +64,8 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
         button(content, R.string.guest_windows, this::chooseWindow);
         button(content, R.string.guest_refresh, () -> send("snapshot"));
         button(content, R.string.guest_keys, this::chooseKey);
-        explanation = new TextView(activity); explanation.setText(R.string.guest_instructions);
+        explanation = new TextView(activity);
+        explanation.setVisibility(View.GONE);
         content.addView(explanation);
         items = column(); content.addView(items);
         button(content, R.string.guest_test, () -> send("test"));
@@ -94,6 +95,7 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
         if (message == R.string.guest_connecting || message == R.string.guest_disconnected) {
             snapshot = null; displayedRevision = -1; rows.clear();
             if (items != null) items.removeAllViews();
+            if (explanation != null) explanation.setVisibility(View.GONE);
         }
     }
     @Override public void onSnapshot(GuestSnapshot next) {
@@ -108,7 +110,9 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
         displayedRevision = next.revision;
         String title = next.title.isEmpty() ? activity.getString(R.string.guest_no_window) : next.title;
         if (!title.contentEquals(heading.getText())) heading.setText(title);
-        explanation.setText(next.nodes.isEmpty() ? R.string.guest_empty : next.limited ? R.string.guest_limited : R.string.guest_instructions);
+        boolean showNotice=next.nodes.isEmpty()||next.limited;
+        explanation.setVisibility(showNotice?View.VISIBLE:View.GONE);
+        if(showNotice)explanation.setText(next.nodes.isEmpty()?R.string.guest_empty:R.string.guest_limited);
         Set<String> present = new HashSet<>();
         int index = 0;
         for (GuestSnapshot.Node node : next.nodes) {

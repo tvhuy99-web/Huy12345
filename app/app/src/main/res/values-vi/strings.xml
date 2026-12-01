@@ -57,6 +57,20 @@
     <string name="disabled">Đã tắt</string>
     <string name="container">Môi trường</string>
     <string name="screen_size">Kích thước màn hình</string>
+    <string name="skip_graphics_rendering">Tắt hiển thị hình ảnh (Tối ưu hiệu năng)</string>
+    <string name="graphics_performance_mode">Chế độ hiển thị và hiệu năng</string>
+    <string name="graphics_mode_normal">Hiển thị bình thường</string>
+    <string name="graphics_mode_compatible">Tắt hình ảnh – Tương thích cao</string>
+    <string name="graphics_mode_maximum">Tắt hình ảnh – Hiệu năng tối đa (có thể lỗi game)</string>
+    <string name="graphics_display_hidden">Đã tắt hiển thị hình ảnh.</string>
+    <string name="graphics_display_visible">Đã bật hiển thị hình ảnh.</string>
+    <string name="graphics_mode_restart_required">Đổi chế độ và khởi động lại môi trường.</string>
+    <string-array name="graphics_performance_entries">
+        <item>@string/graphics_mode_normal</item>
+        <item>@string/graphics_mode_compatible</item>
+        <item>@string/graphics_mode_maximum</item>
+    </string-array>
+    <string name="screen_orientation">Hướng màn hình</string>
     <string name="new_environment_variable">Biến môi trường mới</string>
     <string name="environment_variables">Biến môi trường</string>
     <string name="value">Giá trị</string>
@@ -304,6 +318,7 @@
     <string name="active_windows">Cửa sổ đang hoạt động</string>
     <string name="show_desktop">Hiện màn hình nền</string>
     <string name="language">Ngôn ngữ</string>
+    <string name="windows_locale">Ngôn ngữ Windows (Bảng mã)</string>
     <string name="image_cache_size">Kích thước bộ nhớ đệm hình ảnh</string>
     <string name="pip_mode">Chế độ hình trong hình</string>
     <string name="adrenotools_driver">Trình điều khiển Adrenotools</string>

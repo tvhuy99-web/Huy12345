@@ -26,6 +26,31 @@
                 android:inputType="textCapSentences"
                 android:hint="@string/name" />
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/graphics_performance_mode"
+                android:labelFor="@id/SGraphicsPerformance" />
+            <Spinner
+                style="@style/ComboBox"
+                android:layout_width="match_parent"
+                android:id="@+id/SGraphicsPerformance"
+                android:entries="@array/graphics_performance_entries" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/screen_orientation"
+                android:id="@+id/a11y_label_screen_orientation"
+                android:labelFor="@id/SScreenOrientation" />
+
+            <Spinner
+                style="@style/ComboBox"
+                android:layout_width="match_parent"
+                android:id="@+id/SScreenOrientation"
+                android:entries="@array/screen_orientation_entries" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -533,6 +558,19 @@
                             style="@style/ComboBox"
                             android:layout_width="match_parent"
                             android:id="@+id/SWinVersion" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/windows_locale"
+                            android:id="@+id/a11y_label_container_detail_fragment_13"
+                            android:labelFor="@+id/SWineLocale" />
+
+                        <Spinner
+                            style="@style/ComboBox"
+                            android:layout_width="match_parent"
+                            android:id="@+id/SWineLocale"
+                            android:entries="@array/wine_locale_entries" />
                     </LinearLayout>
 
                     <TextView style="@style/FieldSetLabel" android:text="@string/system"/>

@@ -62,12 +62,19 @@ public class NvdaGestureRecognizerTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));assertTrue(commands.isEmpty());
         tap(1200);detector.cancel();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(370));assertTrue(commands.isEmpty());
     }
-    @Test public void pinchNeverBecomesAnArrow() {
+    @Test public void pinchIsRecognizedAndNeverBecomesAnArrow() {
         event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
         event(20,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,100,200,100);
         event(100,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},0,100,300,100);
         event(120,MotionEvent.ACTION_UP,new int[]{7},0,100);
-        assertTrue(commands.isEmpty());
+        assertEquals(List.of("2:pinch_out"),commands);
+
+        commands.clear();
+        event(300,MotionEvent.ACTION_DOWN,new int[]{7},0,100);
+        event(320,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},0,100,300,100);
+        event(400,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},100,100,200,100);
+        event(420,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        assertEquals(List.of("2:pinch_in"),commands);
     }
     @Test public void threeFingerTapWaitsSoDoubleAndTripleRemainAvailable() {
         event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
@@ -328,5 +335,404 @@ public class NvdaGestureRecognizerTest {
         event(100,MotionEvent.ACTION_UP,new int[]{1},100,100);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
         assertTrue(commands.isEmpty());assertTrue(detector.diagnostics().contains("POINTER_CANCEL"));
+    }
+    @Test public void longPressAndDoubleHoldWorkForOneTwoThreeFingers() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(500,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        assertEquals(List.of("1:hold"),commands);
+
+        commands.clear();
+        tap(1000);
+        event(1150,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(1650,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        assertEquals(List.of("1:double_hold"),commands);
+
+        commands.clear();
+        event(2000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(2020,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(2040,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        event(2700,MotionEvent.ACTION_POINTER_UP|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        event(2710,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},100,100,200,100);
+        event(2720,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        assertEquals(List.of("3:hold"),commands);
+    }
+    @Test public void twoFingerTurnAndSplitTapAndImmediateSingleTapWork() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{1},200,300);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},200,300,280,300);
+        event(90,MotionEvent.ACTION_MOVE,new int[]{1,2},200,200,280,200);
+        event(170,MotionEvent.ACTION_MOVE,new int[]{1,2},300,200,380,200);
+        event(180,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},300,200,380,200);
+        event(190,MotionEvent.ACTION_UP,new int[]{1},300,200);
+        assertEquals(List.of("2:up_right"),commands);
+
+        commands.clear();
+        event(500,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(900,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,220,100);
+        event(960,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},100,100,220,100);
+        event(1020,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        assertEquals(List.of("2:split_tap"),commands);
+
+        commands.clear();
+        detector.setTapWaitPolicy(fingers->false);
+        tap(1500);
+        assertEquals(List.of("1:tap"),commands);
+    }
+
+    @Test public void roundedOneFingerCornerIsRecognizedAfterRelease() {
+        int[] ids={7};
+        event(0,MotionEvent.ACTION_DOWN,ids,100,300);
+        event(30,MotionEvent.ACTION_MOVE,ids,100,225);
+        event(60,MotionEvent.ACTION_MOVE,ids,110,165);
+        event(90,MotionEvent.ACTION_MOVE,ids,155,150);
+        event(120,MotionEvent.ACTION_MOVE,ids,195,180);
+        assertTrue(commands.isEmpty());
+        event(150,MotionEvent.ACTION_UP,ids,260,217);
+        assertEquals(List.of("1:up_right"),commands);
+    }
+
+    @Test public void allTwelveTwoFingerTurnsUseStableIdsAndEmitOnce() {
+        String[] names={"up","down","left","right"};
+        float[][] vectors={{0,-100},{0,100},{-100,0},{100,0}};
+        for(int a=0;a<4;a++)for(int b=0;b<4;b++)if(a!=b) {
+            detector.cancel();commands.clear();
+            float x=300,y=300;
+            event(0,MotionEvent.ACTION_DOWN,new int[]{7},x,y);
+            event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},x,y,x+80,y);
+            x+=vectors[a][0];y+=vectors[a][1];
+            event(80,MotionEvent.ACTION_MOVE,new int[]{19,7},x+80,y,x,y);
+            x+=vectors[b][0];y+=vectors[b][1];
+            event(150,MotionEvent.ACTION_MOVE,new int[]{7,19},x,y,x+80,y);
+            event(160,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},x,y,x+80,y);
+            assertTrue(commands.isEmpty());
+            event(170,MotionEvent.ACTION_UP,new int[]{7},x,y);
+            assertEquals(names[a]+" then "+names[b],List.of("2:"+names[a]+"_"+names[b]),commands);
+        }
+    }
+
+    @Test public void roundedTwoFingerCornerDoesNotFallBackToStraightSwipe() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,300);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,300,180,300);
+        event(30,MotionEvent.ACTION_MOVE,new int[]{7,19},100,225,180,225);
+        event(60,MotionEvent.ACTION_MOVE,new int[]{7,19},110,165,190,165);
+        event(90,MotionEvent.ACTION_MOVE,new int[]{7,19},155,150,235,150);
+        event(120,MotionEvent.ACTION_MOVE,new int[]{7,19},195,180,275,180);
+        event(150,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},260,217,340,217);
+        assertTrue(commands.isEmpty());
+        event(160,MotionEvent.ACTION_UP,new int[]{7},260,217);
+        assertEquals(List.of("2:up_right"),commands);
+    }
+
+    @Test public void ambiguousTwoFingerThreeLegPathNeverFallsBackToAnArrow() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},300,300);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},300,300,380,300);
+        event(80,MotionEvent.ACTION_MOVE,new int[]{7,19},400,300,480,300);
+        event(160,MotionEvent.ACTION_MOVE,new int[]{7,19},400,200,480,200);
+        event(240,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},500,200,580,200);
+        event(250,MotionEvent.ACTION_UP,new int[]{7},500,200);
+        assertTrue(commands.isEmpty());
+    }
+
+    @Test public void opposingFingerExcursionsDoNotInventACommonSwipe() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,200);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,200,180,200);
+        event(80,MotionEvent.ACTION_MOVE,new int[]{7,19},100,100,180,300);
+        event(150,MotionEvent.ACTION_MOVE,new int[]{7,19},200,100,280,300);
+        event(160,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},200,100,280,300);
+        event(170,MotionEvent.ACTION_UP,new int[]{7},200,100);
+        // Existing pinch classification may win, but never a common arrow/turn.
+        assertTrue(commands.isEmpty()||commands.equals(List.of("2:pinch_out")));
+    }
+
+    @Test public void modestDiagonalDriftStillAllowsStraightSwipe() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(50,MotionEvent.ACTION_MOVE,new int[]{7},150,129);
+        event(100,MotionEvent.ACTION_UP,new int[]{7},200,172);
+        assertEquals(List.of("1:right"),commands);
+    }
+
+    @Test public void swipeDistanceSettingsChangeRecognitionAtNextDown() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(0,2,1));
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        detector.setSwipeSettings(new NvdaGesturePreferences(2,2,1));
+        event(100,MotionEvent.ACTION_UP,new int[]{7},140,100);
+        assertEquals(List.of("1:right"),commands);
+        commands.clear();
+        event(300,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(400,MotionEvent.ACTION_UP,new int[]{7},140,100);
+        assertTrue(commands.isEmpty());
+    }
+
+    @Test public void swipeDurationSettingsRejectSlowStrokesButNotTaps() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(1,0,1));
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(600,MotionEvent.ACTION_UP,new int[]{7},200,100);
+        assertTrue(commands.isEmpty());
+        detector.setSwipeSettings(new NvdaGesturePreferences(1,1,1));
+        event(1000,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(1600,MotionEvent.ACTION_UP,new int[]{7},200,100);
+        assertEquals(List.of("1:right"),commands);
+        commands.clear();
+        tap(2000);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(361));
+        assertEquals(List.of("1:tap"),commands);
+    }
+
+    @Test public void angleToleranceChangesOneAndTwoFingerSwipesButNotExactDiagonals() {
+        for(int level=0;level<3;level++) {
+            detector.cancel();commands.clear();
+            detector.setSwipeSettings(new NvdaGesturePreferences(1,2,level));
+            event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+            event(100,MotionEvent.ACTION_UP,new int[]{7},200,180);
+            if(level==2)assertEquals(List.of("1:right"),commands);
+            else assertTrue(commands.isEmpty());
+            commands.clear();
+            event(200,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+            event(210,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,100,180,100);
+            event(300,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},200,180,280,180);
+            event(310,MotionEvent.ACTION_UP,new int[]{7},200,180);
+            if(level==2)assertEquals(List.of("2:right"),commands);
+            else assertTrue(commands.isEmpty());
+            commands.clear();
+            event(400,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+            event(500,MotionEvent.ACTION_UP,new int[]{7},200,200);
+            assertTrue(commands.isEmpty());
+        }
+    }
+
+    @Test public void rapidAlternatingSwipesAreIndependentAndNeverBecomeTaps() {
+        for(int i=0;i<20;i++) {
+            long time=i*130L;
+            event(time,MotionEvent.ACTION_DOWN,new int[]{7},200,200);
+            event(time+25,MotionEvent.ACTION_MOVE,new int[]{7},i%2==0?260:140,203);
+            event(time+80,MotionEvent.ACTION_UP,new int[]{7},i%2==0?310:90,208);
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        assertEquals(20,commands.size());
+        for(int i=0;i<20;i++)assertEquals(i%2==0?"1:right":"1:left",commands.get(i));
+    }
+    @Test public void shortWobbleDoesNotInventAnotherLegOrTap() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(20,MotionEvent.ACTION_MOVE,new int[]{7},145,105);
+        event(40,MotionEvent.ACTION_MOVE,new int[]{7},153,118);
+        event(60,MotionEvent.ACTION_MOVE,new int[]{7},147,113);
+        event(80,MotionEvent.ACTION_UP,new int[]{7},220,110);
+        assertEquals(List.of("1:right"),commands);
+    }
+    @Test public void canceledRoundedStrokeNeverExecutesEvenWithFlexibleTuning() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(0,2,2));
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,300);
+        event(30,MotionEvent.ACTION_MOVE,new int[]{7},100,225);
+        event(60,MotionEvent.ACTION_MOVE,new int[]{7},110,165);
+        event(90,MotionEvent.ACTION_MOVE,new int[]{7},155,150);
+        event(120,MotionEvent.ACTION_CANCEL,new int[]{7},260,217);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertTrue(commands.isEmpty());
+    }
+    @Test public void swipeTuningDoesNotChangeStaggeredThreeAndFourFingerTaps() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(0,0,2));
+        for(int count=3;count<=4;count++) {
+            detector.cancel();commands.clear();multiTap(count,0);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(361));
+            assertEquals(List.of(count+":tap"),commands);
+        }
+    }
+
+    @Test public void fastTapWindowIs250msAndStillRecognizesTripleTap() {
+        tap(0);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(249));
+        assertTrue(commands.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("1:tap"),commands);
+        commands.clear();tap(1000);tap(1160);tap(1320);
+        assertEquals(List.of("1:triple"),commands);
+    }
+
+    @Test public void longRoundedCornersAllowProportionalDriftInAllEightPerpendicularDirections() {
+        String[] names={"up","down","left","right"};
+        float[][] vectors={{0,-1},{0,1},{-1,0},{1,0}};
+        // Synthetic curved strokes sized like the rejected ~350dp phone gestures.
+        // The exported log does not contain their original intermediate samples.
+        float[][] shape={{0,0},{120,0},{240,20},{320,100},{340,200},{310,300},{307,356}};
+        for(int a=0;a<4;a++)for(int b=0;b<4;b++)if(a/2!=b/2) {
+            detector.cancel();commands.clear();
+            for(int i=0;i<shape.length;i++) {
+                float x=600+shape[i][0]*vectors[a][0]+shape[i][1]*vectors[b][0];
+                float y=600+shape[i][0]*vectors[a][1]+shape[i][1]*vectors[b][1];
+                event(i*35L,i==0?MotionEvent.ACTION_DOWN:i==shape.length-1?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,new int[]{7},x,y);
+            }
+            assertEquals(names[a]+" then "+names[b],List.of("1:"+names[a]+"_"+names[b]),commands);
+        }
+    }
+
+    @Test public void longDiagonalAndThreeLegPathsRemainUnassigned() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(50,MotionEvent.ACTION_MOVE,new int[]{7},180,180);
+        event(100,MotionEvent.ACTION_MOVE,new int[]{7},260,260);
+        event(150,MotionEvent.ACTION_UP,new int[]{7},450,450);
+        assertTrue(commands.isEmpty());
+        event(300,MotionEvent.ACTION_DOWN,new int[]{7},100,500);
+        event(350,MotionEvent.ACTION_MOVE,new int[]{7},400,500);
+        event(400,MotionEvent.ACTION_MOVE,new int[]{7},400,200);
+        event(450,MotionEvent.ACTION_UP,new int[]{7},700,200);
+        assertTrue(commands.isEmpty());
+    }
+
+    private void cancelledTap(int count,long start,long duration) {
+        int[] ids=new int[count];float[] xy=new float[count*2];
+        for(int i=0;i<count;i++) {ids[i]=7+i*3;xy[i*2]=100+i*60;xy[i*2+1]=100;}
+        for(int n=1;n<=count;n++)event(start+n-1,n==1?MotionEvent.ACTION_DOWN:MotionEvent.ACTION_POINTER_DOWN|((n-1)<<8),
+                java.util.Arrays.copyOf(ids,n),java.util.Arrays.copyOf(xy,n*2));
+        int previousFlags=eventFlags;eventFlags|=MotionEvent.FLAG_CANCELED;
+        event(start+duration,MotionEvent.ACTION_CANCEL,ids,xy);
+        eventFlags=previousFlags;
+    }
+
+    @Test public void stationaryCancelledThreeAndFourFingerTapsWaitAndRecoverOnlyOnce() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        for(int count=3;count<=4;count++)for(long elapsed:new long[]{8,9,12,15,22,37}) {
+            detector.cancel();commands.clear();cancelledTap(count,0,elapsed);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(249));
+            assertTrue(commands.isEmpty());
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+            assertEquals(List.of(count+":tap"),commands);
+        }
+    }
+
+    @Test public void repeatedCancelledTapsDoNotTriggerSingleBeforeDoubleOrTriple() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        cancelledTap(3,0,10);cancelledTap(3,150,12);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:double"),commands);
+        commands.clear();cancelledTap(3,1000,10);cancelledTap(3,1150,12);cancelledTap(3,1300,37);
+        assertEquals(List.of("3:triple"),commands);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertEquals(1,commands.size());
+    }
+
+    @Test public void recoveredTapMustPassPolicyAtDispatchAndCannotSurviveLocalCancel() {
+        boolean[] allowed={true};
+        detector.setCancelledTapPolicy((f,k)->allowed[0]);
+        cancelledTap(3,0,37);allowed[0]=false;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(commands.isEmpty());
+        allowed[0]=true;cancelledTap(3,1000,12);detector.cancel();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(commands.isEmpty());
+    }
+
+    @Test public void recoveryEnabledStillRejectsMovedOrPalmCancelledContacts() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        for(int count=3;count<=4;count++)chord(count,0,new float[]{0,90},true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));assertTrue(commands.isEmpty());
+        event(1000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(1010,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(1020,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        eventFlags=MotionEvent.FLAG_CANCELED;
+        event(1037,MotionEvent.ACTION_POINTER_UP|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        eventFlags=0;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));assertTrue(commands.isEmpty());
+        event(2000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(2010,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(2020,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        event(2030,MotionEvent.ACTION_CANCEL,new int[]{1,2,9},100,100,200,100,300,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));assertTrue(commands.isEmpty());
+    }
+
+    @Test public void recoveredCandidateDoesNotFireWhenNextContactIsASwipeOrUnexpectedFourthFinger() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        cancelledTap(3,0,10);
+        event(100,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(150,MotionEvent.ACTION_UP,new int[]{7},220,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertEquals(List.of("1:right"),commands);
+        commands.clear();cancelledTap(3,1000,12);
+        event(1015,MotionEvent.ACTION_POINTER_DOWN|(3<<8),new int[]{7,10,13,16},100,100,160,100,220,100,280,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));assertTrue(commands.isEmpty());
+    }
+
+    @Test public void recoveredTapOwnerMustMatchAtDispatchAndAcrossTapSequence() {
+        String[] owner={"game-A"};
+        detector.setTapContext(()->owner[0]);
+        detector.setCancelledTapPolicy((f,k)->true);
+        cancelledTap(3,0,22);owner[0]="game-B";
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(commands.isEmpty());
+        cancelledTap(3,1000,12);owner[0]="game-C";cancelledTap(3,1150,15);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:tap"),commands);
+    }
+
+    @Test public void recoveryUsesSampleMovementToleranceAnd400msJoinWithoutChangingSplitTap() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        event(0,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(330,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(350,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        eventFlags=MotionEvent.FLAG_CANCELED;
+        event(370,MotionEvent.ACTION_CANCEL,new int[]{1,2,3},124,100,224,100,324,100);
+        eventFlags=0;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:tap"),commands);
+    }
+
+    @Test public void recoveredTapUsesImportedCustomMappingAndRiskPolicyWithHeldShift() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        profile.set("3:tap","key:Ctrl+Enter");profile.set("3:double","key:Ctrl+Delete");profile.set("3:triple","key:Ctrl+Tab");
+        NvdaGestureBindings imported=NvdaGestureBindings.parseStrict(profile.json());
+        NvdaModifierState modifiers=new NvdaModifierState();
+        modifiers.toggle("shift",0);
+        boolean[] risky={false};
+        detector.setTapContext(()->modifiers.snapshot());
+        detector.setCancelledTapPolicy((f,k)->{
+            String shortcut=NvdaGestureBindings.shortcutFor(imported.action(NvdaGestureBindings.id(f,k)));
+            return imported.allowCancelledTap(f,k,modifiers.preview(NvdaShortcut.parse(shortcut)),risky[0]);
+        });
+        cancelledTap(3,0,22);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:tap"),commands);
+        commands.clear();cancelledTap(3,1000,12);cancelledTap(3,1200,15);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));assertTrue(commands.isEmpty());
+        cancelledTap(3,2000,8);cancelledTap(3,2150,9);cancelledTap(3,2300,15);
+        assertEquals(List.of("3:triple"),commands);
+        commands.clear();risky[0]=true;
+        cancelledTap(3,3000,12);cancelledTap(3,3200,15);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:double"),commands);
+    }
+
+    @Test public void twoFingerSwipeIgnoresPostLiftDriftOfRemainingFinger() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,200);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,200,180,200);
+        event(80,MotionEvent.ACTION_MOVE,new int[]{7,19},220,200,300,200);
+        event(110,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},220,200,300,200);
+        // Remaining finger drifts downward as it lifts; the shared right swipe still wins.
+        event(140,MotionEvent.ACTION_MOVE,new int[]{7},220,340);
+        event(150,MotionEvent.ACTION_UP,new int[]{7},220,350);
+        assertEquals(List.of("2:right"),commands);
+    }
+
+    @Test public void liveHoldFiresImmediatelyForOneAndTwoFingersWithoutRepeatingOnUp() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(550));
+        assertEquals(List.of("1:hold"),commands);
+        event(600,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        assertEquals(List.of("1:hold"),commands);
+
+        commands.clear();
+        event(1200,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(1210,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,100,180,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(550));
+        assertEquals(List.of("2:hold"),commands);
+        event(1800,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},100,100,180,100);
+        event(1820,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        assertEquals(List.of("2:hold"),commands);
+    }
+
+    @Test public void mildFingerDriftWithin28dpStillCountsAsTap() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(30,MotionEvent.ACTION_MOVE,new int[]{7},124,100);
+        event(60,MotionEvent.ACTION_UP,new int[]{7},124,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260));
+        assertEquals(List.of("1:tap"),commands);
     }
 }

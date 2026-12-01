@@ -154,6 +154,8 @@ public class ContainerManager {
         dstContainer.setStartupSelection(srcContainer.getStartupSelection());
         dstContainer.setBox64Preset(srcContainer.getBox64Preset());
         dstContainer.setDesktopTheme(srcContainer.getDesktopTheme());
+        dstContainer.setSkipGraphicsRendering(srcContainer.isSkipGraphicsRendering());
+        dstContainer.setScreenOrientation(srcContainer.getScreenOrientation());
         dstContainer.saveData();
 
         maxContainerId++;

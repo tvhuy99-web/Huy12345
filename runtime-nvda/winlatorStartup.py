@@ -258,7 +258,12 @@ def native_menu_key(action):
 def control_family(kind):
     value = kind.lower()
     match = re.match(r'^windowsforms10\.([a-z0-9_]+)\.', value)
-    return match.group(1) if match else value
+    family = match.group(1) if match else value
+    if family.startswith('richedit'):
+        return 'edit'
+    if family == '_el_label':
+        return 'static'
+    return family
 
 
 
@@ -382,6 +387,43 @@ def native_inventory(root=None):
     return result
 
 
+def native_tab_targets(root):
+    """Visible, enabled interactive child controls for fallback Tab cycling on raw Win32 windows."""
+    inv = native_inventory(root)
+    interactive_roles = ('EDITABLETEXT', 'BUTTON', 'CHECKBOX', 'RADIOBUTTON', 'LIST', 'COMBOBOX', 'TREEVIEW', 'SLIDER')
+    interactive = [c for c in inv['controls'] if c['visible'] and c['enabled'] and c['role'] in interactive_roles]
+    tabstops = [c for c in interactive if c.get('tabstop')]
+    return tabstops or interactive
+
+
+def active_editable_prompt():
+    """Return metadata for an active editable field (or sole visible editable child when stuck on root)."""
+    root, _pid, focus_hwnd = native_focus_identity()
+    if not root:
+        return None
+    if focus_hwnd and focus_hwnd != root:
+        if not USER32.IsWindowVisible(focus_hwnd) or not USER32.IsWindowEnabled(focus_hwnd):
+            return None
+        kind = ctypes.create_unicode_buffer(256)
+        USER32.GetClassNameW(focus_hwnd, kind, len(kind))
+        if control_family(kind.value) != 'edit':
+            return None
+        style = USER32.GetWindowLongW(focus_hwnd, -16)
+        if style & 0x800:  # ES_READONLY
+            return None
+        return dict(hwnd=int(focus_hwnd), root=int(root), password=bool(style & 0x20))
+    inv = native_inventory(root)
+    edits = []
+    for c in inv['controls']:
+        if c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled']:
+            style = USER32.GetWindowLongW(c['hwnd'], -16)
+            if not (style & 0x800):
+                edits.append((c['hwnd'], bool(style & 0x20)))
+    if len(edits) == 1:
+        return dict(hwnd=int(edits[0][0]), root=int(root), password=edits[0][1])
+    return None
+
+
 def dialog_brief(text, previous_registration_failure=False):
     if previous_registration_failure and 'Install finished' in text:
         return 'Ứng dụng báo cài xong, nhưng trước đó đăng ký thư viện .NET đã lỗi. Chưa thể xác nhận cài đặt thành công.'
@@ -455,7 +497,10 @@ def native_edit_text(hwnd, action=None):
     """Read the caret line/character, never replace navigation with a whole-document read."""
     line = _message(hwnd, 0xc9, -1)  # EM_LINEFROMCHAR, current caret line.
     if line < 0:
-        return 'Ô nhập liệu. Chưa đọc được dòng hiện tại.'
+        fallback = ctypes.create_unicode_buffer(1025)
+        copied_fb = USER32.GetWindowTextW(hwnd, fallback, len(fallback))
+        text_fb = recover_legacy_text(fallback.value[:copied_fb]) if copied_fb > 0 else ''
+        return (text_fb or 'Trống') + ('. Ô nhập liệu.' if action is None else '')
     value = ctypes.create_unicode_buffer(1025)
     ctypes.cast(value, ctypes.POINTER(wintypes.WORD))[0] = 1024
     copied = _message(hwnd, 0xc4, line, ctypes.addressof(value))  # EM_GETLINE has no terminator.
@@ -475,6 +520,95 @@ def native_edit_text(hwnd, action=None):
             unit = raw[offset*2:offset*2+4]
         return unit.decode('utf-16-le', errors='replace') or 'Trống'
     return (text or 'Dòng trống') + ('. Ô nhập liệu.' if action is None else '')
+
+
+def game_list_sample(identity, budget_ms=150):
+    """Read the real game list/speech surface, without moving focus or reading edit values.
+    This is a bounded, Win32-only observation; safe to call on the key mailbox thread.
+    None means no trustworthy sample, not an empty list.
+    """
+    root, pid, focus = identity
+    if not root or not focus or pid == os.getpid():
+        return None
+    kind = ctypes.create_unicode_buffer(256)
+    USER32.GetClassNameW(root, kind, len(kind))
+    if kind.value != 'WTWindow':
+        return None
+    USER32.GetClassNameW(focus, kind, len(kind))
+    if control_family(kind.value) != 'listbox':
+        return None
+    if USER32.GetAncestor(focus, 2) != root or not USER32.IsWindowVisible(focus):
+        return None
+    style = USER32.GetWindowLongW(focus, -16)
+    # Owner-drawn lists without strings return item data, not text.
+    if style & 0x2000 or (style & 0x30 and not style & 0x40):
+        return None
+    deadline = time.monotonic() + budget_ms / 1000.0
+    def read(message, wparam=0, lparam=0):
+        remaining = int((deadline-time.monotonic())*1000)
+        if remaining <= 0:
+            raise TimeoutError('Game sample budget exhausted')
+        return _message(focus, message, wparam, lparam, timeout=min(50, remaining))
+    try:
+        count = read(0x18B)  # LB_GETCOUNT
+        index = read(0x188)  # LB_GETCURSEL
+    except OSError:
+        return None
+    if count < 0 or index >= count:
+        return None
+    item = None
+    if index >= 0 or (index == -1 and count == 1):
+        # An unselected one-row speech surface has exactly one possible
+        # payload. It is NOT a selected first item. Only a real change in
+        # that payload after a key may be announced.
+        row = index if index >= 0 else 0
+        try:
+            length = read(0x18A, row)
+        except OSError:
+            return None
+        if not 0 <= length <= 2048:
+            return None
+        # LB_GETTEXT has no capacity parameter; allow substantial headroom
+        # instead of a length-sized allocation that races changing content.
+        value = ctypes.create_unicode_buffer(32769)
+        try:
+            copied = read(0x189, row, ctypes.addressof(value))
+            if not 0 <= copied <= 2048 or read(0x188) != index:
+                return None
+        except OSError:
+            return None
+        item = (index, recover_legacy_text(value.value).strip())
+    if time.monotonic() >= deadline:
+        return None
+    snapshot = native_window_snapshot()
+    if time.monotonic() >= deadline or snapshot['hwnd'] != root or snapshot['kind'] != 'WTWindow' or native_focus_identity() != identity:
+        return None
+    # Only actual static labels; never combine a window title with old text.
+    labels = {c['hwnd']: recover_legacy_text(c['text']).strip()
+              for c in snapshot['controls'] if c['family'] == 'static'}
+    return dict(identity=identity, count=count, item=item, labels=labels,
+                title=recover_legacy_text(snapshot.get('title', '')).strip())
+
+
+def game_content_change(before, after):
+    """Return only newly observed content, never a guessed first selection."""
+    if before is None or after is None or before['identity'] != after['identity']:
+        return None
+    def useful(text):
+        value = text.strip(' .。').casefold()
+        title = after['title'].strip(' .。').casefold()
+        if not value or value in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
+            return False
+        # Ignore a title and title+version banner.
+        return not (title and (value == title or re.fullmatch(re.escape(title)+r'\s*[v版本]?\s*\d+(?:\.\d+)*', value)))
+    item = after['item']
+    if item is not None and item != before['item'] and useful(item[1]):
+        return item[1]
+    # Existing visible label changed; don't substitute a new window title,
+    # a collection of unrelated controls or an ambiguous set of changes.
+    changed = [value for hwnd, value in after['labels'].items()
+               if hwnd in before['labels'] and before['labels'][hwnd] != value and useful(value)]
+    return changed[0] if len(changed) == 1 else None
 
 
 def native_focus_text(edit_action=None):
@@ -895,6 +1029,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._requestLock = threading.RLock()
         self._diagnosticLock = threading.RLock()
         self._writeLock = threading.RLock()
+        self._diagnosticWriteLock = threading.RLock()
+        self._diagnosticStop = threading.Event()
         self._keyStop = threading.Event()
         self._pendingGuiKey = None
         self._latestKeyId = None
@@ -908,6 +1044,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._bridgeSpeech = 0
         self._lastNaturalSpeech = 0
         self._naturalSpeechFocus = None
+        self._naturalSpeechOwner = None
+        self._observedExternalKeys = deque(maxlen=128)
         self._objects = []
         self._objectRoot = None
         self._objectIndex = -1
@@ -918,6 +1056,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._lastSpeech = 0
         self._speechText = ''
         self._lastContent = ''
+        self._lastRootSnapshot = None
+        self._lastEditPrompt = None
         self._controlSpeech = 0
         self._diagnosticEvents = deque()
         self._diagnosticCharacters = 0
@@ -929,6 +1069,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._commandTimer = None
         self._feedbackTimer = None
         pre_speech.register(self._spoke)
+        self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
+        self._diagnosticThread.start()
         self._timer = wx.CallLater(2500, self._started)
 
     def chooseNVDAObjectOverlayClasses(self, obj, clsList):
@@ -1026,11 +1168,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def _flush_diagnostics(self, force=False):
         with self._diagnosticLock:
             now = time.monotonic()
-            if self._diagnosticDirty and (force or now-self._diagnosticFlush >= .2):
-                self._write('winlator-diagnostics.json', dict(version=1, session=self._session,
-                            events=list(self._diagnosticEvents)))
-                self._diagnosticDirty = False
-                self._diagnosticFlush = now
+            if not self._diagnosticDirty or (not force and now-self._diagnosticFlush < .2):
+                return
+            frame = dict(version=1, session=self._session, events=list(self._diagnosticEvents))
+            self._diagnosticDirty = False
+            self._diagnosticFlush = now
+        if self._write('winlator-diagnostics.json', frame) is False:
+            with self._diagnosticLock:
+                self._diagnosticDirty = True
+
+    def _diagnostic_loop(self):
+        while not self._diagnosticStop.wait(.2):
+            try:
+                self._flush_diagnostics()
+            except Exception:
+                # Diagnostic disk I/O must never stop key or speech processing.
+                pass
 
     def _spoke(self, speechSequence, **kwargs):
         if not self._protected_focus() and isinstance(speechSequence, list):
@@ -1046,6 +1199,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if not self._controlSpeech and not self._bridgeSpeech:
                 self._lastNaturalSpeech = self._lastSpeech
                 self._naturalSpeechFocus = native_focus_identity()
+                # Attribute a natural speech event to at most one recent
+                # route. This is a correlation, not proof of key delivery.
+                with self._requestLock:
+                    latest = self._externalKeys[-1] if self._externalKeys else None
+                    self._naturalSpeechOwner = (latest['id'] if latest
+                        and latest['id'] not in self._observedExternalKeys
+                        and 0 <= self._lastSpeech-latest['started'] <= 2.0
+                        and (not latest.get('keyChannel') or self._latestKeyId == latest['id'])
+                        else None)
             self._speechText = ' '.join(part for part in speechSequence if isinstance(part, str))[:2048]
             if not self._controlSpeech:
                 self._lastContent = self._speechText
@@ -1065,8 +1227,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 synth.saveSettings()
                 with open(marker, 'w', encoding='utf-8') as stream:
                     stream.write(voices[0][0])
-        ui.message('NVDA đã khởi động. Khi tự tắt TalkBack, bạn có thể vuốt một ngón để điều hướng, '
-                   'chạm hai lần để Enter. Nhấn Quay lại để mở menu điều khiển.')
+        ui.message('NVDA đã khởi động.')
         self._heartbeat()
         self._commands()
         self._keyThread = threading.Thread(target=self._key_loop, name='WinlatorKeys', daemon=True)
@@ -1132,8 +1293,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._trace(kind, json.dumps(context, ensure_ascii=False))
 
     def _remember_external_key(self, request):
-        self._externalKeys.append(dict(id=request['id'], started=time.monotonic(),
-                                      shortcut=request.get('text', ''), focus=native_focus_identity()))
+        focus = native_focus_identity()
+        sample = None
+        try:
+            if not self._protected_focus():
+                sample = game_list_sample(focus, budget_ms=100)
+        except Exception as error:
+            self._trace_error('feedback.baseline.error', error, trigger=request['id'])
+        with self._requestLock:
+            self._externalKeys.append(dict(id=request['id'], started=time.monotonic(),
+                                          shortcut=request.get('text', ''), focus=focus, gameSample=sample,
+                                          keyChannel=bool(request.get('_keyChannel'))))
+        if sample is not None:
+            self._trace('feedback.baseline', 'trigger=' + request['id'] + '; count=' + str(sample['count'])
+                        + '; selected=' + str(sample['item'][0] if sample['item'] else -1)
+                        + '; labels=' + str(len(sample['labels'])))
 
     def _control_message(self, text):
         self._controlSpeech += 1
@@ -1156,8 +1330,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._write('winlator-key-reply.json' if request.get('_keyChannel') else 'winlator-reply.json', reply)
         self._trace('reply', 'id=' + request.get('id','') + '; ok=' + str(bool(ok)) + '; effect=' + effect + '; processingMs=' + str(elapsed))
         phase = 'route acknowledgement; X outcome logged separately' if effect == 'external' else 'after ' + request.get('action','')
-        self._trace_context(phase, windows=True)
-        self._flush_diagnostics(True)
+        if request.get('_keyChannel'):
+            # Do not enumerate windows or wait for disk diagnostics on the key path.
+            self._trace('context', phase + '; id=' + request.get('id', ''))
+        else:
+            self._trace_context(phase, windows=False)
         if text is not None:
             wx.CallLater(3000, self._erase_reply, reply['id'])
 
@@ -1173,23 +1350,169 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _write(self, name, value):
         path = os.path.join(self._config, name)
-        with self._writeLock:
+        lock = self._diagnosticWriteLock if name == 'winlator-diagnostics.json' else self._writeLock
+        with lock:
             try:
                 with open(path + '.tmp', 'w', encoding='utf-8') as stream:
                     json.dump(value, stream, ensure_ascii=False)
                 os.replace(path + '.tmp', path)
-            except OSError as error:
+                return True
+            except OSError:
                 # Do not include exception text: file paths can contain private user content.
-                pass
+                return False
 
-    def _external_feedback(self, trigger, serial):
-        if self._closed or serial != self._feedbackSerial:
+    def _game_observation_current(self, key, serial):
+        if self._closed or serial != self._feedbackSerial or native_focus_identity() != key['focus']:
+            return False
+        with self._requestLock:
+            return bool(self._externalKeys and self._externalKeys[-1]['id'] == key['id']
+                        and (not key.get('keyChannel') or self._latestKeyId == key['id']))
+
+    def _schedule_game_observation(self, key, serial, attempt, saw_reset, delay):
+        token = (key, serial, attempt, saw_reset)
+        self._gameObservation = token
+        wx.CallLater(delay, self._run_game_observation, token)
+
+    def _run_game_observation(self, token):
+        if getattr(self, '_gameObservation', None) is not token:
+            return
+        self._gameObservation = None
+        self._game_list_feedback(*token)
+
+    def _game_event(self, obj):
+        token = getattr(self, '_gameObservation', None)
+        if token is None:
+            return
+        key, serial, attempt, saw_reset = token
+        if not self._game_observation_current(key, serial):
+            self._gameObservation = None
+            return
+        try:
+            handle = int(getattr(obj, 'windowHandle', 0) or 0)
+        except Exception:
+            return  # Event hint is optional; timer remains authoritative.
+        if handle not in (key['focus'][0], key['focus'][2]):
+            return
+        now = time.monotonic()
+        if now-key.get('_eventWakeAt', 0) < .03 or key.get('_eventWakes', 0) >= 8:
+            return
+        key['_eventWakeAt'] = now
+        key['_eventWakes'] = key.get('_eventWakes', 0)+1
+        wx.CallAfter(self._run_game_observation, token)
+
+    def event_valueChange(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_nameChange(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_selection(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_selectionAdd(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_selectionRemove(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def _game_list_feedback(self, key, serial, attempt=0, saw_reset=False):
+        trigger = key['id']
+        if not self._game_observation_current(key, serial):
+            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed')
+            return
+        if self._protected_focus():
+            return
+        max_attempts = 50
+        poll_ms = 50
+        try:
+            sample = game_list_sample(key['focus'])
+            if not self._game_observation_current(key, serial):
+                return
+            # The natural speech may arrive before or during observation.
+            # Do not cancel it. Role-only announcements are not content.
+            if (self._lastNaturalSpeech > key['started'] and self._naturalSpeechFocus == key['focus']
+                    and self._lastSpeech == self._lastNaturalSpeech):
+                natural = self._speechText.strip(' .。').casefold()
+                title = (sample['title'] if sample else key['gameSample']['title']).strip(' .。').casefold()
+                if title and natural.startswith(title):
+                    natural = natural[len(title):].strip(' .。')
+                if natural and natural not in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
+                    self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-natural-content')
+                    return
+            if sample is None:
+                if attempt < max_attempts:
+                    self._schedule_game_observation(key, serial, attempt + 1, True, poll_ms)
+                    if attempt == 0:
+                        self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-sample-updating')
+                else:
+                    self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-sample-unavailable')
+                return
+            text = game_content_change(key['gameSample'], sample)
+            if not text and saw_reset and sample['item'] is not None:
+                # The list temporarily cleared or refreshed after the key, then
+                # repopulated with the same text (e.g. re-reading coordinates).
+                text = game_content_change(dict(key['gameSample'], item=None), sample)
+            if text:
+                self._bridgeSpeech += 1
+                try:
+                    ui.message(text)  # append; never cancel game speech
+                finally:
+                    self._bridgeSpeech -= 1
+                self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt)
+                            + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
+            elif attempt < max_attempts:
+                next_reset = saw_reset or (sample['count'] == 0 and key['gameSample']['count'] > 0)
+                self._schedule_game_observation(key, serial, attempt + 1, next_reset, poll_ms)
+                if attempt == 0:
+                    self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
+            else:
+                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-content-unchanged')
+        except Exception as error:
+            self._trace_error('feedback.error', error, trigger=trigger)
+
+    def _external_feedback(self, trigger, serial, require_key=False):
+        if self._closed:
+            return
+        if serial != self._feedbackSerial:
+            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-observation')
             return
         started = time.monotonic()
-        key = next((entry for entry in reversed(tuple(self._externalKeys)) if entry['id'] == trigger), None)
+        with self._requestLock:
+            key = next((entry for entry in reversed(self._externalKeys) if entry['id'] == trigger), None)
+            if require_key and trigger and not key:
+                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=unknown-key')
+                return
+            if key:
+                if trigger in self._observedExternalKeys:
+                    self._trace('feedback.duplicate', 'trigger=' + trigger)
+                    return
+                if (self._externalKeys[-1]['id'] != trigger
+                        or (key.get('keyChannel') and self._latestKeyId != trigger)):
+                    self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-key')
+                    return
+                self._observedExternalKeys.append(trigger)
         natural_start = key['started'] if key else started
         try:
+            # For the game's list/speech surface compare actual before/after
+            # content, including custom keys. Do not synthesize a focus read.
+            if key and key.get('gameSample') is not None:
+                self._game_list_feedback(key, serial)
+                return
+            edit_action = shortcut_action(key['shortcut']) if key else None
+            if key and edit_action is None:
+                self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=custom-key-natural-only')
+                return
             snapshot = native_window_snapshot()
+            # WTWindow often exposes a speech surface, not a reliable new
+            # selection. Preserve natural speech instead of reading stale rows.
+            if key and snapshot.get('kind') == 'WTWindow' and not snapshot['dialog']:
+                self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=game-no-safe-baseline')
+                return
             signature = (snapshot['hwnd'], native_window_text(snapshot)) if snapshot['dialog'] else None
             announced = False
             if signature and signature != self._lastDialog:
@@ -1213,25 +1536,74 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._announce_feedback(content + ('. ' + focused if focused else ''))
                 announced = True
             self._lastDialog = signature
-            if not announced and not control_action('focus'):
-                if self._lastNaturalSpeech > natural_start and self._naturalSpeechFocus == native_focus_identity():
+            if not announced:
+                if (key and self._naturalSpeechOwner == trigger
+                        and self._lastNaturalSpeech > natural_start
+                        and self._naturalSpeechFocus == native_focus_identity()):
+                    self._naturalSpeechOwner = None
                     self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=natural-speech-for-current-focus')
                     self._trace_context('natural speech after X; trigger=' + trigger)
                     return
-                edit_action = shortcut_action(key['shortcut']) if key else None
+                # Bridge-generated reads cannot count as natural speech.
+                self._bridgeSpeech += 1
+                try:
+                    control_read = control_action('focus')
+                finally:
+                    self._bridgeSpeech -= 1
+                if control_read:
+                    self._trace('feedback.observed', 'trigger=' + trigger + '; source=nvda-control')
+                    return
+                if edit_action in ('tab', 'shift_tab') and snapshot['hwnd']:
+                    root_hwnd, _pid, focus_hwnd = native_focus_identity()
+                    same_focus = bool(key and key.get('focus') == (root_hwnd, _pid, focus_hwnd))
+                    # Never apply Tab fallback to a replacement window or to
+                    # an observation superseded by a newer routed key.
+                    with self._requestLock:
+                        latest = bool(key and self._externalKeys and self._externalKeys[-1]['id'] == trigger
+                                      and (not key.get('keyChannel') or self._latestKeyId == trigger))
+                    if (latest and key.get('focus', ())[:2] == (root_hwnd, _pid)
+                            and root_hwnd == snapshot['hwnd'] and (focus_hwnd in (0, root_hwnd) or same_focus)):
+                        targets = native_tab_targets(root_hwnd)
+                        if targets:
+                            current_idx = next((i for i, c in enumerate(targets) if c['hwnd'] == focus_hwnd), -1)
+                            should_cycle = focus_hwnd in (0, root_hwnd)
+                            if not should_cycle and len(targets) >= 2 and current_idx >= 0:
+                                cur = targets[current_idx]
+                                is_multiline_edit = cur['role'] == 'EDITABLETEXT' and bool(USER32.GetWindowLongW(focus_hwnd, -16) & 0x4)
+                                should_cycle = not is_multiline_edit
+                            if should_cycle:
+                                if current_idx < 0:
+                                    next_target = targets[-1] if edit_action == 'shift_tab' else targets[0]
+                                else:
+                                    step = -1 if edit_action == 'shift_tab' else 1
+                                    next_target = targets[(current_idx + step) % len(targets)]
+                                focused = focus_native_control(next_target['hwnd'], root_hwnd, lambda details: self._trace('accessibility.tab_fallback.detail', json.dumps(details)))
+                                self._trace('accessibility.tab_fallback', 'action=' + edit_action + '; target=' + str(next_target['hwnd']) + '; role=' + next_target['role'] + '; focused=' + str(focused))
+                                if focused:
+                                    self._unchangedFocus = None; self._unchangedCount = 0
+                                    self._lastRootSnapshot = None
                 text = native_focus_text(edit_action)
                 focus = api.getFocusObject()
                 if not text and focus and focus.role in (controlTypes.Role.PANE, controlTypes.Role.WINDOW, controlTypes.Role.UNKNOWN):
-                    signature = (snapshot['hwnd'], getattr(focus, 'windowHandle', None), recover_legacy_text(focus.name or ''))
-                    self._unchangedCount = self._unchangedCount+1 if signature == self._unchangedFocus else 1
-                    self._unchangedFocus = signature
-                    if self._unchangedCount == 3:
-                        ui.message('Chưa đọc được các thành phần bên trong cửa sổ. Dùng Duyệt thành phần trong phần Đọc màn hình.')
-                        self._trace('accessibility.unresolved', 'Repeated root-only feedback; actual UI change unknown')
-                    elif self._unchangedCount < 3:
-                        if text:
-                            self._announce_feedback(text)
-                        else:
+                    root_text = native_window_text(snapshot, include_buttons=True)
+                    root_sig = (snapshot['hwnd'], root_text)
+                    if root_text and root_sig != self._lastRootSnapshot:
+                        self._lastRootSnapshot = root_sig
+                        self._unchangedFocus = None; self._unchangedCount = 0
+                        self._announce_feedback(root_text)
+                    else:
+                        signature = (snapshot['hwnd'], getattr(focus, 'windowHandle', None), recover_legacy_text(focus.name or ''))
+                        self._unchangedCount = self._unchangedCount+1 if signature == self._unchangedFocus else 1
+                        self._unchangedFocus = signature
+                        if self._unchangedCount == 3:
+                            inv = native_inventory(snapshot['hwnd'])
+                            has_edit = any(c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled'] for c in inv['controls'])
+                            if has_edit:
+                                ui.message('Có ô nhập liệu trong cửa sổ. Dùng phím Tab hoặc Duyệt thành phần trong phần Đọc màn hình.')
+                            else:
+                                ui.message('Chưa đọc được các thành phần bên trong cửa sổ. Dùng Duyệt thành phần trong phần Đọc màn hình.')
+                            self._trace('accessibility.unresolved', 'Repeated root-only feedback; actual UI change unknown; hasEdit=' + str(has_edit))
+                        elif self._unchangedCount < 3:
                             self._bridgeSpeech += 1
                             try: self._focus(edit_action)
                             finally: self._bridgeSpeech -= 1
@@ -1252,6 +1624,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._closed:
             return
         try:
+            if request.get('_wfmRoot') and USER32.GetForegroundWindow() != request['_wfmRoot']:
+                self._reply(request, True, effect)
+                return
             # Let normal NVDA speech finish. Fill in missing Wine focus/selection events only.
             text = native_focus_text()
             if direct and text:
@@ -1263,6 +1638,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 speech.cancelSpeech(); ui.message(text)
             elif self._lastSpeech <= started:
                 self._focus()
+            self._trace('feedback.observed', 'trigger=' + request['id'] + '; source=native-focus; elapsedMs='
+                        + str(round((time.monotonic()-started)*1000)))
             self._reply(request, True, effect)
         except Exception:
             self._reply(request, False)
@@ -1309,7 +1686,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._trace('operation.submitted', 'id=' + request['id'] + '; token=' + str(token) + '; action=' + action)
         # A submitted operation is not a completed operation. Android can now reject new WFM keys as busy.
         self._reply(request, True, 'pending')
-        wx.CallLater(100, self._wfm_poll, pending)
+        wx.CallLater(30, self._wfm_poll, pending)
         return True
 
     def _wfm_poll(self, pending):
@@ -1348,7 +1725,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace('operation.progress', 'id=' + pending['request']['id'] + '; state=' + (parts[1] if len(parts)==3 and parts[0]==str(pending['token']) else 'submitted'))
             if USER32.GetForegroundWindow() == pending['root']:
                 self._control_message('Đang xử lý thao tác. Hãy chờ.')
-        wx.CallLater(100, self._wfm_poll, pending)
+        wx.CallLater(50 if age < 1 else 100, self._wfm_poll, pending)
 
     def _collect_launches(self, root=None):
         root = root or wfm_root()
@@ -1559,6 +1936,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _execute(self, request):
         action = request['action']
+        # A newer explicit command supersedes a delayed automatic observation.
+        if action != 'external_feedback':
+            self._feedbackSerial += 1
         if action == 'close_window':
             self._close_window(request); return
         if action in ('inspect_controls', 'object_next', 'object_previous', 'object_activate'):
@@ -1587,7 +1967,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
             serial = self._feedbackSerial
             self._reply(request, True, 'scheduled')
-            wx.CallLater(40, self._external_feedback, trigger, serial)
+            wx.CallAfter(self._external_feedback, trigger, serial, True)
             return
         if action == 'window':
             snapshot = native_window_snapshot()
@@ -1641,9 +2021,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 raise RuntimeError('Fallback voice is unavailable')
         elif action == 'focus':
             speech.cancelSpeech(); self._focus()
-        elif action == 'text':
-            if not wfm_text(request.get('text', '')):
-                send_text(request.get('text', ''))
+        elif action in ('text', 'text_enter'):
+            payload = request.get('text', '')
+            if not wfm_text(payload):
+                auto_focused = False
+                root_hwnd, _pid, focus_hwnd = native_focus_identity()
+                if root_hwnd and focus_hwnd in (0, root_hwnd):
+                    edits = [c for c in native_inventory(root_hwnd)['controls'] if c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled']]
+                    if len(edits) == 1:
+                        auto_focused = focus_native_control(edits[0]['hwnd'], root_hwnd, lambda details: self._trace('accessibility.autofocus.detail', json.dumps(details)))
+                        self._trace('accessibility.autofocus', 'reason=text-on-root; target=' + str(edits[0]['hwnd']) + '; focused=' + str(auto_focused))
+                if payload:
+                    send_text(payload)
+                if action == 'text_enter':
+                    keyboardHandler.KeyboardInputGesture.fromName('enter').send()
+                elif auto_focused:
+                    wx.CallLater(120, self._focus)
+            elif action == 'text_enter':
+                keyboardHandler.KeyboardInputGesture.fromName('enter').send()
         elif action in KEYS:
             started = time.monotonic()
             root = wfm_root() if action in WFM_ACTIONS else None
@@ -1658,7 +2053,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         self._reply(request,True,'external'); return
                     raise RuntimeError('File manager did not handle the action')
                 effect = {1: 'handled', 2: 'changed', 3: 'boundary'}[result]
-                self._feedbackTimer = wx.CallLater(100, self._feedback, request, started, effect, True)
+                request['_wfmRoot'] = root
+                self._feedbackTimer = wx.CallLater(1 if effect in ('changed', 'boundary') else 100,
+                                                    self._feedback, request, started, effect, True)
                 return
             if external and action not in ('window','read_all'):
                 self._reply(request,True,'external'); return
@@ -1797,8 +2194,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if request is not None:
                     request['_keyChannel'] = True
                     self._reply(request, False, 'rejected')
-            self._flush_diagnostics()
-            self._keyStop.wait(.025)
+            self._keyStop.wait(.010)
 
     def _execute_key_on_gui(self, request):
         if self._closed:
@@ -1814,7 +2210,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not -5 < time.time()-request['created'] < 3:
             self._reply(request, False, 'expired'); return
         try:
-            self._trace_context('before native shortcut', windows=True)
+            self._trace('context', 'before native shortcut; id=' + request['id'])
             self._execute(request)
         except Exception as error:
             self._trace_error('key.error', error, id=request['id'])
@@ -1834,8 +2230,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace_error('command.error', error)
             if request is not None:
                 self._reply(request, False)
-        self._flush_diagnostics()
-        self._commandTimer = wx.CallLater(40, self._commands)
+        self._commandTimer = wx.CallLater(15, self._commands)
 
     def _heartbeat(self):
         try:
@@ -1847,18 +2242,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._closed:
             return
         self._trace_context('heartbeat')
-        self._flush_diagnostics()
         synth = synthDriverHandler.getSynth()
+        edit_prompt = None
+        try:
+            edit_prompt = active_editable_prompt()
+        except Exception:
+            edit_prompt = None
         state = {'version': 1, 'pid': os.getpid(), 'heartbeat': int(time.time()), 'state': 'ready',
                  'synth': synth.name if synth else 'silence', 'commandProtocol': 1, 'keyProtocol': 1, 'session': self._session}
+        if edit_prompt:
+            state['editPrompt'] = edit_prompt
         self._write('winlator-status.json', state)
-        self._timer = wx.CallLater(3000, self._heartbeat)
+        self._timer = wx.CallLater(1500, self._heartbeat)
 
     def terminate(self):
         self._closed = True
         for key in list(self._launchWatch):
             self._finish_launch_watch(key, 'nvda-stopped')
         self._keyStop.set()
+        self._diagnosticStop.set()
+        self._diagnosticThread.join(timeout=1)
         if hasattr(self, "_keyThread"):
             self._keyThread.join(timeout=1)
         self._touchMenu.close()

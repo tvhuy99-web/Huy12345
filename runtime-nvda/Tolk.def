@@ -1,0 +1,14 @@
+EXPORTS
+    Tolk_Load
+    Tolk_IsLoaded
+    Tolk_Unload
+    Tolk_TrySAPI
+    Tolk_PreferSAPI
+    Tolk_DetectScreenReader
+    Tolk_HasSpeech
+    Tolk_HasBraille
+    Tolk_Output
+    Tolk_Speak
+    Tolk_Braille
+    Tolk_IsSpeaking
+    Tolk_Silence

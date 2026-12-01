@@ -1,0 +1,5 @@
+EXPORTS
+    InitTTS
+    Speak
+    GetSpeakState
+    StopSpeak

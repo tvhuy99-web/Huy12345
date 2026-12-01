@@ -147,6 +147,16 @@
         <item>Português</item>
         <item>Русский</item>
         <item>Tiếng Việt</item>
+        <item>中文 (简体)</item>
+    </string-array>
+    <string-array name="wine_locale_entries">
+        <item>@string/default_no_override</item>
+        <item>中文 (简体 / GBK CP936)</item>
+        <item>中文 (繁體 / Big5 CP950)</item>
+        <item>日本語 (Shift-JIS CP932)</item>
+        <item>한국어 (CP949)</item>
+        <item>English (en_US / CP1252)</item>
+        <item>Русский (ru_RU / CP1251)</item>
     </string-array>
     <string-array name="third_party_credits">
         <item>@string/credit_glibc</item>
@@ -297,5 +307,10 @@
         <item>Helicopter</item>
         <item>Applause</item>
         <item>Gunshot</item>
+    </string-array>
+    <string-array name="screen_orientation_entries">
+        <item>Portrait</item>
+        <item>Landscape</item>
+        <item>Auto</item>
     </string-array>
 </resources>

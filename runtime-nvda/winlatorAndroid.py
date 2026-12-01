@@ -72,7 +72,17 @@ class SynthDriver(synthDriverHandler.SynthDriver):
         self._closed = threading.Event()
         self._out = queue.Queue(maxsize=32)
         self._connected = False
+        self._wakeRead = self._wakeWrite = None
         self._connection = self._connect()
+        try:
+            self._wakeRead, self._wakeWrite = socket.socketpair()
+            self._wakeRead.setblocking(False)
+            self._wakeWrite.setblocking(False)
+        except (OSError, AttributeError):
+            for sock in (self._wakeRead, self._wakeWrite):
+                if sock is not None:
+                    sock.close()
+            self._wakeRead = self._wakeWrite = None
         self._connected = True
         self._thread = threading.Thread(target=self._run, name='WinlatorAndroidSpeech', daemon=True)
         self._thread.start()
@@ -81,6 +91,7 @@ class SynthDriver(synthDriverHandler.SynthDriver):
         data = endpoint()
         connection = socket.create_connection(('127.0.0.1', data['port']), timeout=2)
         try:
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             send(connection, {'type': 'hello', 'version': 1, 'token': data['token']})
             reply = receive(connection)
             if reply.get('type') != 'ready' or reply.get('version') != 1:
@@ -131,7 +142,16 @@ class SynthDriver(synthDriverHandler.SynthDriver):
                 if time.monotonic()-ping > 5:
                     send(self._connection, {'type': 'ping'})
                     ping = time.monotonic()
-                if select.select([self._connection], [], [], .02)[0]:
+                sockets = [self._connection]
+                if self._wakeRead is not None:
+                    sockets.append(self._wakeRead)
+                readable = select.select(sockets, [], [], .5 if self._wakeRead is not None else .02)[0]
+                if self._wakeRead in readable:
+                    try:
+                        self._wakeRead.recv(4096)
+                    except BlockingIOError:
+                        pass
+                if self._connection in readable:
                     message = receive(self._connection)
                     if message.get('epoch') == self._epoch:
                         if message.get('type') == 'index':
@@ -163,6 +183,11 @@ class SynthDriver(synthDriverHandler.SynthDriver):
             message['epoch'] = self._epoch
             try:
                 self._out.put_nowait(message)
+                if self._wakeWrite is not None:
+                    try:
+                        self._wakeWrite.send(b'1')
+                    except OSError:
+                        pass  # The wake buffer may already contain a notification.
             except queue.Full:
                 self.cancel()
                 self._notify('done', epoch=self._epoch)
@@ -231,5 +256,13 @@ class SynthDriver(synthDriverHandler.SynthDriver):
             except OSError:
                 pass
             connection.close()
-        self._thread.join(timeout=.3)
+        if self._wakeWrite is not None:
+            try:
+                self._wakeWrite.send(b'1')
+            except OSError:
+                pass
+        self._thread.join(timeout=.7)
+        for sock in (self._wakeRead, self._wakeWrite):
+            if sock is not None:
+                sock.close()
         super().terminate()

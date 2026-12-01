@@ -16,16 +16,27 @@ import traceback
 import sys
 import tempfile
 
+# Fail on malformed test or runtime Python before launching Wine or NVDA.
+# compile() validates the full module without importing Windows-only code.
+for script in sorted(Path(__file__).parent.glob('*.py')):
+    compile(script.read_bytes(), str(script), 'exec')
+print('PASS: all runtime-nvda Python sources compile', flush=True)
+
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
-namespace = dict(time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text'}]
+namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'game_content_change', 'game_list_sample'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
 class DiagnosticTests(unittest.TestCase):
+    def setUp(self):
+        old=namespace['game_list_sample']
+        self.addCleanup(lambda:namespace.__setitem__('game_list_sample',old))
+        namespace['game_list_sample']=lambda identity, **kwargs:None
+
     def subject(self):
         obj = namespace['Trace']()
         obj._diagnosticEvents = deque(); obj._diagnosticCharacters = 0
@@ -35,6 +46,8 @@ class DiagnosticTests(unittest.TestCase):
         obj._key_cancelled=lambda request: False;obj._clean_key_cancellations=lambda: None
         obj._session = 'a'*32; obj._controlSpeech = 0; obj._speechText = ''; obj._lastContent = ''
         obj._bridgeSpeech=0;obj._lastNaturalSpeech=0;obj._naturalSpeechFocus=None;obj._externalKeys=deque(maxlen=128)
+        obj._naturalSpeechOwner=None;obj._observedExternalKeys=deque(maxlen=128)
+        obj._lastSpeech=0
         obj._lastDialog=None;obj._feedbackSerial=0;obj._unchangedCount=0;obj._unchangedFocus=None;obj._launchWatch={}
         obj._protected_focus = lambda: False
         obj.saved = []
@@ -67,6 +80,34 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(frame['events'][0]['seq'], 1)
         count = len(obj.saved); obj._flush_diagnostics(True); self.assertEqual(count, len(obj.saved))
         self.assertLess(len(json.dumps(frame).encode()), 262144)
+
+    def test_diagnostic_disk_writer_does_not_hold_ring_lock(self):
+        obj=self.subject()
+        obj._trace('command','id=first')
+        entered=threading.Event();release=threading.Event();recorded=threading.Event()
+        def slow_write(name,data):
+            entered.set()
+            release.wait(2)
+            obj.saved.append((name,data))
+        obj._write=slow_write
+        writer=threading.Thread(target=obj._flush_diagnostics,args=(True,))
+        writer.start()
+        producer=threading.Thread(target=lambda:(obj._trace('reply','id=second'),recorded.set()))
+        try:
+            self.assertTrue(entered.wait(1))
+            producer.start()
+            self.assertTrue(recorded.wait(1),'Disk writer blocks key diagnostics')
+        finally:
+            release.set();writer.join(2)
+            if producer.ident is not None:producer.join(2)
+        self.assertTrue(obj._diagnosticDirty)
+        self.assertEqual(len(obj.saved[0][1]['events']),1)
+
+    def test_diagnostic_write_failure_keeps_pending_journal(self):
+        obj=self.subject();obj._trace('command','id=retry')
+        obj._write=lambda *args:False
+        obj._flush_diagnostics(True)
+        self.assertTrue(obj._diagnosticDirty)
 
     def test_reply_logs_correlation_and_context_without_copying_clipboard_payload(self):
         obj = self.subject(); obj._trace_context = lambda *a, **kw: obj._trace('context', a[0])
@@ -287,8 +328,8 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_external_feedback_does_not_interrupt_natural_line_speech_for_the_same_focus(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None
-        obj._externalKeys.append(dict(id='line-down',started=time.monotonic()-1,shortcut='down'))
-        obj._lastNaturalSpeech=time.monotonic();obj._naturalSpeechFocus=(77,123,88)
+        obj._remember_external_key(dict(id='line-down',text='down'))
+        obj._spoke(['FIRST LINE'])
         namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
         namespace['control_action']=lambda action:False
         namespace['native_focus_text']=lambda *args:(_ for _ in ()).throw(AssertionError('Natural speech must not trigger a second document read'))
@@ -297,8 +338,8 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_external_feedback_still_reads_when_natural_speech_belongs_to_another_focus(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None
-        obj._externalKeys.append(dict(id='new-focus',started=time.monotonic()-1,shortcut='down'))
-        obj._lastNaturalSpeech=time.monotonic();obj._naturalSpeechFocus=(77,123,99)
+        obj._remember_external_key(dict(id='new-focus',text='down'))
+        obj._spoke(['OTHER LINE']);obj._naturalSpeechFocus=(77,123,99)
         namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
         namespace['control_action']=lambda action:False
         namespace['native_focus_text']=lambda action:'SECOND LINE'
@@ -368,6 +409,424 @@ class DiagnosticTests(unittest.TestCase):
                 exec('check()',dict(__name__='globalPlugins.winlatorStartup',check=scope['check']))
             self.assertEqual(Path(folder,'winlator-test-injection-attempts').read_text(),'1\n')
 
+    def test_control_family_normalizes_richedit_and_easylanguage_label(self):
+        cf = namespace['control_family']
+        self.assertEqual(cf('RichEdit20A'), 'edit')
+        self.assertEqual(cf('RichEdit20W'), 'edit')
+        self.assertEqual(cf('RICHEDIT50W'), 'edit')
+        self.assertEqual(cf('_EL_Label'), 'static')
+        self.assertEqual(cf('WindowsForms10.EDIT.app.0.141b42a'), 'edit')
+        self.assertEqual(cf('ListBox'), 'listbox')
+
+
+    def test_tab_fallback_focuses_richedit_when_raw_window_keeps_focus_on_root(self):
+        obj = self.subject(); obj._trace_context = lambda *a, **kw: None
+        obj._externalKeys.append(dict(id='tab-1', started=time.monotonic()-1, shortcut='tab', focus=(66014, 468, 66014)))
+        focused_targets = []
+        old_nfi = namespace['native_focus_identity']
+        old_inv = namespace.get('native_inventory')
+        old_fnc = namespace.get('focus_native_control')
+        old_sa = namespace['shortcut_action']
+        try:
+            namespace['shortcut_action'] = lambda text: 'shift_tab' if text == 'shift+tab' else text
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66014)
+            namespace['native_window_snapshot'] = lambda: dict(hwnd=66014, dialog=False, controls=[])
+            namespace['control_action'] = lambda action: False
+            namespace['native_inventory'] = lambda root: dict(hwnd=root, controls=[
+                dict(hwnd=66028, kind='_EL_Label', role='STATICTEXT', text=',欢迎您的到来', visible=True, enabled=True, tabstop=False),
+                dict(hwnd=66040, kind='RichEdit20A', role='EDITABLETEXT', text='', visible=True, enabled=True, tabstop=True),
+                dict(hwnd=66030, kind='Button', role='BUTTON', text='按钮', visible=True, enabled=True, tabstop=True),
+            ])
+            namespace['focus_native_control'] = lambda target, root, report=None: (focused_targets.append((target, root)) or True)
+            namespace['native_focus_text'] = lambda action=None: 'Trống. Ô nhập liệu.'
+            namespace['api'] = types.SimpleNamespace(getFocusObject=lambda: None)
+            spoken = []; namespace['ui'] = types.SimpleNamespace(message=spoken.append)
+            namespace['speech'] = types.SimpleNamespace(cancelSpeech=lambda: None)
+            obj._external_feedback('tab-1', 0)
+            self.assertEqual(focused_targets, [(66040, 66014)])
+            self.assertEqual(spoken, ['Trống. Ô nhập liệu.'])
+            self.assertTrue(any(e['kind'] == 'accessibility.tab_fallback' and 'target=66040' in e['details'] for e in obj._diagnosticEvents))
+        finally:
+            namespace['native_focus_identity'] = old_nfi
+            namespace['native_inventory'] = old_inv
+            namespace['focus_native_control'] = old_fnc
+            namespace['shortcut_action'] = old_sa
+
+    def test_tab_fallback_cycles_from_edit_to_button_when_app_ignores_tab(self):
+        obj = self.subject(); obj._trace_context = lambda *a, **kw: None
+        obj._externalKeys.append(dict(id='tab-2', started=time.monotonic()-1, shortcut='tab', focus=(66014, 468, 66040)))
+        focused_targets = []
+        old_nfi = namespace['native_focus_identity']
+        old_inv = namespace.get('native_inventory')
+        old_fnc = namespace.get('focus_native_control')
+        old_sa = namespace['shortcut_action']
+        old_u32 = namespace.get('USER32')
+        try:
+            namespace['shortcut_action'] = lambda text: 'shift_tab' if text == 'shift+tab' else text
+            namespace['USER32'] = types.SimpleNamespace(GetWindowLongW=lambda hwnd, idx: 0x10000)  # single-line edit
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66040)
+            namespace['native_window_snapshot'] = lambda: dict(hwnd=66014, dialog=False, controls=[])
+            namespace['control_action'] = lambda action: False
+            namespace['native_inventory'] = lambda root: dict(hwnd=root, controls=[
+                dict(hwnd=66040, kind='RichEdit20A', role='EDITABLETEXT', text='', visible=True, enabled=True, tabstop=True),
+                dict(hwnd=66030, kind='Button', role='BUTTON', text='按钮', visible=True, enabled=True, tabstop=True),
+            ])
+            namespace['focus_native_control'] = lambda target, root, report=None: (focused_targets.append((target, root)) or True)
+            namespace['native_focus_text'] = lambda action=None: '按钮. Nút.'
+            namespace['api'] = types.SimpleNamespace(getFocusObject=lambda: None)
+            spoken = []; namespace['ui'] = types.SimpleNamespace(message=spoken.append)
+            namespace['speech'] = types.SimpleNamespace(cancelSpeech=lambda: None)
+            obj._external_feedback('tab-2', 0)
+            self.assertEqual(focused_targets, [(66030, 66014)])
+            self.assertEqual(spoken, ['按钮. Nút.'])
+        finally:
+            namespace['native_focus_identity'] = old_nfi
+            namespace['native_inventory'] = old_inv
+            namespace['focus_native_control'] = old_fnc
+            namespace['shortcut_action'] = old_sa
+            namespace['USER32'] = old_u32
+
+
+    def test_active_editable_prompt_detects_focused_edit_ignores_readonly_and_detects_sole_root_richedit(self):
+        old_nfi = namespace['native_focus_identity']
+        old_u32 = namespace.get('USER32')
+        old_inv = namespace.get('native_inventory')
+        try:
+            class U32:
+                def __init__(self, styles, classes):
+                    self.styles = styles; self.classes = classes
+                def IsWindowVisible(self, h): return True
+                def IsWindowEnabled(self, h): return True
+                def GetClassNameW(self, h, buf, n): buf.value = self.classes.get(h, '')
+                def GetWindowLongW(self, h, idx): return self.styles.get(h, 0)
+
+            # 1. Focused normal RichEdit20A
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66040)
+            namespace['USER32'] = U32({66040: 0x10000}, {66040: 'RichEdit20A'})
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=False))
+
+            # 2. Focused password Edit
+            namespace['USER32'] = U32({66040: 0x10020}, {66040: 'Edit'})
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=True))
+
+            # 3. Focused read-only Edit must be ignored
+            namespace['USER32'] = U32({66040: 0x10800}, {66040: 'Edit'})
+            self.assertIsNone(namespace['active_editable_prompt']())
+
+            # 4. Focus stuck on root WTWindow with sole visible enabled RichEdit20A
+            namespace['native_focus_identity'] = lambda: (66014, 468, 66014)
+            namespace['USER32'] = U32({66040: 0x10000}, {66040: 'RichEdit20A'})
+            namespace['native_inventory'] = lambda root: dict(hwnd=root, controls=[
+                dict(hwnd=66028, kind='_EL_Label', role='STATICTEXT', text='hi', visible=True, enabled=True, tabstop=False),
+                dict(hwnd=66040, kind='RichEdit20A', role='EDITABLETEXT', text='', visible=True, enabled=True, tabstop=True),
+            ])
+            self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, password=False))
+        finally:
+            namespace['native_focus_identity'] = old_nfi
+            namespace['USER32'] = old_u32
+            namespace['native_inventory'] = old_inv
+
+
+    def test_old_natural_speech_cannot_silence_the_next_key_and_duplicate_is_ignored(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        obj._remember_external_key(dict(id='first',text='down'))
+        obj._spoke(['FIRST LINE'])
+        obj._remember_external_key(dict(id='second',text='down'))
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
+        namespace['control_action']=lambda action:False
+        namespace['native_focus_text']=lambda action:'SECOND LINE'
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:None)
+        spoken=[];namespace['ui']=types.SimpleNamespace(message=spoken.append)
+        namespace['speech']=types.SimpleNamespace(cancelSpeech=lambda:None)
+        obj._external_feedback('first',0)
+        self.assertEqual(obj._diagnosticEvents[-1]['kind'],'feedback.superseded')
+        obj._external_feedback('second',0)
+        obj._external_feedback('second',0)
+        self.assertEqual(spoken,['SECOND LINE'])
+        self.assertEqual(obj._diagnosticEvents[-1]['kind'],'feedback.duplicate')
+
+    def test_natural_speech_is_owned_by_the_latest_key_only(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        obj._remember_external_key(dict(id='first',text='left'))
+        obj._remember_external_key(dict(id='second',text='left'))
+        obj._spoke(['CURRENT SELECTION'])
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
+        namespace['native_focus_text']=lambda *args:self.fail('Current natural speech should suffice')
+        obj._external_feedback('first',0)
+        obj._external_feedback('second',0)
+        self.assertEqual([e['kind'] for e in obj._diagnosticEvents][-2:],
+                         ['feedback.superseded','feedback.suppressed'])
+        self.assertIsNone(obj._naturalSpeechOwner)
+
+    def test_feedback_for_unknown_or_superseded_route_never_reads_or_moves_focus(self):
+        obj=self.subject();obj._latestKeyId='old'
+        obj._remember_external_key(dict(id='old',text='tab',_keyChannel=True))
+        obj._latestKeyId='new'
+        namespace['native_window_snapshot']=lambda:self.fail('Stale feedback must not query a window')
+        obj._external_feedback('old',0,True)
+        obj._external_feedback('unknown',0,True)
+        self.assertEqual([e['kind'] for e in obj._diagnosticEvents][-2:],
+                         ['feedback.superseded','feedback.unavailable'])
+
+    def test_control_and_bridge_speech_do_not_claim_natural_key_feedback(self):
+        obj=self.subject()
+        obj._remember_external_key(dict(id='key',text='right'))
+        obj._controlSpeech=1;obj._spoke(['CONTROL'])
+        obj._controlSpeech=0;obj._bridgeSpeech=1;obj._spoke(['BRIDGE'])
+        self.assertIsNone(obj._naturalSpeechOwner)
+        self.assertEqual(obj._lastNaturalSpeech,0)
+
+    def test_tab_fallback_never_moves_focus_in_a_replacement_window(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        obj._externalKeys.append(dict(id='old-tab',started=time.monotonic()-1,shortcut='tab',focus=(66,123,66)))
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,dialog=False)
+        namespace['control_action']=lambda action:False
+        old_targets=namespace['native_tab_targets']
+        self.addCleanup(lambda:namespace.__setitem__('native_tab_targets',old_targets))
+        namespace['native_tab_targets']=lambda root:self.fail('Must not enumerate fallback targets in a replacement window')
+        namespace['native_focus_text']=lambda action:'NEW WINDOW'
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:None)
+        spoken=[];namespace['ui']=types.SimpleNamespace(message=spoken.append)
+        namespace['speech']=types.SimpleNamespace(cancelSpeech=lambda:None)
+        obj._external_feedback('old-tab',0)
+        self.assertEqual(spoken,['NEW WINDOW'])
+
+
+    def game_feedback_subject(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        names=('native_window_snapshot','native_focus_text','control_action','api','ui','speech','wx','native_focus_identity','shortcut_action')
+        old={name:namespace.get(name) for name in names}
+        self.addCleanup(lambda:namespace.update(old))
+        spoken=[];cancelled=[];scheduled=[]
+        namespace['control_action']=lambda action:False
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:None)
+        namespace['ui']=types.SimpleNamespace(message=spoken.append)
+        namespace['speech']=types.SimpleNamespace(cancelSpeech=lambda:cancelled.append(True))
+        namespace['wx']=types.SimpleNamespace(CallLater=lambda delay,func,*args:scheduled.append((delay,func,args)))
+        namespace['native_focus_identity']=lambda:(77,123,88)
+        namespace['native_window_snapshot']=lambda:dict(hwnd=77,kind='WTWindow',dialog=False)
+        return obj,spoken,cancelled,scheduled
+
+    def assert_natural_only(self, shortcut, native_action=None, natural=None):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['shortcut_action']=lambda text:native_action
+        namespace['native_focus_text']=lambda *args:self.fail('No synthetic focus read')
+        namespace['control_action']=lambda *args:self.fail('No unsolicited control read')
+        namespace['api']=types.SimpleNamespace(getFocusObject=lambda:self.fail('No stale object fallback'))
+        obj._remember_external_key(dict(id='key',text=shortcut))
+        if natural:obj._spoke([natural])
+        obj._external_feedback('key',0)
+        self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+        self.assertEqual(obj._diagnosticEvents[-1]['kind'],'feedback.passthrough')
+        return obj
+
+    def test_coordinate_custom_key_never_replaces_late_game_speech(self):
+        obj=self.assert_natural_only('z')
+        obj._spoke(['椰林入口 x6 y1 z0'])
+        self.assertEqual(obj._lastContent,'椰林入口 x6 y1 z0')
+
+    def test_custom_key_preserves_immediate_coordinate_speech(self):
+        obj=self.assert_natural_only('z',natural='坐标 x6 y1 z0')
+        self.assertEqual(obj._lastContent,'坐标 x6 y1 z0')
+
+    def test_custom_key_never_queries_window_even_outside_game(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['shortcut_action']=lambda text:None
+        namespace['native_window_snapshot']=lambda:self.fail('Custom key should not query the foreground')
+        obj._remember_external_key(dict(id='z',text='z'))
+        obj._external_feedback('z',0)
+        self.assertIn('custom-key-natural-only',obj._diagnosticEvents[-1]['details'])
+        self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+
+    def test_game_enter_does_not_read_previous_menu_or_force_first_item(self):
+        self.assert_natural_only('enter',native_action='enter')
+
+    def test_game_space_does_not_read_unrelated_item(self):
+        self.assert_natural_only('space',native_action='space')
+
+    def test_game_arrow_does_not_interrupt_natural_speech(self):
+        self.assert_natural_only('down',native_action='down',natural='高大的椰树')
+
+    def test_game_arrow_does_not_read_stale_selection(self):
+        self.assert_natural_only('right',native_action='right')
+
+    def test_game_tab_does_not_move_focus_again(self):
+        self.assert_natural_only('tab',native_action='tab')
+
+    def test_function_key_waits_for_game_speech_without_timer(self):
+        self.assert_natural_only('f2')
+
+    def test_focus_event_delegates_to_nvda_without_an_extra_read(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        old=namespace.get('controlTypes')
+        self.addCleanup(lambda:namespace.__setitem__('controlTypes',old))
+        namespace['controlTypes']=types.SimpleNamespace(State=types.SimpleNamespace(PROTECTED='protected'))
+        called=[]
+        obj.event_gainFocus(types.SimpleNamespace(states=[]),lambda:called.append('native'))
+        self.assertEqual(called,['native'])
+        self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+
+    def test_native_list_never_reads_unselected_caret(self):
+        fn=next(node for node in source.body if isinstance(node,ast.FunctionDef) and node.name=='native_focus_text')
+        constants={node.value for node in ast.walk(fn) if isinstance(node,ast.Constant) and isinstance(node.value,int)}
+        self.assertIn(0x188,constants);self.assertNotIn(0x19F,constants)
+
+    def test_window_switch_confirms_title_without_forced_child_read(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        old=namespace.get('USER32')
+        self.addCleanup(lambda:namespace.__setitem__('USER32',old))
+        namespace['USER32']=types.SimpleNamespace(GetForegroundWindow=lambda:77)
+        obj._reply=lambda *args:None
+        namespace['native_focus_text']=lambda *args:self.fail('No forced child read')
+        obj._window_feedback(dict(id='switch'),77,'Tên cửa sổ')
+        self.assertEqual(spoken,['Tên cửa sổ'])
+        self.assertEqual(scheduled,[])
+
+    def test_no_scheduled_entry_or_game_retry_path_remains(self):
+        names={node.name for node in plugin.body if isinstance(node,ast.FunctionDef)}
+        self.assertFalse(names.intersection({'_observe_entry_focus','_entry_focus_feedback','_game_fallback_text'}))
+        heartbeat=next(node for node in plugin.body if isinstance(node,ast.FunctionDef) and node.name=='_heartbeat')
+        self.assertFalse(any(isinstance(node,ast.Attribute) and node.attr in ('_focus','_external_feedback','_observe_entry_focus') for node in ast.walk(heartbeat)))
+
+    def sample(self, item=(0,'Old item'), labels=None, identity=(77,123,88), count=1):
+        return dict(identity=identity, count=count, item=item,
+                    labels={91:'长生界6.02'} if labels is None else labels, title='长生界')
+
+    def game_change_subject(self, before, after, key='z'):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        namespace['game_list_sample']=lambda identity, **kwargs:before
+        obj._remember_external_key(dict(id='game-key',text=key))
+        namespace['game_list_sample']=lambda identity, **kwargs:after
+        return obj,spoken,cancelled,scheduled
+
+    def test_selected_game_item_changed_reads_new_content_without_cancel(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),self.sample((1,'读取游戏'),count=2),'down')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['读取游戏'])
+        self.assertEqual((cancelled,scheduled),([],[]))
+
+    def test_z_can_read_changed_unselected_single_row_without_calling_it_first_item(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample((-1,'Old location')),self.sample((-1,'坐标 x6 y1 z0')))
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['坐标 x6 y1 z0'])
+        self.assertEqual(cancelled,[])
+
+    def test_z_can_read_one_changed_static_label_not_title(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(
+            self.sample(None,{91:'长生界6.02',92:'old'}),self.sample(None,{91:'长生界6.02',92:'坐标 x6 y1 z0'}))
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['坐标 x6 y1 z0'])
+        self.assertEqual(cancelled,[])
+
+    def test_no_changed_content_means_no_old_menu_or_title_and_bounded_wait(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'enter')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
+        steps=0
+        while scheduled:
+            delay,func,args=scheduled.pop()
+            self.assertEqual(delay,50)
+            func(*args)
+            steps+=1
+        self.assertEqual(steps,50)
+        self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+        self.assertIn('game-content-unchanged',obj._diagnosticEvents[-1]['details'])
+
+    def test_transient_unavailable_sample_waits_and_reads_when_list_recovers(self):
+        before=self.sample((0,'Old item'))
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,None,'down')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
+        delay,func,args=scheduled.pop()
+        self.assertEqual(delay,50)
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
+        func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))
+
+    def test_slow_custom_key_waits_beyond_old_cutoff_and_reads_coordinates(self):
+        before=self.sample(None,count=0)
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'z')
+        obj._external_feedback('game-key',0)
+        for _ in range(5):
+            delay,func,args=scheduled.pop()
+            func(*args)
+        self.assertEqual(spoken,[])
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'坐标 x6 y1 z0'),count=1)
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['坐标 x6 y1 z0'],[],[]))
+
+    def test_same_coordinate_after_transient_clear_still_speaks(self):
+        before=self.sample((0,'坐标 x6 y1 z0'),count=1)
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,self.sample(None,count=0),'z')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'坐标 x6 y1 z0'),count=1)
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['坐标 x6 y1 z0'],[],[]))
+
+    def test_late_changed_row_reads_once_without_replaying_key(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+        obj._external_feedback('game-key',0)
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))
+
+    def test_game_change_event_wakes_pending_sample_once_before_timer(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+        obj._external_feedback('game-key',0)
+        delay,func,args=scheduled.pop()
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
+        wakes=[]
+        namespace['wx'].CallAfter=lambda fn,*a:wakes.append((fn,a))
+        called=[]
+        obj.event_valueChange(types.SimpleNamespace(windowHandle=88),lambda:called.append(True))
+        self.assertEqual(called,[True])
+        self.assertEqual(len(wakes),1)
+        wake,wa=wakes.pop();wake(*wa)
+        func(*args)
+        self.assertEqual(spoken,['New item'])
+        self.assertEqual(cancelled,[])
+        self.assertEqual(scheduled,[])
+
+    def test_late_natural_speech_takes_priority_over_changed_row(self):
+        before=self.sample()
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+        obj._external_feedback('game-key',0)
+        obj._spoke(['New item'])
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+
+    def test_generic_role_does_not_prevent_reading_changed_row(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),self.sample((1,'读取游戏'),count=2),'down')
+        obj._spoke(['danh sách'])
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,['读取游戏'])
+
+    def test_game_observation_cannot_survive_new_key_or_changed_focus(self):
+        for change in ('key','focus','serial'):
+            before=self.sample()
+            obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'down')
+            obj._external_feedback('game-key',0)
+            if change=='key':obj._remember_external_key(dict(id='new',text='right'))
+            elif change=='focus':namespace['native_focus_identity']=lambda:(99,123,100)
+            else:obj._feedbackSerial+=1
+            namespace['game_list_sample']=lambda identity, **kwargs:self.fail('Superseded observation must not query list')
+            delay,func,args=scheduled.pop();func(*args)
+            self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
+
+    def test_game_content_change_rejects_banner_empty_and_ambiguous_labels(self):
+        change=namespace['game_content_change']
+        before=self.sample(None,{91:'old',92:'old2'},count=0)
+        self.assertIsNone(change(before,self.sample(None,{91:'长生界6.02',92:'old2'},count=0)))
+        self.assertIsNone(change(before,self.sample(None,{91:'new',92:'new2'},count=0)))
+        self.assertIsNone(change(before,self.sample(None,{93:'new window label'},count=0)))
+        self.assertIsNone(change(None,self.sample()))
+        self.assertIsNone(change(before,self.sample((0,'New'),identity=(99,123,100))))
+        self.assertIsNone(change(before,self.sample((-1,'Danh sách. Chưa chọn mục nào.'))))
 
 if __name__ == '__main__':
     unittest.main()

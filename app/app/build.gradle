@@ -53,6 +53,15 @@ android {
 
     testOptions {
         unitTests.includeAndroidResources = true
+        // CI prefetches the exact instrumented SDKs; Robolectric must not
+        // download a large Android image separately for each test.
+        unitTests.all {
+            def sdkDir = System.getenv('WINLATOR_ROBOLECTRIC_SDK_DIR')
+            if (sdkDir) {
+                systemProperty 'robolectric.dependency.dir', sdkDir
+                systemProperty 'robolectric.offline', 'true'
+            }
+        }
     }
 
     lintOptions {

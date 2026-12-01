@@ -17,13 +17,18 @@ public final class NvdaTouchDispatcher {
     }
     public boolean dispatch(MotionEvent event,boolean available) {
         int action=event.getActionMasked();
-        if(capturing||available)NvdaDiagnosticLog.record("touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; available="+available+"; captured="+capturing);
+        if(capturing||available)NvdaDiagnosticLog.record("touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
         if(action==MotionEvent.ACTION_DOWN) {
             if(capturing)cancel();
             capturing=available&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN);
             maximumFingers=event.getPointerCount();firstLockFingers=lockCalls=0;
         }
-        if(!capturing)return false;
+        if(!capturing) {
+            // A stray added pointer after CANCEL means the contact count was
+            // not final. Discard a pending recovered tap rather than guess.
+            if(action==MotionEvent.ACTION_POINTER_DOWN&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))recognizer.cancel();
+            return false;
+        }
         if(!available) {cancel();return true;}
         maximumFingers=Math.max(maximumFingers,event.getPointerCount());
         if(action==MotionEvent.ACTION_POINTER_DOWN&&event.getPointerCount()>=2) {

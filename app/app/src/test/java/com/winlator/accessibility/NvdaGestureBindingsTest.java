@@ -7,7 +7,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28)
 public class NvdaGestureBindingsTest {
     @Test public void defaultsCoverAllRequestedGesturesAndNewNavigation() {
-        NvdaGestureBindings b=new NvdaGestureBindings("");assertEquals(40,NvdaGestureBindings.gestures().size());
+        NvdaGestureBindings b=new NvdaGestureBindings("");assertEquals(60,NvdaGestureBindings.gestures().size());
         assertEquals("left",b.action("1:left"));assertEquals("right",b.action("1:right"));
         assertEquals("tab",b.action("2:up"));assertEquals("shift_tab",b.action("2:down"));
         assertEquals("none",b.action("4:tap"));assertEquals("menu",b.action("3:tap"));
@@ -37,5 +37,80 @@ public class NvdaGestureBindingsTest {
         assertEquals("control+c",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("copy")).canonical());
         assertEquals("control+shift+s",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("key:Ctrl+Shift+S")).canonical());
         assertNull(NvdaGestureBindings.shortcutFor("window"));
+    }
+    @Test public void strictImportValidatesAndRestoresNewGestures() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("1:hold","menu");
+        b.set("2:double_hold","keyboard");
+        b.set("2:up_right","key:Ctrl+S");
+        b.set("2:pinch_in","close_window");
+        b.set("2:pinch_out","read_all");
+        b.set("2:split_tap","enter");
+        b.set("3:hold","restart");
+        NvdaGestureBindings imported=NvdaGestureBindings.parseStrict(b.prettyJson());
+        assertEquals("menu",imported.action("1:hold"));
+        assertEquals("keyboard",imported.action("2:double_hold"));
+        assertEquals("key:Ctrl+S",imported.action("2:up_right"));
+        assertEquals("close_window",imported.action("2:pinch_in"));
+        assertEquals("read_all",imported.action("2:pinch_out"));
+        assertEquals("enter",imported.action("2:split_tap"));
+        assertEquals("restart",imported.action("3:hold"));
+        try {
+            NvdaGestureBindings.parseStrict("{\"hello\":1}");
+            fail("Expected invalid JSON to throw");
+        } catch(IllegalArgumentException expected) { }
+    }
+
+    @Test public void notesAndAssignedLabelsRoundTripWithoutChangingActions() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        assertEquals("Vuốt lên một ngón tay, Mũi tên lên",b.entryLabel("1:up"));
+        b.setNote("1:up","Di chuyển về phía bắc");
+        b.set("1:up_right","key:F6");b.setNote("1:up_right","Mở túi đồ");
+        b.set("2:triple","none");b.setNote("2:triple","Không hiển thị");
+        NvdaGestureBindings restored=NvdaGestureBindings.parseStrict(b.prettyJson());
+        assertEquals("Di chuyển về phía bắc, vuốt lên một ngón tay, Mũi tên lên",restored.entryLabel("1:up"));
+        assertEquals("key:F6",restored.action("1:up_right"));
+        assertEquals("Mở túi đồ",new NvdaGestureBindings(restored.json()).note("1:up_right"));
+        assertTrue(restored.assignedGestures().contains("1:up_right"));
+        assertFalse(restored.assignedGestures().contains("2:triple"));
+        assertEquals("",new NvdaGestureBindings("").note("1:up"));
+        restored.setNote("1:up"," ");assertEquals("",restored.note("1:up"));
+        restored.reset();assertEquals("",restored.note("1:up_right"));
+        assertEquals("none",restored.action("1:up_right"));
+    }
+    @Test public void mappingOnlyImportPreservesExistingNotes() {
+        NvdaGestureBindings before=new NvdaGestureBindings("");before.setNote("1:up","Bắc");
+        NvdaGestureBindings after=new NvdaGestureBindings("");after.setNote("1:up","Other");after.set("1:up","key:F6");
+        after.keepNotesFrom(before);assertEquals("Bắc",after.note("1:up"));assertEquals("key:F6",after.action("1:up"));
+        after.resetMappings();assertEquals("Bắc",after.note("1:up"));assertEquals("up",after.action("1:up"));
+    }
+
+    private boolean recovery(NvdaGestureBindings b,int fingers,String kind,boolean risky) {
+        String key=NvdaGestureBindings.shortcutFor(b.action(NvdaGestureBindings.id(fingers,kind)));
+        return b.allowCancelledTap(fingers,kind,key==null?null:NvdaShortcut.parse(key),risky);
+    }
+    @Test public void cancelledTapRecoveryPreservesConfiguredActionsWithExplicitRiskOptIn() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        assertTrue(recovery(b,3,"tap",false));
+        assertTrue(recovery(b,3,"double",false));
+        assertTrue(recovery(b,4,"tap",false)); // unassigned produces the short notice
+        assertFalse(recovery(b,2,"tap",true));
+        for(String action:new String[]{"key:Ctrl+Enter","key:Ctrl+Tab","enter","key:F1","none"}) {
+            b.set("3:tap",action);
+            assertTrue(action,recovery(b,3,"tap",false));
+            assertEquals(action,b.action("3:tap"));
+        }
+        for(String action:new String[]{"key:Ctrl+Delete","delete","backspace","key:Alt+F4","cut","close_window","exit","object_activate","restart"}) {
+            b.set("3:tap",action);
+            assertFalse(action,recovery(b,3,"tap",false));
+            assertTrue(action,recovery(b,3,"tap",true));
+            assertEquals(action,b.action("3:tap"));
+        }
+        b.set("4:triple","focus");
+        assertTrue(recovery(b,4,"triple",false));
+        assertFalse(recovery(b,4,"hold",true));
+        b.set("3:tap","key:F4");
+        NvdaModifierState modifiers=new NvdaModifierState();modifiers.toggle("alt",0);
+        assertFalse(b.allowCancelledTap(3,"tap",modifiers.preview(NvdaShortcut.parse("F4")),false));
     }
 }

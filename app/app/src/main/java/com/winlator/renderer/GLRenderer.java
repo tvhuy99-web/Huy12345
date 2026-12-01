@@ -55,6 +55,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private boolean toggleFullscreen = false;
     protected boolean viewportNeedsUpdate = true;
     private boolean cursorVisible = true;
+    private volatile boolean renderingDisabled = false;
     private float cursorScale = 1.0f;
     private int cursorBackColor = 0xffffff;
     private int cursorForeColor = 0x000000;
@@ -97,6 +98,20 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         EGL14.eglSwapInterval(EGL14.eglGetCurrentDisplay(), 0);
     }
 
+    public void setRenderingDisabled(boolean renderingDisabled) {
+        this.renderingDisabled = renderingDisabled;
+        if (!renderingDisabled) xServerView.queueEvent(() -> {
+            GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            viewportNeedsUpdate = true;
+            updateScene();
+        });
+        xServerView.requestRender();
+    }
+
+    public boolean isRenderingDisabled() {
+        return renderingDisabled;
+    }
+
     @Override
     public void onSurfaceChanged(GL10 gl, int width, int height) {
         surfaceWidth = (short)width;
@@ -107,6 +122,14 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onDrawFrame(GL10 gl) {
+        if (renderingDisabled) {
+            // EGL buffers need not retain previous contents.
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            return;
+        }
+
         if (toggleFullscreen) {
             fullscreen = !fullscreen;
             toggleFullscreen = false;
@@ -152,29 +175,34 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onMapWindow(Window window) {
+        if (renderingDisabled) return;
         xServerView.queueEvent(this::updateScene);
         xServerView.requestRender();
     }
 
     @Override
     public void onUnmapWindow(Window window) {
+        if (renderingDisabled) return;
         xServerView.queueEvent(this::updateScene);
         xServerView.requestRender();
     }
 
     @Override
     public void onChangeWindowZOrder(Window window) {
+        if (renderingDisabled) return;
         xServerView.queueEvent(this::updateScene);
         xServerView.requestRender();
     }
 
     @Override
     public void onUpdateWindowContent(Window window) {
+        if (renderingDisabled) return;
         xServerView.requestRender();
     }
 
     @Override
     public void onUpdateWindowGeometry(final Window window, boolean resized) {
+        if (renderingDisabled) return;
         if (resized) {
             xServerView.queueEvent(this::updateScene);
         }
@@ -184,11 +212,13 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onUpdateWindowAttributes(Window window, Bitmask mask) {
+        if (renderingDisabled) return;
         if (mask.isSet(WindowAttributes.FLAG_CURSOR)) xServerView.requestRender();
     }
 
     @Override
     public void onPointerMove(short x, short y) {
+        if (renderingDisabled) return;
         xServerView.requestRender();
     }
 
@@ -352,7 +382,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     public void setCursorVisible(boolean cursorVisible) {
         this.cursorVisible = cursorVisible;
-        xServerView.requestRender();
+        if (!renderingDisabled) xServerView.requestRender();
     }
 
     public boolean isCursorVisible() {
@@ -427,6 +457,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     public void takeWindowScreenshot(final Drawable drawable, final Callback<Bitmap> callback) {
+        if (renderingDisabled) { callback.call(null); return; }
         xServerView.queueEvent(() -> {
             synchronized (drawable.renderLock) {
                 Texture texture = drawable.getTexture();

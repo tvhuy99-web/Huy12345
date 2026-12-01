@@ -46,6 +46,8 @@ public class NvdaKeySenderTest {
         Keyboard keyboard=Keyboard.createKeyboard(null);
         int[] all=keyboard.getKeysyms(8,248);assertEquals(496,all.length);
         assertArrayEquals(new int[]{99,67},keyboard.getKeysyms(Byte.toUnsignedInt(XKeycode.KEY_C.id),1));
+        assertEquals(52,Byte.toUnsignedInt(XKeycode.KEY_Z.id));
+        assertArrayEquals(new int[]{122,90},keyboard.getKeysyms(Byte.toUnsignedInt(XKeycode.KEY_Z.id),1));
         assertArrayEquals(new int[]{65515,0},keyboard.getKeysyms(Byte.toUnsignedInt(XKeycode.KEY_SUPER_L.id),1));
         keyboard.setKeysyms((byte)255,1234,5678);
         assertArrayEquals(new int[]{1234,5678},keyboard.getKeysyms(255,1));
@@ -91,4 +93,25 @@ public class NvdaKeySenderTest {
         assertEquals(0,keyboard.getModifiersMask().getBits());
     }
 
+
+    @Test public void coordinateKeyRemainsPressedForFortyMilliseconds() {
+        Output out=new Output();List<Integer> done=new ArrayList<>();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        assertTrue(sender.send(NvdaShortcut.parse("Z"),()->done.add(1)));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(39));
+        assertEquals(List.of("+KEY_Z"),out.events);assertTrue(out.held.contains(XKeycode.KEY_Z));assertTrue(done.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("+KEY_Z","-KEY_Z"),out.events);assertEquals(List.of(1),done);
+    }
+
+    @Test public void fastPhysicalKeysRetainEveryPressAndReleaseInOrder() {
+        Output out=new Output();List<Integer> completed=new ArrayList<>();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        for(int i=0;i<5;i++){final int index=i;assertTrue(sender.send(NvdaShortcut.parse("Right"),()->completed.add(index)));}
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        assertEquals(List.of(0,1,2,3,4),completed);
+        assertEquals(10,out.events.size());
+        for(int i=0;i<10;i++)assertEquals(i%2==0?"+KEY_RIGHT":"-KEY_RIGHT",out.events.get(i));
+        assertTrue(out.held.isEmpty());
+    }
 }

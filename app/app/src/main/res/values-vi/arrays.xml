@@ -160,4 +160,9 @@
         <item>Tiếng vỗ tay</item>
         <item>Tiếng súng nổ</item>
     </string-array>
+    <string-array name="screen_orientation_entries">
+        <item>Màn hình dọc</item>
+        <item>Màn hình ngang</item>
+        <item>Tự xoay</item>
+    </string-array>
 </resources>

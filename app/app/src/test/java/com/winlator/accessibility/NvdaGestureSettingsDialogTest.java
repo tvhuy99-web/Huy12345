@@ -23,7 +23,7 @@ public class NvdaGestureSettingsDialogTest {
         Container container=new Container(1);container.setRootDir(temporary.newFolder());
         new NvdaGestureSettingsDialog(activity,container).show();idle();
         AlertDialog root=ShadowAlertDialog.getLatestAlertDialog();ListView list=root.findViewById(android.R.id.list);
-        assertEquals(40,list.getAdapter().getCount());list.performItemClick(null,0,0);idle();
+        assertEquals(61,list.getAdapter().getCount());list.performItemClick(null,0,0);idle();
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();idle();
         AlertDialog custom=ShadowAlertDialog.getLatestAlertDialog();EditText input=custom.findViewById(android.R.id.edit);
         input.setText("ctrl c");custom.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
@@ -41,5 +41,31 @@ public class NvdaGestureSettingsDialogTest {
         EditText input=custom.findViewById(android.R.id.edit);input.setText("Ctrl+C+V");custom.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
         assertTrue(custom.isShowing());assertNotNull(input.getError());assertEquals("up",new NvdaGestureBindings(container.getExtra(NvdaGestureBindings.EXTRA)).action("1:up"));
         custom.dismiss();root.dismiss();activity.finish();
+    }
+    @Test public void longPressEditsNoteWithoutChangingMappingAndPersistsIt() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).setup().get();
+        Container container=new Container(5);container.setRootDir(temporary.newFolder());
+        new NvdaGestureSettingsDialog(activity,container).show();idle();
+        AlertDialog root=ShadowAlertDialog.getLatestAlertDialog();ListView list=root.findViewById(android.R.id.list);
+        assertTrue(list.getOnItemLongClickListener().onItemLongClick(list,null,0,0));idle();
+        AlertDialog editor=ShadowAlertDialog.getLatestAlertDialog();EditText input=editor.findViewById(android.R.id.edit);
+        input.setText("Di chuyển về phía bắc");editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
+        NvdaGestureBindings saved=new NvdaGestureBindings(container.getExtra(NvdaGestureBindings.EXTRA));
+        assertEquals("up",saved.action("1:up"));assertEquals("Di chuyển về phía bắc",saved.note("1:up"));
+        assertEquals(saved.entryLabel("1:up"),list.getAdapter().getItem(0));
+        list.getOnItemLongClickListener().onItemLongClick(list,null,0,0);idle();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();idle();
+        assertEquals("",new NvdaGestureBindings(container.getExtra(NvdaGestureBindings.EXTRA)).note("1:up"));
+        root.dismiss();activity.finish();
+    }
+    @Test public void exportsGestureProfileToJsonFile() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).setup().get();
+        Container container=new Container(4);container.setName("Longevity");container.setRootDir(temporary.newFolder());
+        NvdaGestureBindings bindings=new NvdaGestureBindings("");bindings.set("2:split_tap","enter");bindings.setNote("2:split_tap","Mở cửa");
+        java.io.File out=NvdaGestureSettingsDialog.writeProfileFile(activity,container,bindings);
+        assertTrue(out.isFile());
+        NvdaGestureBindings reloaded=NvdaGestureBindings.parseStrict(FileUtils.readString(out));
+        assertEquals("enter",reloaded.action("2:split_tap"));assertEquals("Mở cửa",reloaded.note("2:split_tap"));
+        activity.finish();
     }
 }

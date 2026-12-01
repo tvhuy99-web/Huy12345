@@ -106,6 +106,104 @@ public abstract class WineUtils {
         }
     }
 
+    public static void applyCompatShimRegistry(Container container) {
+        if (container == null) return;
+        File driveC = new File(container.getRootDir(), ".wine/drive_c");
+        File compat32 = new File(driveC, "windows/syswow64/winlator-compat.dll");
+        File compat64 = new File(driveC, "windows/system32/winlator-compat.dll");
+        if (!compat32.isFile() && !compat64.isFile()) return;
+        File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");
+        if (!systemRegFile.isFile()) return;
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+            final String key64 = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+            final String key32 = "Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+            if (compat64.isFile()) {
+                registryEditor.setStringValue(key64, "AppInit_DLLs", "winlator-compat.dll");
+                registryEditor.setDwordValue(key64, "LoadAppInit_DLLs", 1);
+                registryEditor.setDwordValue(key64, "RequireSignedAppInit_DLLs", 0);
+            }
+            if (compat32.isFile()) {
+                registryEditor.setStringValue(key32, "AppInit_DLLs", "winlator-compat.dll");
+                registryEditor.setDwordValue(key32, "LoadAppInit_DLLs", 1);
+                registryEditor.setDwordValue(key32, "RequireSignedAppInit_DLLs", 0);
+            }
+        }
+    }
+
+    public static void applyContainerLocale(Container container, String locale) {
+        LocaleHelper.WineLocaleSpec spec = LocaleHelper.resolveWineLocaleSpec(locale);
+        File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+            String controlSetPath = registryEditor.getSymlinkValue("System\\CurrentControlSet", "SymbolicLinkValue");
+            if (controlSetPath == null || controlSetPath.isEmpty()) controlSetPath = "System\\CurrentControlSet";
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\CodePage", "ACP", spec.acp);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\CodePage", "OEMCP", spec.oemcp);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\CodePage", "MACCP", spec.maccp);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\Language", "Default", spec.nlsLanguage);
+            registryEditor.setStringValue(controlSetPath + "\\Control\\Nls\\Language", "InstallLanguage", spec.nlsLanguage);
+        }
+
+        File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+            registryEditor.setStringValue("Control Panel\\International", "Locale", spec.lcidHex);
+            registryEditor.setStringValue("Control Panel\\International", "LocaleName", spec.localeName);
+            registryEditor.setStringValue("Control Panel\\International", "sLanguage", spec.sLanguage);
+            registryEditor.setStringValue("Control Panel\\International", "sCountry", spec.sCountry);
+            registryEditor.setStringValue("Control Panel\\International", "iCountry", spec.iCountry);
+        }
+    }
+
+    /** Save only the values we change, including absent values. */
+    public static boolean applyVisualPerformanceTweaks(Container container, boolean maximum, boolean refresh) {
+        if (container == null) return false;
+        File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
+        if (!userRegFile.isFile()) return false;
+        String oldMode = container.getExtra("visualPerfTweaks");
+        String saved = container.getExtra("visualPerfBackupV2");
+        boolean legacy = "t".equals(oldMode) && saved.isEmpty();
+        if (maximum && "max-v2".equals(oldMode) && !saved.isEmpty() && !refresh) return false;
+        if (!maximum && saved.isEmpty() && !legacy) return false;
+        String desktop = "Control Panel\\Desktop";
+        String[] names = {"MenuShowDelay", "DragFullWindows", "FontSmoothing", "FontSmoothingType", "MinAnimate"};
+        String[] keys = {desktop, desktop, desktop, desktop, desktop+"\\WindowMetrics"};
+        String[] oldDefaults = {"400","1","2","2","1"};
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+            JSONObject backup = saved.isEmpty() ? new JSONObject() : new JSONObject(saved);
+            String[] current = new String[names.length];
+            for (int i=0; i<names.length; i++) {
+                if (i==3) {
+                    Integer value = registryEditor.getDwordValue(keys[i], names[i]);
+                    current[i] = value == null ? null : value.toString();
+                }
+                else current[i] = registryEditor.getStringValue(keys[i], names[i]);
+                if (saved.isEmpty()) {
+                    String original = legacy && "0".equals(current[i]) ? oldDefaults[i] : current[i];
+                    backup.put(names[i], original == null ? JSONObject.NULL : original);
+                }
+                else if (!backup.has(names[i])) return false;
+            }
+            if (maximum && saved.isEmpty()) {
+                container.putExtra("visualPerfBackupV2", backup.toString());
+                container.saveData();
+            }
+            for (int i=0; i<names.length; i++) {
+                // Preserve changes made by the user after our optimization.
+                if (!maximum && !"0".equals(current[i])) continue;
+                String target = maximum ? "0" : backup.isNull(names[i]) ? null : backup.getString(names[i]);
+                if (target == null) registryEditor.removeValue(keys[i], names[i]);
+                else if (i==3) registryEditor.setDwordValue(keys[i], names[i], Integer.parseInt(target));
+                else registryEditor.setStringValue(keys[i], names[i], target);
+            }
+        }
+        catch (JSONException | RuntimeException e) {
+            android.util.Log.w("WineUtils", "Could not apply or restore visual performance registry settings", e);
+            return false;
+        }
+        if (!maximum) container.putExtra("visualPerfBackupV2", null);
+        container.putExtra("visualPerfTweaks", maximum ? "max-v2" : "normal-v2");
+        return true;
+    }
+
     public static void changeBrowsersRegistryKey(Container container, boolean useAndroidBrowser) {
         File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
 

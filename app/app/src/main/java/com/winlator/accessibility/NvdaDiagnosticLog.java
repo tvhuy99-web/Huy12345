@@ -10,6 +10,7 @@ public final class NvdaDiagnosticLog {
     private final ArrayDeque<String> entries=new ArrayDeque<>();
     private final SimpleDateFormat clock=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT);
     private int characters;private long sequence,removed;
+    private final LinkedHashMap<String,Long> speechQueued = new LinkedHashMap<>();
     public NvdaDiagnosticLog() {clock.setTimeZone(TimeZone.getTimeZone("UTC"));}
     public static void record(String category,String details) {INSTANCE.append(category,details);}
     public static NvdaDiagnosticLog shared() {return INSTANCE;}
@@ -25,6 +26,20 @@ public final class NvdaDiagnosticLog {
             while(characters>MAX_CHARACTERS) {characters-=entries.removeFirst().length();removed++;}
             at=end;if(at==value.length())break;
         }
+        trackTiming(kind,value);
+    }
+    private void trackTiming(String kind,String value) {
+        // Natural speech need not belong to the most recent command.
+        if ("tts.queue".equals(kind) && value.startsWith("id=")) {
+            String id=value.substring(3).split(";",2)[0];
+            speechQueued.put(id,System.nanoTime());
+            while(speechQueued.size()>128) speechQueued.remove(speechQueued.keySet().iterator().next());
+        } else if ("tts.start".equals(kind)) {
+            Long queued=speechQueued.remove(value);
+            if(queued!=null)append("tts.timing","id="+value+"; queueToStartMs="+((System.nanoTime()-queued)/1000000));
+        } else if ("tts.stop".equals(kind)) speechQueued.clear();
+        else if ("tts.done".equals(kind)||"tts.error".equals(kind)||"tts.interrupted".equals(kind))
+            speechQueued.remove(value.split(";",2)[0]);
     }
     public synchronized String snapshot(String header) {
         String prefix=String.valueOf(header)+"\nGiới hạn: "+MAX_CHARACTERS+" ký tự; bản ghi cũ đã bỏ: "+removed+"\n";
@@ -34,7 +49,7 @@ public final class NvdaDiagnosticLog {
         for(String entry:entries) {if(skip>0) {skip-=entry.length();continue;}result.append(entry);}
         return result.toString();
     }
-    public synchronized void clear() {entries.clear();characters=0;removed=0;}
+    public synchronized void clear() {entries.clear();characters=0;removed=0;speechQueued.clear();}
     public static String action(String action,String text) {
         if("text".equals(action)||"message".equals(action))return action+"; nội dung đã che; ký tự="+(text==null?0:text.length());
         if("shortcut".equals(action))return action+"; "+shortcut(text);

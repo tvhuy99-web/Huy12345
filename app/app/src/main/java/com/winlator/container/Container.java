@@ -47,6 +47,12 @@ public class Container {
     private String cpuListWoW64;
     private String desktopTheme = WineThemeManager.DEFAULT_DESKTOP_THEME;
     private String box64Preset = Box64Preset.DEFAULT;
+    private String lcAll = "";
+    public static final String SCREEN_ORIENTATION_PORTRAIT = "portrait";
+    public static final String SCREEN_ORIENTATION_LANDSCAPE = "landscape";
+    public static final String SCREEN_ORIENTATION_AUTO = "auto";
+    private GraphicsPerformanceMode graphicsPerformanceMode = GraphicsPerformanceMode.COMPATIBLE;
+    private String screenOrientation = SCREEN_ORIENTATION_PORTRAIT;
     private File rootDir;
     private JSONObject extraData;
 
@@ -191,6 +197,48 @@ public class Container {
         this.box64Preset = box64Preset;
     }
 
+    public String getLCAll() {
+        return lcAll != null ? lcAll : "";
+    }
+
+    public void setLCAll(String lcAll) {
+        this.lcAll = lcAll != null ? lcAll.trim() : "";
+    }
+
+    public String getEffectiveLCAll() {
+        if (lcAll != null && !lcAll.isEmpty()) return lcAll;
+        EnvVars parsed = new EnvVars(envVars);
+        return parsed.has("LC_ALL") ? parsed.get("LC_ALL") : "";
+    }
+
+    public GraphicsPerformanceMode getGraphicsPerformanceMode() {
+        return graphicsPerformanceMode;
+    }
+
+    public void setGraphicsPerformanceMode(GraphicsPerformanceMode mode) {
+        graphicsPerformanceMode = mode != null ? mode : GraphicsPerformanceMode.COMPATIBLE;
+    }
+
+    public boolean isSkipGraphicsRendering() {
+        return graphicsPerformanceMode.hidesDisplay();
+    }
+
+    // Compatibility with old callers and container files.
+    public void setSkipGraphicsRendering(boolean hidden) {
+        setGraphicsPerformanceMode(hidden ? GraphicsPerformanceMode.COMPATIBLE : GraphicsPerformanceMode.NORMAL);
+    }
+
+    public String getScreenOrientation() {
+        return screenOrientation != null ? screenOrientation : SCREEN_ORIENTATION_PORTRAIT;
+    }
+
+    public void setScreenOrientation(String screenOrientation) {
+        if (SCREEN_ORIENTATION_LANDSCAPE.equals(screenOrientation) || SCREEN_ORIENTATION_AUTO.equals(screenOrientation)) {
+            this.screenOrientation = screenOrientation;
+        }
+        else this.screenOrientation = SCREEN_ORIENTATION_PORTRAIT;
+    }
+
     public File getRootDir() {
         return rootDir;
     }
@@ -303,6 +351,10 @@ public class Container {
             data.put("startupSelection", startupSelection);
             data.put("box64Preset", box64Preset);
             data.put("desktopTheme", desktopTheme);
+            if (lcAll != null && !lcAll.isEmpty()) data.put("lcAll", lcAll);
+            data.put("graphicsPerformanceMode", graphicsPerformanceMode.id);
+            data.put("skipGraphicsRendering", isSkipGraphicsRendering());
+            data.put("screenOrientation", getScreenOrientation());
             data.put("extraData", extraData);
 
             if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
@@ -318,6 +370,8 @@ public class Container {
         audioDriverConfig = "";
 
         checkObsoleteOrMissingProperties(data);
+        graphicsPerformanceMode = GraphicsPerformanceMode.fromConfig(
+                data.optString("graphicsPerformanceMode", ""), data.optBoolean("skipGraphicsRendering", true));
 
         for (Iterator<String> it = data.keys(); it.hasNext(); ) {
             String key = it.next();
@@ -384,6 +438,15 @@ public class Container {
                     break;
                 case "desktopTheme" :
                     setDesktopTheme(data.getString(key));
+                    break;
+                case "lcAll" :
+                    setLCAll(data.getString(key));
+                    break;
+                case "skipGraphicsRendering" :
+                case "graphicsPerformanceMode" :
+                    break;
+                case "screenOrientation" :
+                    setScreenOrientation(data.getString(key));
                     break;
             }
         }

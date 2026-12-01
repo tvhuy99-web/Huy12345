@@ -1,0 +1,86 @@
+package com.winlator.accessibility;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import com.winlator.R;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class) @Config(sdk=28)
+public class NvdaGestureSensitivityControlsTest {
+    private final Context context=RuntimeEnvironment.getApplication();
+    private final SharedPreferences preferences=context.getSharedPreferences("gesture-tuning-test",Context.MODE_PRIVATE);
+
+    @Test public void defaultsKeepExistingThresholdsAndClampCorruptLevels() {
+        preferences.edit().clear().commit();
+        NvdaGesturePreferences defaults=NvdaGesturePreferences.read(preferences);
+        assertEquals(48,defaults.distanceDp());
+        assertEquals(1200L,defaults.durationMs());
+        assertEquals(1.35f,defaults.axisRatio(),.001f);
+        preferences.edit().putInt(NvdaGesturePreferences.DISTANCE,99)
+                .putInt(NvdaGesturePreferences.DURATION,-4)
+                .putString(NvdaGesturePreferences.ANGLE,"invalid").commit();
+        NvdaGesturePreferences corrected=NvdaGesturePreferences.read(preferences);
+        assertEquals(72,corrected.distanceDp());
+        assertEquals(450L,corrected.durationMs());
+        assertEquals(1.35f,corrected.axisRatio(),.001f);
+    }
+
+    @Test public void nativeSlidersPersistReadBackAndResetWithoutChangingBindings() {
+        preferences.edit().clear().putString("test_binding","unchanged").commit();
+        LinearLayout root=new LinearLayout(context);
+        NvdaGestureSensitivityControls.add(context,root,preferences);
+        List<SeekBar> bars=new ArrayList<>();
+        Button reset=null;
+        for(int i=0;i<root.getChildCount();i++) {
+            View child=root.getChildAt(i);
+            if(child instanceof SeekBar)bars.add((SeekBar)child);
+            if(child instanceof Button)reset=(Button)child;
+        }
+        assertEquals(3,bars.size());
+        assertNotNull(reset);
+        for(SeekBar bar:bars) {
+            assertEquals(2,bar.getMax());
+            assertTrue(bar.isFocusable());
+            assertNotNull(bar.getContentDescription());
+        }
+        bars.get(0).setProgress(0);
+        bars.get(1).setProgress(1);
+        bars.get(2).setProgress(2);
+        NvdaGesturePreferences tuned=NvdaGesturePreferences.read(preferences);
+        assertEquals(32,tuned.distanceDp());
+        assertEquals(750L,tuned.durationMs());
+        assertEquals(1.20f,tuned.axisRatio(),.001f);
+        assertEquals(context.getString(R.string.nvda_swipe_distance_value,
+                context.getString(R.string.nvda_swipe_distance_short)),
+                bars.get(0).getContentDescription().toString());
+        reset.performClick();
+        NvdaGesturePreferences restored=NvdaGesturePreferences.read(preferences);
+        assertEquals(48,restored.distanceDp());
+        assertEquals(1200L,restored.durationMs());
+        assertEquals(1.35f,restored.axisRatio(),.001f);
+        assertEquals("unchanged",preferences.getString("test_binding",""));
+    }
+
+    @Test public void riskyRecoveryIsAccessibleExplicitAndPersistent() {
+        preferences.edit().clear().commit();
+        assertFalse(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+        LinearLayout root=new LinearLayout(context);
+        NvdaGestureSensitivityControls.add(context,root,preferences);
+        android.widget.CheckBox box=null;
+        for(int i=0;i<root.getChildCount();i++)if(root.getChildAt(i) instanceof android.widget.CheckBox)box=(android.widget.CheckBox)root.getChildAt(i);
+        assertNotNull(box);assertFalse(box.isChecked());assertFalse(box.getText().toString().isEmpty());
+        box.performClick();assertTrue(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+        box.performClick();assertFalse(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+    }
+}

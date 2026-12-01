@@ -26,10 +26,12 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
             return data if data.get('id')==request['id'] else None
         result=wait(reply);assert result['ok'] is ok,result
         return result
-    def physical(value):
+    def physical(value, target=None):
         print('SHORTCUT: '+value,flush=True)
         reply=fast_command(value)
         assert reply['effect']=='external',reply
+        if target is not None:
+            subprocess.run(['xdotool','windowfocus','--sync',target],env=env,stdout=output,stderr=output,timeout=5,check=True)
         # Equivalent X key events to the Android X server route. No Win32 SendInput.
         names={'control':'ctrl','windows':'super','up':'Up','down':'Down','left':'Left','right':'Right','tab':'Tab','enter':'Return','escape':'Escape','home':'Home','end':'End'}
         keys='+'.join(names.get(part,part.upper() if part.startswith('f') and part[1:].isdigit() else part) for part in value.split('+'))
@@ -115,7 +117,7 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
         subprocess.run(['xdotool','windowfocus','--sync',windows[-1]],env=env,stdout=output,stderr=output,timeout=5,check=True)
         time.sleep(.3)
         before_navigation=max(row['seq'] for row in json.loads((config/'winlator-diagnostics.json').read_text())['events'])
-        physical('down')
+        editor_key=physical('down')
         request=dict(id=str(uuid.uuid4()),operation='read-focus',action='down')
         temporary=config/'winlator-test-inspect.tmp';temporary.write_text(json.dumps(request));os.replace(temporary,config/'winlator-test-inspect.json')
         def editor_line():
@@ -123,7 +125,14 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
             return data if data.get('id')==request['id'] else None
         observed=wait(editor_line)
         assert observed.get('nativeFocusText')=='SECOND_LINE',observed
-        journal=json.loads((config/'winlator-diagnostics.json').read_text())['events']
+        def fresh_editor_journal():
+            rows=json.loads((config/'winlator-diagnostics.json').read_text())['events']
+            # The asynchronous journal must contain the completed observation,
+            # not just an earlier snapshot, before asserting absent stale speech.
+            if any(row['kind'] in ('feedback.observed','feedback.suppressed','feedback.passthrough','feedback.unavailable')
+                   and 'trigger='+editor_key['id'] in row['details'] for row in rows):
+                return rows
+        journal=wait(fresh_editor_journal)
         assert not any(row['seq']>before_navigation and row['kind']=='speech' and all(word in row['details'] for word in ('FIRST_LINE','SECOND_LINE','THIRD_LINE')) for row in journal),'Navigation read the whole editor document'
         reply=fast_command('alt+f4');assert reply['effect']=='pending',reply
         def confirmation():
@@ -133,14 +142,46 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
                 data=json.loads((config/'winlator-test-observed.json').read_text())
                 return data if data.get('id')==request['id'] else None
             return wait(result)
-        wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
-        assert fixture.poll() is None,'System close bypassed the save/confirmation dialog'
-        physical('escape')
-        wait(lambda:confirmation().get('foregroundClass')=='NvdaTouchFixture')
+        def visible_windows(pattern):
+            result=subprocess.run(['xdotool','search','--onlyvisible','--name',pattern],
+                                  env=env,text=True,capture_output=True,timeout=5)
+            if result.returncode not in (0,1):
+                raise RuntimeError(result.stderr)
+            return result.stdout.splitlines()
+
+        modal_title='^NVDA close confirmation$'
+        owner_title='^NVDA touch navigation test$'
+        def focus_confirmation():
+            wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
+            modal=wait(lambda:visible_windows(modal_title))[-1]
+            subprocess.run(['xdotool','windowfocus','--sync',modal],env=env,stdout=output,stderr=output,timeout=5,check=True)
+            wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
+            assert fixture.poll() is None,'System close bypassed the save/confirmation dialog'
+            return modal
+
+        owner=wait(lambda:visible_windows(owner_title))[-1]
+        physical('escape', target=focus_confirmation())
+        # Require the real modal to disappear and the original document to
+        # survive. Xvfb has no window manager to restore owner focus reliably.
+        def cancelled():
+            assert fixture.poll() is None, ('Fixture exited during Cancel', fixture.returncode, snapshot())
+            state=snapshot()
+            if state['closeAttempts']==1 and state['closeResult']!=0:
+                assert state['closeResult']==2, ('Expected IDCANCEL (2)', state)
+                return state
+            return None
+        wait(cancelled)
+        wait(lambda:not visible_windows(modal_title))
         assert fixture.poll() is None,'Cancel should retain the original document window'
-        fast_command('alt+f4')
-        wait(lambda:confirmation().get('foregroundTitle')=='NVDA close confirmation')
-        physical('enter');wait(lambda:fixture.poll() is not None)
+        assert owner in visible_windows(owner_title),'Cancel destroyed the original document window'
+        subprocess.run(['xdotool','windowfocus','--sync',owner],env=env,stdout=output,stderr=output,timeout=5,check=True)
+        wait(lambda:confirmation().get('foregroundClass')=='NvdaTouchFixture')
+        reply=fast_command('alt+f4');assert reply['effect']=='pending',reply
+        physical('enter', target=focus_confirmation())
+        wait(lambda:fixture.poll() is not None)
+        assert fixture.returncode==0, ('Fixture crashed during OK', fixture.returncode, snapshot())
+        final_state=snapshot()
+        assert final_state['closeAttempts']==2 and final_state['closeResult']==1, ('Expected explicit IDOK (1)',final_state)
         print('PASS: real multiline Edit reads the caret line; Alt+F4 keeps the confirmation dialog and Cancel retains the document',flush=True)
         (base/'touch-fixture.json').unlink(missing_ok=True)
         custom_start=len(log.read_text(errors='replace'))

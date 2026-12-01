@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 70
     env:
       WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/.preview-signing/debug.keystore
+      WINLATOR_ROBOLECTRIC_SDK_DIR: ${{ github.workspace }}/.ci-robolectric-sdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,7 +48,7 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo sed -i 's/^Architectures: amd64$/Architectures: amd64 i386/' /etc/apt/sources.list.d/ubuntu.sources
           sudo timeout 120s apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends gcc-mingw-w64-x86-64-posix wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-posix wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool
       - name: Compile the Wine helper from source
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
@@ -68,7 +69,33 @@ jobs:
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
           pulseaudio --start --exit-idle-time=-1
-          xvfb-run -a python3 runtime-nvda/probe.py --require-ready
+          # A known intermittent Wine heap abort in the Cancel fixture has
+          # occurred even on previously passing commits. Require a complete
+          # clean probe in a fresh prefix; never accept the failed attempt.
+          set -o pipefail
+          for attempt in 1 2; do
+            log="$RUNNER_TEMP/nvda-probe-attempt-${attempt}.log"
+            if xvfb-run -a python3 runtime-nvda/probe.py --require-ready 2>&1 | tee "$log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 2 ] || ! grep -Eq 'Fixture exited during Cancel|Fixture crashed during OK' "$log" || ! grep -Eq 'invalid next size|double free or corruption|Fixture crashed during OK' "$log"; then
+              exit "$status"
+            fi
+            mkdir -p runtime-nvda/probe-retry-evidence
+            cp -a runtime-nvda/probe-results runtime-nvda/probe-retry-evidence/attempt-1
+            rm -rf runtime-nvda/probe-results
+            pactl list short modules | awk '$2 == "module-null-sink" && $0 ~ /sink_name=nvda_test([[:space:]]|$)/ {print $1}' | while read -r module; do pactl unload-module "$module"; done
+            echo '::warning::Wine heap abort in Cancel fixture; running the entire required probe once more in a fresh prefix.'
+          done
+      - name: Preserve first Wine probe failure even if full retry passes
+        if: always() && hashFiles('runtime-nvda/probe-retry-evidence/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: wine-probe-retry-evidence
+          path: runtime-nvda/probe-retry-evidence/
+          retention-days: 14
       - name: Record tested runtime checksums
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
@@ -98,6 +125,7 @@ jobs:
           name: wine-nvda-diagnostics
           path: |
             runtime-nvda/probe-results/
+            runtime-nvda/probe-retry-evidence/
             runtime-accessibility/wine-test.log
           if-no-files-found: ignore
           retention-days: 14
@@ -106,6 +134,27 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # This workflow runs on trusted pushes/dispatches, not pull requests.
+          # Allow the preview branch to retain downloaded dependencies.
+          cache-read-only: false
+      - name: Restore predownloaded Robolectric SDKs
+        id: robolectric-sdk
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.WINLATOR_ROBOLECTRIC_SDK_DIR }}
+          key: robolectric-sdk-v1-${{ runner.os }}-4.14.1-api28-api35-i7
+      - name: Prepare and verify Robolectric Android SDK jars
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          bash .github/scripts/prepare-robolectric-sdk.sh
+      - name: Cache verified Robolectric SDKs before running tests
+        if: steps.robolectric-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.WINLATOR_ROBOLECTRIC_SDK_DIR }}
+          key: ${{ steps.robolectric-sdk.outputs.cache-primary-key }}
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -126,7 +175,27 @@ jobs:
           fi
       - name: Test Android accessibility and build APK
         working-directory: app
-        run: bash gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+        shell: bash
+        run: |
+          # Retry only temporary HTTP dependency-download failures, not test
+          # failures or compilation errors. A successful full run is required.
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/android-gradle-attempt-${attempt}.log"
+            if bash gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug 2>&1 | tee "$log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'Could not (download|get resource|GET|HEAD|resolve)' "$log" || ! grep -Eq 'Received status code (429|502|503|504) from server' "$log"; then
+              exit "$status"
+            fi
+            if grep -Eq '[0-9]+ tests completed, [1-9][0-9]* failed|Compilation failed' "$log"; then
+              exit "$status"
+            fi
+            delay=$((attempt * 30))
+            echo "::warning::Temporary dependency server failure; retrying full Android build in ${delay}s (attempt $((attempt + 1))/3)."
+            sleep "$delay"
+          done
       - name: Verify automated test results
         run: |
           python3 - <<'PYTEST'
@@ -134,8 +203,15 @@ jobs:
           results = [E.parse(p).getroot() for p in glob.glob('app/app/build/test-results/testDebugUnitTest/TEST-*.xml')]
           tests = sum(int(x.get('tests', 0)) for x in results)
           failures = sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in results)
-          assert tests >= 123 and failures == 0, (tests, failures)
-          print(f'{tests} automated tests passed; {failures} failures')
+          skipped = sum(int(x.get('skipped', 0)) for x in results)
+          required = {'NvdaGestureRecognizerTest': 58, 'NvdaAndroidSpeechLanguageTest': 2, 'NvdaKeySenderTest': 10, 'NvdaFeedbackSchedulerTest': 7, 'NvdaGestureBindingsTest': 7, 'NvdaTouchDispatcherTest': 10,
+                      'NvdaGestureSensitivityControlsTest': 3}
+          suites = {x.get('name', '').rsplit('.', 1)[-1]: int(x.get('tests', 0)) for x in results}
+          assert tests >= 179 and failures == 0 and skipped == 0, (tests, failures, skipped)
+          for suite, minimum in required.items():
+              assert suites.get(suite, 0) >= minimum, (suite, suites.get(suite, 0))
+          print(f'{tests} automated tests passed; {failures} failures; {skipped} skipped')
+          print('Required gesture, feedback and settings suites:', {k: suites[k] for k in required})
           PYTEST
       - name: Verify that the APK includes the tested Windows helper
         run: |
@@ -156,6 +232,7 @@ jobs:
               assert wfm_meta['commandProtocol'] == 3
               assert not any('winlatorTestGuard' in name or 'test_no_injection_plugin' in name or 'wfm-delayed-test' in name for name in apk.namelist())
               assert b'class SynthDriver' in apk.read('assets/nvda/winlatorAndroid.py')
+              assert apk.read('assets/nvda/winlatorStartup.py') == pathlib.Path('runtime-nvda/winlatorStartup.py').read_bytes()
           assert helper.startswith(b'MZ') and packaged == helper
           print('APK includes the tested Windows helper:', hashlib.sha256(helper).hexdigest())
           PYAPK
@@ -166,7 +243,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: accessibility-test-results
-          path: app/app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/app/build/reports/tests/testDebugUnitTest/
+            app/app/build/test-results/testDebugUnitTest/
+            ${{ runner.temp }}/android-gradle-attempt-*.log
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload installable APK
@@ -183,6 +263,8 @@ jobs:
           sha256sum Winlator-VI-NVDA.apk > Winlator-VI-NVDA.apk.sha256
           tag="nvda-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           cat > /tmp/preview-notes.md <<'NOTES'
+          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Vuốt gấp khúc một ngón có dung sai theo độ dài. Chạm ba/bốn ngón bị Android hủy có thể khôi phục lệnh tùy chỉnh khi ngữ cảnh vẫn phù hợp; các lệnh có nguy cơ xóa dữ liệu cần bật tùy chọn riêng. Các chuỗi vuốt bị hủy vẫn bị loại. Không tự đọc tiêu điểm khi mở mục. Với danh sách game WTWindow, so sánh nội dung thực tế trước/sau phím, chỉ đọc phần thay đổi nếu chưa có lời đọc tự nhiên; không đọc tiêu đề hoặc mục cũ, không gửi lại phím. Giữ phím X trong 40 ms như bản trước. Giọng đọc theo thiết lập của người dùng, không tự chuyển Việt–Trung. Chưa xác nhận độ nhạy trên thiết bị thật.
+
           Bản 48 sửa phản hồi đọc sau thao tác: ưu tiên lời đọc tự nhiên của NVDA tại đúng tiêu điểm; đọc bổ sung chỉ lấy dòng hoặc ký tự hiện tại trong ô văn bản, không đọc lại cả tài liệu. Khôi phục thêm mẫu UTF-8 bị giải mã nhầm thành Windows-1252 đã có trong nhật ký; không đổi nội dung tệp hoặc bảng mã toàn môi trường.
 
           Alt+F4 trong bộ điều khiển dùng yêu cầu đóng chuẩn Windows (SC_CLOSE), theo dõi cửa sổ gốc và giữ hộp hỏi lưu của ứng dụng. Không gửi lại tổ hợp X sau yêu cầu đóng, không buộc kết thúc tiến trình và không đóng cửa sổ mới nếu tiêu điểm đã thay đổi trong khi chờ.
@@ -191,8 +273,8 @@ jobs:
 
           Truy vấn nhãn của trình quản lý tệp dùng văn bản lưu sẵn để tránh lỗi chờ luồng giao diện khi đổi thư mục. Lỗi có thêm mã hệ thống, vị trí mã và thao tác liên quan, không ghi đối số hoặc thông báo có thể chứa dữ liệu nhập. Nhật ký vẫn tối đa 500.000 ký tự và tự loại bản cũ nhất.
 
-          Kiểm thử gồm dòng văn bản nhiều dòng, hộp xác nhận đóng/hủy, mở ứng dụng có tiến trình con và các kiểm thử hồi quy hiện có. Wine trên máy tính và Robolectric không thay thế kiểm thử OnePlus/Box64. Lỗi tương thích .NET của Locale Emulator chưa được giải quyết bởi bản sửa cầu nối này. Không khẳng định đọc được mọi game; vấn đề ba/bốn ngón vẫn để riêng.
+          Kiểm thử gồm dòng văn bản nhiều dòng, hộp xác nhận đóng/hủy, mở ứng dụng có tiến trình con và các kiểm thử hồi quy hiện có. Wine trên máy tính và Robolectric không thay thế kiểm thử OnePlus/Box64. Lỗi tương thích .NET của Locale Emulator chưa được giải quyết bởi bản sửa cầu nối này. Không khẳng định đọc được mọi game hoặc khôi phục được mọi cử chỉ bị Android hủy.
 
           Android 8 trở lên, ARM64, cùng chữ ký bản trước. Đóng môi trường cũ, cài cập nhật rồi mở lại; không cần xóa dữ liệu. Người dùng tự tắt TalkBack khi dùng NVDA. Nhấn Quay lại để mở menu điều khiển.
           NOTES
-          gh release create "$tag" Winlator-VI-NVDA.apk Winlator-VI-NVDA.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Winlator — sửa đóng cửa sổ, đọc văn bản và theo dõi khởi động game' --notes-file /tmp/preview-notes.md
+          gh release create "$tag" Winlator-VI-NVDA.apk Winlator-VI-NVDA.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Winlator — cải tiến cử chỉ, độ nhạy và phản hồi NVDA' --notes-file /tmp/preview-notes.md

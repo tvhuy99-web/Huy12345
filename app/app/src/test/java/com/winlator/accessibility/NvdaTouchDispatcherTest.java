@@ -18,8 +18,8 @@ import static org.robolectric.Shadows.shadowOf;
 public class NvdaTouchDispatcherTest {
     private final List<String> gestures=new ArrayList<>();
     private final List<Boolean> locks=new ArrayList<>();
-    private final NvdaTouchDispatcher dispatcher=new NvdaTouchDispatcher(
-        new NvdaGestureRecognizer(new Handler(Looper.getMainLooper()),1,(count,kind)->gestures.add(count+":"+kind)),locks::add);
+    private final NvdaGestureRecognizer recognizer=new NvdaGestureRecognizer(new Handler(Looper.getMainLooper()),1,(count,kind)->gestures.add(count+":"+kind));
+    private final NvdaTouchDispatcher dispatcher=new NvdaTouchDispatcher(recognizer,locks::add);
     private boolean event(long time,int action,boolean available,int source,int... ids) {
         MotionEvent.PointerProperties[] props=new MotionEvent.PointerProperties[ids.length];
         MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[ids.length];
@@ -27,7 +27,7 @@ public class NvdaTouchDispatcherTest {
             props[i]=new MotionEvent.PointerProperties();props[i].id=ids[i];props[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
             coords[i]=new MotionEvent.PointerCoords();coords[i].x=100+ids[i]*5;coords[i].y=100;
         }
-        MotionEvent e=MotionEvent.obtain(0,time,action,ids.length,props,coords,0,0,1,1,0,0,source,0);
+        MotionEvent e=MotionEvent.obtain(0,time,action,ids.length,props,coords,0,0,1,1,0,0,source,action==MotionEvent.ACTION_CANCEL?MotionEvent.FLAG_CANCELED:0);
         try {return dispatcher.dispatch(e,available);}finally {e.recycle();}
     }
     private boolean touch(long time,int action,boolean available,int... ids) {
@@ -82,5 +82,32 @@ public class NvdaTouchDispatcherTest {
         touch(100,MotionEvent.ACTION_DOWN,true,1);touch(140,MotionEvent.ACTION_UP,true,1);
         assertTrue(dispatcher.diagnostics().contains("khóa từ 2 ngón"));
         assertTrue(dispatcher.diagnostics().contains("cuối=CANCEL"));
+    }
+
+    @Test public void flaggedAndroidCancelTraversesDispatcherAndRecoversOnceWithActualBinding() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("3:tap","key:Ctrl+Enter");
+        recognizer.setCancelledTapPolicy((f,k)->b.allowCancelledTap(f,k,NvdaShortcut.parse(NvdaGestureBindings.shortcutFor(b.action(NvdaGestureBindings.id(f,k)))),false));
+        downThree();assertTrue(touch(135,MotionEvent.ACTION_CANCEL,true,1,7,19));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertEquals(List.of("3:tap"),gestures);
+        assertEquals(List.of(true,true,false),locks);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));assertEquals(1,gestures.size());
+    }
+
+    @Test public void strayFourthPointerAfterCancelInvalidatesRecoveredThreeFingerTap() {
+        recognizer.setCancelledTapPolicy((f,k)->true);
+        downThree();touch(135,MotionEvent.ACTION_CANCEL,true,1,7,19);
+        assertFalse(touch(142,MotionEvent.ACTION_POINTER_DOWN|(3<<8),true,1,7,19,23));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertTrue(gestures.isEmpty());
+    }
+
+    @Test public void localFocusLossStillCancelsRecoveredTap() {
+        recognizer.setCancelledTapPolicy((f,k)->true);
+        downThree();touch(135,MotionEvent.ACTION_CANCEL,true,1,7,19);
+        dispatcher.cancel();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(gestures.isEmpty());
     }
 }

@@ -26,6 +26,7 @@ public final class NvdaKeySender {
                     NvdaDiagnosticLog.record(released?"keys.delivered":"keys.failed",NvdaDiagnosticLog.shortcut(shortcut.canonical()));
                     if(request==generation) {if(released)delivered.run();else failed.run();}next();
                 };
+                // Restore established dwell for applications polling input state.
                 handler.postDelayed(release,40);
             }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);releaseOwned();busy=false;if(request==generation)failed.run();next();}
         });next();return true;

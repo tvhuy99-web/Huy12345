@@ -57,6 +57,20 @@
     <string name="disabled">Disabled</string>
     <string name="container">Container</string>
     <string name="screen_size">Screen Size</string>
+    <string name="skip_graphics_rendering">Skip graphics rendering (Performance mode)</string>
+    <string name="graphics_performance_mode">Display and performance mode</string>
+    <string name="graphics_mode_normal">Normal display</string>
+    <string name="graphics_mode_compatible">Hidden display – High compatibility</string>
+    <string name="graphics_mode_maximum">Hidden display – Maximum performance (some games may fail)</string>
+    <string name="graphics_display_hidden">Display hidden.</string>
+    <string name="graphics_display_visible">Display visible.</string>
+    <string name="graphics_mode_restart_required">Change mode and restart the environment.</string>
+    <string-array name="graphics_performance_entries">
+        <item>@string/graphics_mode_normal</item>
+        <item>@string/graphics_mode_compatible</item>
+        <item>@string/graphics_mode_maximum</item>
+    </string-array>
+    <string name="screen_orientation">Screen Orientation</string>
     <string name="new_environment_variable">New Environment Variable</string>
     <string name="environment_variables">Environment Variables</string>
     <string name="value">Value</string>
@@ -317,6 +331,7 @@
     <string name="active_windows">Active Windows</string>
     <string name="show_desktop">Show Desktop</string>
     <string name="language">Language</string>
+    <string name="windows_locale">Windows Locale (Code Page)</string>
     <string name="image_cache_size">Image Cache Size</string>
     <string name="pip_mode">PiP Mode</string>
     <string name="adrenotools_driver">Adrenotools Driver</string>

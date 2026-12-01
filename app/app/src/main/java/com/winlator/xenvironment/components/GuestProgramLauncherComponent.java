@@ -101,6 +101,11 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir+UnixSocketConfig.SYSVSHM_SERVER_PATH);
 
         if (this.envVars != null) envVars.putAll(this.envVars);
+        String effectiveLocale = envVars.has("LC_ALL") ? envVars.get("LC_ALL") : envVars.get("LANG");
+        File localeDir = LocaleHelper.ensureGlibcUtf8Locales(rootDir, effectiveLocale);
+        if (localeDir != null) {
+            envVars.put("LOCPATH", localeDir.getPath());
+        }
 
         File shmDir = new File(rootDir, "/tmp/shm");
         if (!shmDir.isDirectory()) shmDir.mkdirs();

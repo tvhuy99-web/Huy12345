@@ -16,6 +16,9 @@ public final class NvdaCommandChannel {
     }
     public JSONObject exchange(String action,String text) throws Exception {return exchange(action,text,()->true,0);}
     public JSONObject exchange(String action,String text,BooleanSupplier current,long recoveryWaitMs) throws Exception {
+        return exchange(action,text,current,recoveryWaitMs,UUID.randomUUID().toString(),System.nanoTime());
+    }
+    public JSONObject exchange(String action,String text,BooleanSupplier current,long recoveryWaitMs,String id,long queuedNs) throws Exception {
         long began=System.nanoTime(),until=began+Math.max(0,recoveryWaitMs)*1000000L;
         JSONObject state=null;boolean fast=false;
         do {
@@ -30,10 +33,10 @@ public final class NvdaCommandChannel {
             if(System.nanoTime()>=until)break;
             Thread.sleep(40);
         }while(true);
-        if(!fresh(state)) {NvdaDiagnosticLog.record("command.unavailable",action+"; recoveryWaitMs="+((System.nanoTime()-began)/1000000));return null;}
+        if(!fresh(state)) {NvdaDiagnosticLog.record("command.unavailable","id="+id+"; "+action+"; recoveryWaitMs="+((System.nanoTime()-began)/1000000));return null;}
         synchronized(fast?keyLock:controlLock) {
             if(!current.getAsBoolean())return null;
-            return transact(action,text,state,fast,current,began);
+            return transact(action,text,state,fast,current,began,id,queuedNs);
         }
     }
     public boolean isFresh() {
@@ -45,8 +48,8 @@ public final class NvdaCommandChannel {
         return state.optInt("commandProtocol")==1&&age>=-5000&&age<=15000&&"ready".equals(state.optString("state"))
             &&state.optString("session").matches("[a-f0-9]{32}");
     }
-    private JSONObject transact(String action,String text,JSONObject state,boolean fast,BooleanSupplier current,long began) throws Exception {
-        String session=state.getString("session"),id=UUID.randomUUID().toString();
+    private JSONObject transact(String action,String text,JSONObject state,boolean fast,BooleanSupplier current,long began,String id,long queuedNs) throws Exception {
+        String session=state.getString("session");
         if(text==null||text.length()>512)return null;
         long now=System.currentTimeMillis();
         String prefix=fast?"winlator-key":"winlator";
@@ -59,6 +62,7 @@ public final class NvdaCommandChannel {
         // Read-only feedback can be delayed during a window transition; it never blocks the key mailbox.
         boolean acknowledged=false;
         long sent=System.nanoTime(),deadline=sent+("external_feedback".equals(action)?5000000000L:3000000000L);
+        long queueToSendMs=(sent-queuedNs)/1000000;
         try {
             while(System.nanoTime()<deadline) {
                 if(!current.getAsBoolean()||Thread.currentThread().isInterrupted()) {NvdaDiagnosticLog.record("command.cancelled","id="+id+"; lifecycle changed");return null;}
@@ -66,11 +70,18 @@ public final class NvdaCommandChannel {
                     JSONObject reply=read(replyFile);
                     if(id.equals(reply.optString("id"))&&session.equals(reply.optString("session"))) {
                         acknowledged=true;
-                        NvdaDiagnosticLog.record("command.reply","id="+id+"; elapsedMs="+((System.nanoTime()-sent)/1000000)
-                            +"; ok="+reply.optBoolean("ok")+"; effect="+reply.optString("effect"));replyFile.delete();return reply;
+                        long acknowledgedNs=System.nanoTime();
+                        NvdaDiagnosticLog.record("command.reply","id="+id+"; elapsedMs="+((acknowledgedNs-sent)/1000000)
+                            +"; ok="+reply.optBoolean("ok")+"; effect="+reply.optString("effect"));
+                        NvdaDiagnosticLog.record("command.timing","id="+id+"; action="+action
+                            +("external_feedback".equals(action)&&text.matches("[a-f0-9-]{1,64}")?"; trigger="+text:"")
+                            +"; queueToSendMs="+queueToSendMs+"; replyMs="+((acknowledgedNs-sent)/1000000)
+                            +"; totalToReplyMs="+((acknowledgedNs-queuedNs)/1000000)
+                            +"; effect="+reply.optString("effect")+"; ok="+reply.optBoolean("ok"));
+                        replyFile.delete();return reply;
                     }
                 }catch(IOException|org.json.JSONException ignored) { }
-                Thread.sleep(20);
+                Thread.sleep(5);
             }
             NvdaDiagnosticLog.record("command.timeout","id="+id+"; action="+action+"; elapsedMs="+((System.nanoTime()-sent)/1000000));return null;
         }finally {

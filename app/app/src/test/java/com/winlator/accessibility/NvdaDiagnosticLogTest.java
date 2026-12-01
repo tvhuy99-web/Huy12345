@@ -44,4 +44,21 @@ public class NvdaDiagnosticLogTest {
         String report=log.snapshot("");assertTrue(report.length()<=500000);assertTrue(report.contains("#6000 "));
         log.clear();assertFalse(log.snapshot("").contains("[worker]"));
     }
+    @Test public void speechTimingUsesActualUtteranceIdEvenWhenGesturesOverlap() {
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();
+        log.append("gesture.recognized","fingers=1; kind=right");
+        log.append("tts.queue","id=nvda-1; characters=10");
+        log.append("gesture.recognized","fingers=1; kind=left");
+        log.append("tts.queue","id=nvda-2; characters=10");
+        log.append("tts.start","nvda-1");
+        log.append("tts.start","nvda-2");
+        String report=log.snapshot("");
+        assertTrue(report.contains("[tts.timing] id=nvda-1; queueToStartMs="));
+        assertTrue(report.contains("[tts.timing] id=nvda-2; queueToStartMs="));
+        assertFalse(report.contains("[gesture.timing]"));
+        log.append("tts.queue","id=nvda-3; characters=10");
+        log.append("tts.stop","cancel");
+        log.append("tts.start","nvda-3");
+        assertFalse(log.snapshot("").contains("[tts.timing] id=nvda-3;"));
+    }
 }

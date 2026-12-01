@@ -47,6 +47,23 @@ public class NvdaCommandChannelTest {
             assertTrue(result.get(3,TimeUnit.SECONDS));
         } finally {executor.shutdownNow();}
     }
+    @Test public void explicitCommandIdSurvivesMailboxAndTimingWithoutLeakingInput() throws Exception {
+        File dir=config(System.currentTimeMillis()/1000,1);
+        NvdaCommandChannel channel=new NvdaCommandChannel(dir);
+        String id=java.util.UUID.randomUUID().toString();
+        NvdaDiagnosticLog.shared().clear();
+        ExecutorService executor=Executors.newSingleThreadExecutor();
+        try {
+            Future<JSONObject> result=executor.submit(()->channel.exchange("text","PRIVATE_TIMING_INPUT",()->true,0,id,System.nanoTime()));
+            JSONObject request=awaitRequest(new File(dir,"winlator-command.json"));
+            assertEquals(id,request.getString("id"));
+            acknowledge(dir,"winlator-reply.json",request);
+            assertEquals(id,result.get(3,TimeUnit.SECONDS).getString("id"));
+            String log=NvdaDiagnosticLog.shared().snapshot("");
+            assertTrue(log.contains("[command.timing] id="+id+"; action=text; queueToSendMs="));
+            assertFalse(log.contains("PRIVATE_TIMING_INPUT"));
+        } finally {executor.shutdownNow();}
+    }
     @Test public void timedOutGestureIsRemovedSoItCannotRunLater() throws Exception {
         File dir=config(System.currentTimeMillis()/1000,1);
         assertFalse(new NvdaCommandChannel(dir).send("enter",""));

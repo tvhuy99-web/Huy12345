@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -33,6 +34,7 @@ import androidx.preference.PreferenceManager;
 import com.winlator.box64.Box64Preset;
 import com.winlator.box64.Box64PresetManager;
 import com.winlator.container.Container;
+import com.winlator.container.GraphicsPerformanceMode;
 import com.winlator.container.ContainerManager;
 import com.winlator.container.Drive;
 import com.winlator.container.GraphicsDrivers;
@@ -47,6 +49,7 @@ import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.container.GraphicsDriverPicker;
 import com.winlator.core.KeyValueSet;
+import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineInfo;
@@ -163,6 +166,17 @@ public class ContainerDetailFragment extends Fragment {
         final Spinner sWinVersion = view.findViewById(R.id.SWinVersion);
         sWinVersion.setTag((byte)-1);
 
+        final Spinner sWineLocale = view.findViewById(R.id.SWineLocale);
+        sWineLocale.setSelection(LocaleHelper.getContainerLocaleIndex(isEditMode() ? container.getLCAll() : ""));
+
+        final Spinner sGraphicsPerformance = view.findViewById(R.id.SGraphicsPerformance);
+        final int initialGraphicsMode = isEditMode() ? container.getGraphicsPerformanceMode().ordinal() : GraphicsPerformanceMode.COMPATIBLE.ordinal();
+        sGraphicsPerformance.setSelection(initialGraphicsMode);
+
+        final Spinner sScreenOrientation = view.findViewById(R.id.SScreenOrientation);
+        String currentOrientation = isEditMode() ? container.getScreenOrientation() : Container.SCREEN_ORIENTATION_PORTRAIT;
+        sScreenOrientation.setSelection(Container.SCREEN_ORIENTATION_LANDSCAPE.equals(currentOrientation) ? 1 : (Container.SCREEN_ORIENTATION_AUTO.equals(currentOrientation) ? 2 : 0));
+
         final Spinner sBox64Preset = view.findViewById(R.id.SBox64Preset);
         Box64PresetManager.loadSpinner(sBox64Preset, isEditMode() ? container.getBox64Preset() : preferences.getString("box64_preset", Box64Preset.DEFAULT));
 
@@ -200,6 +214,11 @@ public class ContainerDetailFragment extends Fragment {
                 byte startupSelection = (byte)sStartupSelection.getSelectedItemPosition();
                 String box64Preset = Box64PresetManager.getSpinnerSelectedId(sBox64Preset);
                 String desktopTheme = getDesktopTheme(view);
+                String lcAll = LocaleHelper.getContainerLocaleByIndex(sWineLocale.getSelectedItemPosition());
+                int graphicsModePosition = sGraphicsPerformance.getSelectedItemPosition();
+                GraphicsPerformanceMode graphicsPerformanceMode = GraphicsPerformanceMode.values()[graphicsModePosition < 0 ? initialGraphicsMode : graphicsModePosition];
+                int orientationPos = sScreenOrientation.getSelectedItemPosition();
+                String screenOrientation = orientationPos == 1 ? Container.SCREEN_ORIENTATION_LANDSCAPE : (orientationPos == 2 ? Container.SCREEN_ORIENTATION_AUTO : Container.SCREEN_ORIENTATION_PORTRAIT);
 
                 if (isEditMode()) {
                     container.setName(name);
@@ -219,6 +238,9 @@ public class ContainerDetailFragment extends Fragment {
                     container.setStartupSelection(startupSelection);
                     container.setBox64Preset(box64Preset);
                     container.setDesktopTheme(desktopTheme);
+                    container.setLCAll(lcAll);
+                    container.setGraphicsPerformanceMode(graphicsPerformanceMode);
+                    container.setScreenOrientation(screenOrientation);
                     container.saveData();
 
                     saveWineRegistryKeys(view);
@@ -247,6 +269,10 @@ public class ContainerDetailFragment extends Fragment {
                     data.put("startupSelection", startupSelection);
                     data.put("box64Preset", box64Preset);
                     data.put("desktopTheme", desktopTheme);
+                    if (!lcAll.isEmpty()) data.put("lcAll", lcAll);
+                    data.put("graphicsPerformanceMode", graphicsPerformanceMode.id);
+                    data.put("skipGraphicsRendering", graphicsPerformanceMode.hidesDisplay());
+                    data.put("screenOrientation", screenOrientation);
 
                     if (wineInfos.size() > 1) {
                         data.put("wineVersion", wineInfos.get(sWineVersion.getSelectedItemPosition()).identifier());
