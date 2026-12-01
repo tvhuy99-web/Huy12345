@@ -106,6 +106,12 @@ public final class NvdaGestureBindings {
         for(String id:DEFAULTS.keySet())if(!"none".equals(action(id)))result.add(id);
         return result;
     }
+    /** Diagnostic identifiers only; never include notes or custom shortcut text. */
+    String boardOpeners() {
+        List<String> result=new ArrayList<>();
+        for(String id:DEFAULTS.keySet())if("assigned_gestures".equals(action(id)))result.add(id);
+        return result.isEmpty()?"none":String.join(",",result);
+    }
     /** Shared concise spoken label, with notes as display text only. */
     public String entryLabel(String id) {
         String gesture=gestureLabel(id);

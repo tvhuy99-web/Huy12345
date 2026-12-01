@@ -32,7 +32,7 @@ public final class NvdaGestureSettingsDialog {
     }
     public void show() {
         ListView list=new ListView(context);list.setId(android.R.id.list);adapter=new ArrayAdapter<>(context,android.R.layout.simple_list_item_1,new ArrayList<>());
-        list.setAdapter(adapter);refresh();
+        list.setAdapter(adapter);reload();refresh();
         list.setOnItemClickListener((parent,view,position,id)->{
             if(position<ids.size())choose(ids.get(position));
             else showFileMenu();
@@ -45,7 +45,7 @@ public final class NvdaGestureSettingsDialog {
             .setNegativeButton(R.string.nvda_gesture_close,null).setNeutralButton(R.string.nvda_gesture_reset,null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(b->
             new AlertDialog.Builder(context).setMessage(notesEditable?R.string.nvda_gesture_reset_notes_question:R.string.nvda_gesture_reset_question)
-                .setPositiveButton(android.R.string.ok,(d,w)->{if(notesEditable)bindings.reset();else bindings.resetMappings();save();})
+                .setPositiveButton(android.R.string.ok,(d,w)->{reload();if(notesEditable)bindings.reset();else bindings.resetMappings();save();})
                 .setNegativeButton(android.R.string.cancel,null).show()));
         dialog.show();
     }
@@ -55,9 +55,22 @@ public final class NvdaGestureSettingsDialog {
         adapter.add(context.getString(R.string.nvda_gesture_import_export));
         adapter.notifyDataSetChanged();
     }
-    private void save() {container.putExtra(NvdaGestureBindings.EXTRA,bindings.json());container.saveData();refresh();}
+    private void reload() {bindings=new NvdaGestureBindings(container.getExtra(NvdaGestureBindings.EXTRA));}
+    private void save() {
+        container.putExtra(NvdaGestureBindings.EXTRA,bindings.json());container.saveData();refresh();
+        NvdaDiagnosticLog.record("gesture.profile.saved","container="+container.id+"; boardOpeners="+bindings.boardOpeners());
+    }
+    private void setMapping(String id,String action) {
+        // Apply an individual edit to the current profile, not a snapshot
+        // captured when an older dialog was opened.
+        reload();bindings.set(id,action);save();
+        NvdaDiagnosticLog.record("gesture.mapping.saved","container="+container.id+"; gesture="+id
+            +"; action="+(action.startsWith("key:")?"custom":action));
+    }
+    private void setNote(String id,String note) {reload();bindings.setNote(id,note);save();}
     private void editNote(String id) {
         if(!notesEditable)return;
+        reload();
         EditText input=new EditText(context);input.setId(android.R.id.edit);input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(NvdaGestureBindings.MAX_NOTE_LENGTH)});
@@ -67,16 +80,17 @@ public final class NvdaGestureSettingsDialog {
         box.setPadding(padding,0,padding,0);box.addView(input,new FrameLayout.LayoutParams(-1,-2));
         AlertDialog dialog=new AlertDialog.Builder(context).setTitle(R.string.nvda_gesture_note)
             .setMessage(NvdaGestureBindings.gestureLabel(id)+", "+NvdaGestureBindings.actionLabel(bindings.action(id)))
-            .setView(box).setPositiveButton(R.string.nvda_gesture_save,(d,w)->{bindings.setNote(id,input.getText().toString());save();})
-            .setNeutralButton(R.string.nvda_gesture_note_remove,(d,w)->{bindings.setNote(id,"");save();})
+            .setView(box).setPositiveButton(R.string.nvda_gesture_save,(d,w)->setNote(id,input.getText().toString()))
+            .setNeutralButton(R.string.nvda_gesture_note_remove,(d,w)->setNote(id,""))
             .setNegativeButton(android.R.string.cancel,null).create();
         dialog.show();input.requestFocus();
     }
     private void choose(String id) {
+        reload();
         String[] values=NvdaGestureBindings.ACTIONS;String[] names=new String[values.length];int selected=-1;
         for(int i=0;i<values.length;i++) {names[i]=NvdaGestureBindings.actionLabel(values[i]);if(bindings.action(id).equals(values[i]))selected=i;}
         new AlertDialog.Builder(context).setTitle(NvdaGestureBindings.gestureLabel(id))
-            .setSingleChoiceItems(names,selected,(d,index)->{bindings.set(id,values[index]);save();d.dismiss();})
+            .setSingleChoiceItems(names,selected,(d,index)->{setMapping(id,values[index]);d.dismiss();})
             .setNeutralButton(R.string.nvda_gesture_custom,(d,w)->custom(id))
             .setNegativeButton(android.R.string.cancel,null).show();
     }
@@ -89,7 +103,7 @@ public final class NvdaGestureSettingsDialog {
         AlertDialog dialog=new AlertDialog.Builder(context).setTitle(R.string.nvda_gesture_custom).setView(box)
             .setPositiveButton(R.string.nvda_gesture_save,null).setNegativeButton(android.R.string.cancel,null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
-            try {bindings.set(id,"key:"+NvdaShortcut.parse(input.getText().toString()).display());save();dialog.dismiss();}
+            try {setMapping(id,"key:"+NvdaShortcut.parse(input.getText().toString()).display());dialog.dismiss();}
             catch(IllegalArgumentException e) {input.setError(context.getString(R.string.nvda_gesture_invalid_shortcut));}
         }));dialog.show();input.requestFocus();
     }
@@ -101,6 +115,7 @@ public final class NvdaGestureSettingsDialog {
     }
     private void exportProfile() {
         try {
+            reload();
             File file=writeProfileFile(context,container,bindings);
             Uri uri=FileProvider.getUriForFile(context,context.getPackageName()+".FileProvider",file);
             Intent send=new Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM,uri)
@@ -142,7 +157,7 @@ public final class NvdaGestureSettingsDialog {
                 out.write(buf,0,n);
             }
             NvdaGestureBindings imported=NvdaGestureBindings.parseStrict(out.toString(StandardCharsets.UTF_8.name()));
-            if(!notesEditable)imported.keepNotesFrom(bindings);
+            if(!notesEditable) {reload();imported.keepNotesFrom(bindings);}
             bindings=imported;
             save();
             return true;

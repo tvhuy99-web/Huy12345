@@ -58,6 +58,38 @@ public class NvdaGestureSettingsDialogTest {
         assertEquals("",new NvdaGestureBindings(container.getExtra(NvdaGestureBindings.EXTRA)).note("1:up"));
         root.dismiss();activity.finish();
     }
+    private void chooseMapping(ListView list,String gesture,String action) {
+        int row=NvdaGestureBindings.gestures().indexOf(gesture);
+        assertTrue(row>=0);list.performItemClick(null,row,row);idle();
+        AlertDialog chooser=ShadowAlertDialog.getLatestAlertDialog();
+        int option=java.util.Arrays.asList(NvdaGestureBindings.ACTIONS).indexOf(action);
+        assertTrue(option>=0);chooser.getListView().performItemClick(null,option,option);idle();
+    }
+    @Test public void restoringLeftKeepsDoubleHoldBoardAssignmentEvenWithOlderDialog() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).setup().get();
+        Container container=new Container(6);container.setRootDir(temporary.newFolder());
+        NvdaGestureSettingsDialog older=new NvdaGestureSettingsDialog(activity,container);
+        older.show();idle();
+        AlertDialog olderRoot=ShadowAlertDialog.getLatestAlertDialog();
+        ListView olderList=olderRoot.findViewById(android.R.id.list);
+        new NvdaGestureSettingsDialog(activity,container).show();idle();
+        AlertDialog newerRoot=ShadowAlertDialog.getLatestAlertDialog();
+        ListView newerList=newerRoot.findViewById(android.R.id.list);
+        chooseMapping(newerList,"1:left","assigned_gestures");
+        chooseMapping(newerList,"1:double_hold","assigned_gestures");
+        NvdaGestureBindings both=new NvdaGestureBindings(container.getExtra(NvdaGestureBindings.EXTRA));
+        assertEquals("1:left,1:double_hold",both.boardOpeners());
+        newerRoot.dismiss();idle();
+        chooseMapping(olderList,"1:left","left");
+        Container reloaded=new Container(6);reloaded.setRootDir(container.getRootDir());
+        reloaded.loadData(new JSONObject(FileUtils.readString(container.getConfigFile())));
+        NvdaGestureBindings saved=new NvdaGestureBindings(reloaded.getExtra(NvdaGestureBindings.EXTRA));
+        assertEquals("left",saved.action("1:left"));
+        assertEquals("assigned_gestures",saved.action("1:double_hold"));
+        assertEquals("1:double_hold",saved.boardOpeners());
+        assertEquals("none",saved.action("1:hold"));
+        olderRoot.dismiss();activity.finish();
+    }
     @Test public void exportsGestureProfileToJsonFile() throws Exception {
         Activity activity=Robolectric.buildActivity(Activity.class).setup().get();
         Container container=new Container(4);container.setName("Longevity");container.setRootDir(temporary.newFolder());

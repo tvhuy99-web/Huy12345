@@ -203,7 +203,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     private void syncBindings() {
         String profile=activity.getContainer().getExtra(NvdaGestureBindings.EXTRA);
-        if(!profile.equals(profileData)) {profileData=profile;bindings=new NvdaGestureBindings(profile);}
+        if(!profile.equals(profileData)) {
+            profileData=profile;bindings=new NvdaGestureBindings(profile);
+            NvdaDiagnosticLog.record("gesture.profile.loaded","container="+activity.getContainer().id+"; boardOpeners="+bindings.boardOpeners());
+        }
     }
     private boolean shouldWaitForMultiTap(int fingers) {
         if(mode!=Mode.NORMAL)return true;
