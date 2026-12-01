@@ -1,4 +1,4 @@
-name: Build Vietnamese accessibility APK
+name: Build Vietnamese accessibility Release APK
 
 on:
   push:
@@ -177,7 +177,7 @@ jobs:
         run: |
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;24.0.8215888' 'cmake;3.22.1'
-      - name: Test Android accessibility and build APK
+      - name: Test Android accessibility and assemble optimized Release APK
         working-directory: app
         shell: bash
         run: |
@@ -185,7 +185,7 @@ jobs:
           # failures or compilation errors. A successful full run is required.
           for attempt in 1 2 3; do
             log="$RUNNER_TEMP/android-gradle-attempt-${attempt}.log"
-            if bash gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug 2>&1 | tee "$log"; then
+            if bash gradlew --no-daemon --stacktrace testReleaseUnitTest assembleRelease 2>&1 | tee "$log"; then
               exit 0
             else
               status=$?
@@ -204,7 +204,7 @@ jobs:
         run: |
           python3 - <<'PYTEST'
           import glob, xml.etree.ElementTree as E
-          results = [E.parse(p).getroot() for p in glob.glob('app/app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          results = [E.parse(p).getroot() for p in glob.glob('app/app/build/test-results/testReleaseUnitTest/TEST-*.xml')]
           tests = sum(int(x.get('tests', 0)) for x in results)
           failures = sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in results)
           skipped = sum(int(x.get('skipped', 0)) for x in results)
@@ -222,7 +222,7 @@ jobs:
           python3 - <<'PYAPK'
           import hashlib, pathlib, zipfile
           helper = pathlib.Path('app/app/src/main/assets/accessibility/winlator-a11y.exe').read_bytes()
-          with zipfile.ZipFile('app/app/build/outputs/apk/debug/app-debug.apk') as apk:
+          with zipfile.ZipFile('app/app/build/outputs/apk/release/app-release.apk') as apk:
               packaged = apk.read('assets/accessibility/winlator-a11y.exe')
               import json
               nvda = apk.read('assets/nvda/nvda-portable.zip')
@@ -240,11 +240,29 @@ jobs:
           assert helper.startswith(b'MZ') and packaged == helper
           print('APK includes the tested Windows helper:', hashlib.sha256(helper).hexdigest())
           PYAPK
+      - name: Verify Release package and non-debuggable manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/release-badging.txt"
+          grep -Eq "^package: name=\x27com.winlator\x27 versionCode=\x2748\x27" "$RUNNER_TEMP/release-badging.txt"
+          if grep -q "^application-debuggable" "$RUNNER_TEMP/release-badging.txt"; then
+            echo "::error::APK is debuggable; refusing Release publication."
+            exit 1
+          fi
+          python3 - <<'PYABI'
+          import zipfile
+          with zipfile.ZipFile("app/app/build/outputs/apk/release/app-release.apk") as apk:
+              libs = [n for n in apk.namelist() if n.startswith("lib/") and n.endswith(".so")]
+              assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs), libs
+              assert any(n == "lib/arm64-v8a/libwinlator.so" for n in libs), libs
+          PYABI
       - name: Verify APK uses the original signing certificate
         shell: bash
         run: |
           set -euo pipefail
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/apk-signature.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/app/build/outputs/apk/release/app-release.apk | tee "$RUNNER_TEMP/apk-signature.txt"
           expected=b97edd7d14831f28500b9c1f159ed44b0bd54cc9a92e93f4612a4f99bbeac3d6
           actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-signature.txt")
           test "$actual" = "$expected"
@@ -255,37 +273,23 @@ jobs:
         with:
           name: accessibility-test-results
           path: |
-            app/app/build/reports/tests/testDebugUnitTest/
-            app/app/build/test-results/testDebugUnitTest/
+            app/app/build/reports/tests/testReleaseUnitTest/
+            app/app/build/test-results/testReleaseUnitTest/
             ${{ runner.temp }}/android-gradle-attempt-*.log
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: Winlator-VI-accessibility
-          path: app/app/build/outputs/apk/debug/app-debug.apk
+          name: Winlator-VI-accessibility-release
+          path: app/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-      - name: Publish APK preview for phone download
+      - name: Publish optimized Release comparison APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/app/build/outputs/apk/debug/app-debug.apk Winlator-VI-NVDA.apk
-          sha256sum Winlator-VI-NVDA.apk > Winlator-VI-NVDA.apk.sha256
-          tag="nvda-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          cat > /tmp/preview-notes.md <<'NOTES'
-          Nâng cấp cử chỉ giai đoạn 1–4: phân tích toàn bộ đường vuốt một và hai ngón; chỉnh khoảng cách, thời gian và dung sai góc trong Cài đặt NVDA; phân biệt phản hồi đã cũ và lời đọc tự nhiên theo mã lệnh. Kiểm thử bắt buộc các nhóm nhận diện, thiết lập và phản hồi, không chấp nhận bài kiểm thử bị bỏ qua. Bảng gán cử chỉ không thay đổi. Vuốt gấp khúc một ngón có dung sai theo độ dài. Chạm ba/bốn ngón bị Android hủy có thể khôi phục lệnh tùy chỉnh khi ngữ cảnh vẫn phù hợp; các lệnh có nguy cơ xóa dữ liệu cần bật tùy chọn riêng. Các chuỗi vuốt bị hủy vẫn bị loại. Không tự đọc tiêu điểm khi mở mục. Với danh sách game WTWindow, so sánh nội dung thực tế trước/sau phím, chỉ đọc phần thay đổi nếu chưa có lời đọc tự nhiên; không đọc tiêu đề hoặc mục cũ, không gửi lại phím. Giữ phím X trong 40 ms như bản trước. Giọng đọc theo thiết lập của người dùng, không tự chuyển Việt–Trung. Chưa xác nhận độ nhạy trên thiết bị thật.
-
-          Bản 48 sửa phản hồi đọc sau thao tác: ưu tiên lời đọc tự nhiên của NVDA tại đúng tiêu điểm; đọc bổ sung chỉ lấy dòng hoặc ký tự hiện tại trong ô văn bản, không đọc lại cả tài liệu. Khôi phục thêm mẫu UTF-8 bị giải mã nhầm thành Windows-1252 đã có trong nhật ký; không đổi nội dung tệp hoặc bảng mã toàn môi trường.
-
-          Alt+F4 trong bộ điều khiển dùng yêu cầu đóng chuẩn Windows (SC_CLOSE), theo dõi cửa sổ gốc và giữ hộp hỏi lưu của ứng dụng. Không gửi lại tổ hợp X sau yêu cầu đóng, không buộc kết thúc tiến trình và không đóng cửa sổ mới nếu tiêu điểm đã thay đổi trong khi chờ.
-
-          Nhật ký mở ứng dụng theo dõi thêm trạng thái tiến trình, tiến trình con và cửa sổ hiển thị/ẩn, mã thoát khi lấy được; phân biệt tiến trình được tạo với giao diện sử dụng được. Theo dõi tối đa 120 giây cho mỗi lần mở, 16 tiến trình trong mỗi cây; tiến trình sống ngắn giữa hai lần lấy mẫu có thể không được quan sát. Cảnh báo một lần khi chưa thấy cửa sổ sau 5 giây. Không tự mở lại game.
-
-          Truy vấn nhãn của trình quản lý tệp dùng văn bản lưu sẵn để tránh lỗi chờ luồng giao diện khi đổi thư mục. Lỗi có thêm mã hệ thống, vị trí mã và thao tác liên quan, không ghi đối số hoặc thông báo có thể chứa dữ liệu nhập. Nhật ký vẫn tối đa 500.000 ký tự và tự loại bản cũ nhất.
-
-          Kiểm thử gồm dòng văn bản nhiều dòng, hộp xác nhận đóng/hủy, mở ứng dụng có tiến trình con và các kiểm thử hồi quy hiện có. Wine trên máy tính và Robolectric không thay thế kiểm thử OnePlus/Box64. Lỗi tương thích .NET của Locale Emulator chưa được giải quyết bởi bản sửa cầu nối này. Không khẳng định đọc được mọi game hoặc khôi phục được mọi cử chỉ bị Android hủy.
-
-          Android 8 trở lên, ARM64, cùng chữ ký bản trước. Đóng môi trường cũ, cài cập nhật rồi mở lại; không cần xóa dữ liệu. Người dùng tự tắt TalkBack khi dùng NVDA. Nhấn Quay lại để mở menu điều khiển.
-          NOTES
-          gh release create "$tag" Winlator-VI-NVDA.apk Winlator-VI-NVDA.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Winlator — cải tiến cử chỉ, độ nhạy và phản hồi NVDA' --notes-file /tmp/preview-notes.md
+          set -euo pipefail
+          cp app/app/build/outputs/apk/release/app-release.apk Winlator-VI-NVDA-Release.apk
+          sha256sum Winlator-VI-NVDA-Release.apk > Winlator-VI-NVDA-Release.apk.sha256
+          tag="nvda-release-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" Winlator-VI-NVDA-Release.apk Winlator-VI-NVDA-Release.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Winlator NVDA — Release ARM64' --notes 'Optimized non-debuggable Release build, signed with the existing public test certificate for update compatibility. Not private production signing. Android 8+, ARM64. Compare responsiveness on device against the Debug build.'
