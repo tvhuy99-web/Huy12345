@@ -690,15 +690,52 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(spoken,['坐标 x6 y1 z0'])
         self.assertEqual(cancelled,[])
 
-    def test_no_changed_content_means_no_old_menu_or_title_and_one_retry(self):
+    def test_no_changed_content_means_no_old_menu_or_title_and_bounded_wait(self):
         before=self.sample()
         obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'enter')
         obj._external_feedback('game-key',0)
         self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
-        delay,func,args=scheduled.pop()
-        self.assertEqual(delay,150);func(*args)
+        steps=0
+        while scheduled:
+            delay,func,args=scheduled.pop()
+            self.assertEqual(delay,100)
+            func(*args)
+            steps+=1
+        self.assertEqual(steps,25)
         self.assertEqual((spoken,cancelled,scheduled),([],[],[]))
         self.assertIn('game-content-unchanged',obj._diagnosticEvents[-1]['details'])
+
+    def test_transient_unavailable_sample_waits_and_reads_when_list_recovers(self):
+        before=self.sample((0,'Old item'))
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,None,'down')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
+        delay,func,args=scheduled.pop()
+        self.assertEqual(delay,100)
+        namespace['game_list_sample']=lambda identity:self.sample((0,'New item'))
+        func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))
+
+    def test_slow_custom_key_waits_beyond_old_cutoff_and_reads_coordinates(self):
+        before=self.sample(None,count=0)
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'z')
+        obj._external_feedback('game-key',0)
+        for _ in range(5):
+            delay,func,args=scheduled.pop()
+            func(*args)
+        self.assertEqual(spoken,[])
+        namespace['game_list_sample']=lambda identity:self.sample((0,'坐标 x6 y1 z0'),count=1)
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['坐标 x6 y1 z0'],[],[]))
+
+    def test_same_coordinate_after_transient_clear_still_speaks(self):
+        before=self.sample((0,'坐标 x6 y1 z0'),count=1)
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,self.sample(None,count=0),'z')
+        obj._external_feedback('game-key',0)
+        self.assertEqual(spoken,[]);self.assertEqual(len(scheduled),1)
+        namespace['game_list_sample']=lambda identity:self.sample((0,'坐标 x6 y1 z0'),count=1)
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['坐标 x6 y1 z0'],[],[]))
 
     def test_late_changed_row_reads_once_without_replaying_key(self):
         before=self.sample()

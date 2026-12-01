@@ -543,8 +543,8 @@ def game_list_sample(identity):
     # Owner-drawn lists without strings return item data, not text.
     if style & 0x2000 or (style & 0x30 and not style & 0x40):
         return None
-    count = _message(focus, 0x18B, timeout=25)  # LB_GETCOUNT
-    index = _message(focus, 0x188, timeout=25)  # LB_GETCURSEL
+    count = _message(focus, 0x18B, timeout=50)  # LB_GETCOUNT
+    index = _message(focus, 0x188, timeout=50)  # LB_GETCURSEL
     if count < 0 or index >= count:
         return None
     item = None
@@ -553,16 +553,16 @@ def game_list_sample(identity):
         # payload. It is NOT a selected first item. Only a real change in
         # that payload after a key may be announced.
         row = index if index >= 0 else 0
-        length = _message(focus, 0x18A, row, timeout=25)
+        length = _message(focus, 0x18A, row, timeout=50)
         if not 0 <= length <= 2048:
             return None
         # LB_GETTEXT has no capacity parameter; allow substantial headroom
         # instead of a length-sized allocation that races changing content.
         value = ctypes.create_unicode_buffer(32769)
-        copied = _message(focus, 0x189, row, ctypes.addressof(value), timeout=25)
+        copied = _message(focus, 0x189, row, ctypes.addressof(value), timeout=50)
         if not 0 <= copied <= 2048:
             return None
-        if _message(focus, 0x188, timeout=25) != index:
+        if _message(focus, 0x188, timeout=50) != index:
             return None
         item = (index, recover_legacy_text(value.value).strip())
     snapshot = native_window_snapshot()
@@ -1334,44 +1334,55 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return bool(self._externalKeys and self._externalKeys[-1]['id'] == key['id']
                         and (not key.get('keyChannel') or self._latestKeyId == key['id']))
 
-    def _game_list_feedback(self, key, serial, retry=False):
+    def _game_list_feedback(self, key, serial, attempt=0, saw_reset=False):
         trigger = key['id']
         if not self._game_observation_current(key, serial):
             self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed')
             return
         if self._protected_focus():
             return
+        max_attempts = 25
+        poll_ms = 100
         try:
             sample = game_list_sample(key['focus'])
-            text = game_content_change(key['gameSample'], sample)
             if not self._game_observation_current(key, serial):
-                return
-            if sample is None:
-                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-sample-unavailable')
                 return
             # The natural speech may arrive before or during observation.
             # Do not cancel it. Role-only announcements are not content.
             if (self._lastNaturalSpeech > key['started'] and self._naturalSpeechFocus == key['focus']
                     and self._lastSpeech == self._lastNaturalSpeech):
                 natural = self._speechText.strip(' .。').casefold()
-                title = sample['title'].strip(' .。').casefold()
+                title = (sample['title'] if sample else key['gameSample']['title']).strip(' .。').casefold()
                 if title and natural.startswith(title):
                     natural = natural[len(title):].strip(' .。')
                 if natural and natural not in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
                     self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-natural-content')
                     return
+            if sample is None:
+                if attempt < max_attempts:
+                    wx.CallLater(poll_ms, self._game_list_feedback, key, serial, attempt + 1, True)
+                    if attempt == 0:
+                        self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-sample-updating')
+                else:
+                    self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-sample-unavailable')
+                return
+            text = game_content_change(key['gameSample'], sample)
+            if not text and saw_reset and sample['item'] is not None:
+                # The list temporarily cleared or refreshed after the key, then
+                # repopulated with the same text (e.g. re-reading coordinates).
+                text = game_content_change(dict(key['gameSample'], item=None), sample)
             if text:
                 self._bridgeSpeech += 1
                 try:
                     ui.message(text)  # append; never cancel game speech
                 finally:
                     self._bridgeSpeech -= 1
-                self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; retry=' + str(retry))
-            elif not retry:
-                # At most one delayed check, only for this specific key.
-                # No timer on entry/focus/heartbeat, no key replay.
-                wx.CallLater(150, self._game_list_feedback, key, serial, True)
-                self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
+                self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt))
+            elif attempt < max_attempts:
+                next_reset = saw_reset or (sample['count'] == 0 and key['gameSample']['count'] > 0)
+                wx.CallLater(poll_ms, self._game_list_feedback, key, serial, attempt + 1, next_reset)
+                if attempt == 0:
+                    self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
             else:
                 self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-content-unchanged')
         except Exception as error:
