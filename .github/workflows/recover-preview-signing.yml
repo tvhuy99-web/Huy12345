@@ -1,0 +1,62 @@
+name: Recover original preview signing key (encrypted)
+on:
+  push:
+    branches: [feat/audio-game-speech-bridge]
+    paths: ['.github/workflows/recover-preview-signing.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: .preview-signing/debug.keystore
+          key: winlator-accessibility-debug-signing-v2
+          fail-on-cache-miss: true
+      - name: Verify original signing certificate and encrypt recovery backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          expected=b97edd7d14831f28500b9c1f159ed44b0bd54cc9a92e93f4612a4f99bbeac3d6
+          actual=$(keytool -exportcert -alias androiddebugkey -keystore .preview-signing/debug.keystore -storepass android | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          echo "Original certificate verified: $actual"
+          cat > "$RUNNER_TEMP/recovery.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEKTCCApGgAwIBAgIUfQMwaqiwucyTNQP/9H2gmEux9TIwDQYJKoZIhvcNAQEL
+          BQAwJDEiMCAGA1UEAwwZV2lubGF0b3Igc2lnbmluZyByZWNvdmVyeTAeFw0yNjEy
+          MDEwODU3NDNaFw0yNjEyMDgwODU3NDNaMCQxIjAgBgNVBAMMGVdpbmxhdG9yIHNp
+          Z25pbmcgcmVjb3ZlcnkwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQDj
+          1v2hRWPMn8Th2k8R0lu2DAV9vfT5cmAVm88wvaokVrUMfCVi0jEP2FwxwezzQDut
+          VuO9kbSLzzURuC/XH5IDcuT5jpnuBGX2dkg/YMZgiUP0mq2OGlV/YEKlitZqu/3v
+          Wq1wMdJ0RBnims54xfkjH/M62A9sezRjjjGR4Gmzuh8LWoa6DcMzLhyAbMeWkQ2F
+          tH0Kf/0MTB7BFhMKqVLRyZmdz1gxxbpFSbYfrZ0uPBgpUXJm0+5myH7ynVFAGiEJ
+          2jUzZZ+lZE2Nt2BNCEyQ4MMzFjViBeiMNzPCQKMwK5XGBPr9QjLX7sYEeuQHTIYG
+          7q4zwgdVw5HFjsjzl7RIrgQCvoB0v48d0AoiUQcrwaPgP7qqI75HjYlsiI8Lvrw2
+          Zh6Vbbmj6XHd72LEqR2+SZJVR+7o54rlQBjy1057BEv1lbi6DmXv7ijW4an1ba8k
+          QmI949ZUCPT2HztUMMjN7HjbQgCfvesS+9bv2GolenqwgLsZ5Qsv7rbViQDL0rEC
+          AwEAAaNTMFEwHQYDVR0OBBYEFOqfBoKZe/mqrFdxSKdPn7ukzCg/MB8GA1UdIwQY
+          MBaAFOqfBoKZe/mqrFdxSKdPn7ukzCg/MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
+          hvcNAQELBQADggGBAJTnB6n5yXgeVk0txwieOHCRGkhFgY/mo1NdsTGPIvHEmtlA
+          ACj+It9LmuBH7pDaB9xZXkGO2MvCYZW4fRD/mUGZlnJPwpbnLh8MWE6O4GRU8cwz
+          M81RLLTu1Omvu2VuCrii+CpANgtBAl4ufE3uw5Xziyv5V3JoWh2RhAcVX8iN7mP3
+          PBOdH+r3a4s0aGeZAGOdspLXldoARePdKO44BwIVUnIqe0rGMmVgkgXl5BbT1B7p
+          wJBOVMPMDEGWQYB6o2WkVeWyLO+ALkKUzZWZPBNJn4YNEtTwpnbgg0f2KnaY6B1V
+          yT81dwCmQTvVwLeTseI/PCdwXWHn5O3I7r7lwA5T0YMDeLvIbQJKDb9OXhxlHUmW
+          2tDyZRSAobTLi5Gk+XBfWDNak1+E0ciIT3eZiMG2vQfkyGYwMzl2YYdF/9azMv4B
+          iuXwIDGN6hUsTUbLTsH6ZNZym2t66kfq6u8Lt+I3hPHubRo1Zuu0EGMNRlu8Ruij
+          uHdy7d+Ee8xy2xTuKQ==
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes256 -outform DER -in .preview-signing/debug.keystore -out "$RUNNER_TEMP/preview-key.cms" "$RUNNER_TEMP/recovery.pem"
+          rm -f .preview-signing/debug.keystore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-preview-signing-recovery
+          path: ${{ runner.temp }}/preview-key.cms
+          retention-days: 1
+          if-no-files-found: error
