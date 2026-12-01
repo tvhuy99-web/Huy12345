@@ -47,15 +47,15 @@ final class NvdaSwipePath {
         // A long rounded one-finger corner needs proportionally more room
         // than a short stroke. Retain the stricter two-finger agreement and
         // straight-stroke checks; do not accept a third substantial reversal.
-        float deviation=distance*.65f;
-        if(turn && start.length==2) deviation=Math.max(deviation,length*.28f);
+        float deviation=distance*.75f;
+        if(turn) deviation=Math.max(deviation,length*.28f);
         float peak = 0;
         for (int i=from+1; i<=to; i++) {
             float[] p = points.get(i);
             float x = p[0]-start[0], y = p[1]-start[1];
             float progress = along(direction,x,y);
-            // Allow finger wobble and rounded corners, but reject a real extra leg.
-            if (peak-progress > distance*.55f || progress < -distance*.55f
+            // Allow natural finger wobble and rounded corners, while still rejecting a real third leg.
+            if (peak-progress > distance*.65f || progress < -distance*.65f
                     || Math.abs(dx*y-dy*x)/length > deviation) return false;
             peak = Math.max(peak,progress);
         }
@@ -67,13 +67,14 @@ final class NvdaSwipePath {
                 float progress = along(direction,x,y);
                 float fingerLength = (float)Math.hypot(x,y);
                 if (progress < distance*.25f || progress < fingerLength*.6f) return false;
+                float fingerDeviation = turn ? Math.max(distance*.75f, fingerLength*.28f) : distance*.75f;
                 float fingerPeak = 0;
                 for (int j=from+1; j<=to; j++) {
                     float[] p = points.get(j);
                     float px=p[i]-start[i], py=p[i+1]-start[i+1];
                     float step=along(direction,px,py);
-                    if (fingerPeak-step > distance*.55f || step < -distance*.55f
-                            || Math.abs(x*py-y*px)/fingerLength > distance*.65f) return false;
+                    if (fingerPeak-step > distance*.65f || step < -distance*.65f
+                            || Math.abs(x*py-y*px)/fingerLength > fingerDeviation) return false;
                     fingerPeak=Math.max(fingerPeak,step);
                 }
             }

@@ -698,4 +698,41 @@ public class NvdaGestureRecognizerTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
         assertEquals(List.of("3:double"),commands);
     }
+
+    @Test public void twoFingerSwipeIgnoresPostLiftDriftOfRemainingFinger() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,200);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,200,180,200);
+        event(80,MotionEvent.ACTION_MOVE,new int[]{7,19},220,200,300,200);
+        event(110,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},220,200,300,200);
+        // Remaining finger drifts downward as it lifts; the shared right swipe still wins.
+        event(140,MotionEvent.ACTION_MOVE,new int[]{7},220,340);
+        event(150,MotionEvent.ACTION_UP,new int[]{7},220,350);
+        assertEquals(List.of("2:right"),commands);
+    }
+
+    @Test public void liveHoldFiresImmediatelyForOneAndTwoFingersWithoutRepeatingOnUp() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(550));
+        assertEquals(List.of("1:hold"),commands);
+        event(600,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        assertEquals(List.of("1:hold"),commands);
+
+        commands.clear();
+        event(1200,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(1210,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,100,180,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(550));
+        assertEquals(List.of("2:hold"),commands);
+        event(1800,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},100,100,180,100);
+        event(1820,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        assertEquals(List.of("2:hold"),commands);
+    }
+
+    @Test public void mildFingerDriftWithin28dpStillCountsAsTap() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        event(30,MotionEvent.ACTION_MOVE,new int[]{7},124,100);
+        event(60,MotionEvent.ACTION_UP,new int[]{7},124,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260));
+        assertEquals(List.of("1:tap"),commands);
+    }
 }

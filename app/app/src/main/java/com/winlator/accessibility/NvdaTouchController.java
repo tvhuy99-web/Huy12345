@@ -48,8 +48,12 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         gestures.setCancelledTapPolicy(this::allowCancelledTap);
         gestures.setTapContext(this::tapContext);
         windowTouch=new NvdaWindowTouchInterceptor(activity.getWindow());
-        touchInput=new NvdaTouchDispatcher(gestures,windowTouch::request);
-        surface=new Surface();surface.setVisibility(View.GONE);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        surface=new Surface();
+        touchInput=new NvdaTouchDispatcher(gestures,disallow->{
+            windowTouch.request(disallow);
+            ViewParent parent=surface.getParent();
+            if(parent!=null)parent.requestDisallowInterceptTouchEvent(disallow);
+        });surface.setVisibility(View.GONE);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         root.addView(surface,new FrameLayout.LayoutParams(-1,-1));
         rescueVoice=new TextToSpeech(activity,status->main.post(()->{
             if(closed||status!=TextToSpeech.SUCCESS)return;

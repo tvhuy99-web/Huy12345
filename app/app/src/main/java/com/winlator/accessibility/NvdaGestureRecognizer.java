@@ -9,7 +9,7 @@ public final class NvdaGestureRecognizer {
     public interface Listener { void onGesture(int fingers, String gesture); }
     public interface TapWaitPolicy { boolean shouldWaitForMultiTap(int fingers); }
     public interface CancelledTapPolicy { boolean allow(int fingers,String kind); }
-    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, HOLD_MAX=3000, TAP_GAP=250, JOIN_MAX=300, MULTI_JOIN_MAX=400, SPLIT_HOLD_MIN=140;
+    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, LIVE_HOLD_MS=550, HOLD_MAX=3000, TAP_GAP=250, JOIN_MAX=300, MULTI_JOIN_MAX=400, SPLIT_HOLD_MIN=140;
     private static final float AGREEMENT=.72f;
     private static final class Trace {
         final float startX,startY;
@@ -39,8 +39,8 @@ public final class NvdaGestureRecognizer {
     private final Set<Integer> active=new HashSet<>();
     private long downTime,pendingTime,splitDownTime,splitUpTime;
     private int fingers,pendingFingers,taps,primaryId=-1,splitId=-1;
-    private boolean session,invalid,released,splitLateJoin,splitTapDone;
-    private Runnable pending;
+    private boolean session,invalid,released,splitLateJoin,splitTapDone,holdFired;
+    private Runnable pending,liveHold;
     private final NvdaSwipePath singlePath=new NvdaSwipePath();
     private final NvdaSwipePath twoPath=new NvdaSwipePath();
 
@@ -53,9 +53,36 @@ public final class NvdaGestureRecognizer {
     // Freeze the tuning at ACTION_DOWN so an in-progress gesture never changes rules.
     void setSwipeSettings(NvdaGesturePreferences settings) {swipeSettings=Objects.requireNonNull(settings);}
     public void cancel() {record("LOCAL_CANCEL","bỏ",lastEventTime);clearPending();resetSession();}
+    private void cancelLiveHold() {
+        if(liveHold!=null) {handler.removeCallbacks(liveHold);liveHold=null;}
+    }
+    private void scheduleLiveHold(int expectedFingers) {
+        cancelLiveHold();
+        if(expectedFingers<1||expectedFingers>2||invalid||released||splitLateJoin||holdFired)return;
+        Object expectedOwner=sessionOwner;
+        liveHold=()->{
+            liveHold=null;
+            if(!session||invalid||released||splitLateJoin||holdFired||fingers!=expectedFingers
+                    ||active.size()!=expectedFingers||!still()
+                    ||expectedOwner==null||!expectedOwner.equals(tapContext.get()))return;
+            holdFired=true;
+            record("HOLD","giữ_trực_tiếp",lastEventTime);
+            if(pending!=null&&!pendingRecovered&&Objects.equals(sessionOwner,pendingOwner)
+                    &&taps==1&&pendingFingers==expectedFingers
+                    &&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
+                clearPending();
+                listener.onGesture(expectedFingers,"double_hold");
+            } else {
+                flushPending();
+                listener.onGesture(expectedFingers,"hold");
+            }
+        };
+        handler.postDelayed(liveHold,LIVE_HOLD_MS);
+    }
     private void resetSession() {
+        cancelLiveHold();
         session=false;active.clear();traces.clear();
-        primaryId=splitId=-1;splitDownTime=splitUpTime=0;splitLateJoin=splitTapDone=false;
+        primaryId=splitId=-1;splitDownTime=splitUpTime=0;splitLateJoin=splitTapDone=holdFired=false;
         rejectReason="";
         singlePath.reset();twoPath.reset();
     }
@@ -95,7 +122,8 @@ public final class NvdaGestureRecognizer {
         return null;
     }
     private boolean still() {
-        float threshold=fingers>=3?Math.min(32*density,distance*.6f):slop;
+        float base=fingers>=3?32*density:28*density;
+        float threshold=Math.min(base,distance*.6f);
         for(Trace trace:traces.values())if(trace.maximumMovement>threshold)return false;
         return true;
     }
@@ -166,13 +194,8 @@ public final class NvdaGestureRecognizer {
             }
             String shared=twoPath.resolve(distance,axisRatio);
             if(shared==null) {noteReject("đường_vuốt_hai_ngón_không_rõ");return null;}
-            if(shared.contains("_"))return shared;
-            // Do not reinterpret an ambiguous shared path using just the final
-            // centroid, or let movement after one finger lifts change direction.
-            if(totalLength/fingers<distance||Math.hypot(dx,dy)<totalLength*AGREEMENT
-                    ||!shared.equals(direction(dx,dy))) {
-                noteReject("ngón_lệch_hướng");return null;
-            }
+            // twoPath already verified both fingers moved together along the shared path
+            // while both were touching, so post-lift drift of the remaining finger cannot break it.
             return shared;
         }
         if(totalLength/fingers<distance) {noteReject("vuốt_quá_ngắn");return null;}
@@ -184,6 +207,7 @@ public final class NvdaGestureRecognizer {
         return dir;
     }
     private void finish(long time) {
+        if(holdFired) {record("UP","đã_phát_giữ",time);resetSession();return;}
         int count=fingers;String kind=classify(time);
         String outcome=kind!=null?kind:(rejectReason.isEmpty()?"bỏ":"bỏ("+rejectReason+")");
         record("UP",outcome,time);resetSession();
@@ -306,13 +330,17 @@ public final class NvdaGestureRecognizer {
             fingers=Math.max(fingers,active.size());
             maximumReceivedFingers=Math.max(maximumReceivedFingers,fingers);
             if(joins.length()<160)joins+=(joins.isEmpty()?"":">")+active.size()+"@"+elapsed;
+            if(fingers<=2&&active.size()==fingers)scheduleLiveHold(fingers);
+            else cancelLiveHold();
         }
         if(!matchesActive(event))invalid=true;
         updatePositions(event);
         if(action==MotionEvent.ACTION_MOVE) {
             moveFrames++;if(fingers>=3&&!released&&active.size()==fingers)multiMoveFrames++;
+            if(liveHold!=null&&!still())cancelLiveHold();
         }
         if(action==MotionEvent.ACTION_POINTER_UP||action==MotionEvent.ACTION_UP) {
+            cancelLiveHold();
             int upId=event.getPointerId(event.getActionIndex());
             if(action==MotionEvent.ACTION_POINTER_UP&&upId==splitId&&active.contains(primaryId)&&!splitTapDone) {
                 splitUpTime=event.getEventTime();

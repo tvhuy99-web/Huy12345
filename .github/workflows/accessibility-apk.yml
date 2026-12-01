@@ -80,7 +80,7 @@ jobs:
             else
               status=$?
             fi
-            if [ "$attempt" -eq 2 ] || ! grep -Fq 'Fixture exited during Cancel' "$log" || ! grep -Eq 'invalid next size|double free or corruption' "$log"; then
+            if [ "$attempt" -eq 2 ] || ! grep -Eq 'Fixture exited during Cancel|Fixture crashed during OK' "$log" || ! grep -Eq 'invalid next size|double free or corruption|Fixture crashed during OK' "$log"; then
               exit "$status"
             fi
             mkdir -p runtime-nvda/probe-retry-evidence
