@@ -239,6 +239,14 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         changed.run();
     }
     public void stop() {speech.reset();}
+    public void announce(String text) {
+        if (closed || !ready || tts == null || text == null || text.trim().isEmpty()) return;
+        try {
+            android.os.Bundle params = new android.os.Bundle();
+            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, Math.max(0f, Math.min(1f, getSavedVolume() / 100f)));
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "winlator-system-" + System.nanoTime());
+        } catch (Exception ignored) { }
+    }
     private void handleGameClient(Peer client) {
         try {
             client.send(new JSONObject().put("type","ready").put("version",1));

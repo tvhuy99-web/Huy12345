@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Local, session-bound touch commands. Bounded diagnostic telemetry is collected locally; explicit exports are initiated on Android."""
 import ctypes
+import faulthandler
 from ctypes import wintypes
 from collections import deque
 import json
@@ -1052,6 +1053,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def __init__(self):
         super().__init__()
         self._closed = False
+        self._faultFile = None
         self._touchMenu = TouchMenu()
         self._config = globalVars.appArgs.configPath
         self._path = os.path.join(self._config, 'winlator-status.json')
@@ -1099,6 +1101,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._diagnosticProtected = None
         self._commandTimer = None
         self._feedbackTimer = None
+        try:
+            fault_path = os.path.join(self._config, 'winlator-nvda-fault.log')
+            if os.path.isfile(fault_path) and os.path.getsize(fault_path) > 32768:
+                os.remove(fault_path)
+            self._faultFile = open(fault_path, 'a', encoding='utf-8')
+            faulthandler.enable(file=self._faultFile, all_threads=True)
+        except Exception:
+            self._faultFile = None
         pre_speech.register(self._spoke)
         self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
         self._diagnosticThread.start()
@@ -2352,6 +2362,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._feedbackTimer:
             self._feedbackTimer.Stop()
         pre_speech.unregister(self._spoke)
+        if self._faultFile:
+            try:
+                faulthandler.disable()
+                self._faultFile.close()
+            except Exception:
+                pass
+            self._faultFile = None
         try:
             os.remove(os.path.join(self._config, 'winlator-diagnostics.json'))
             os.remove(self._path)

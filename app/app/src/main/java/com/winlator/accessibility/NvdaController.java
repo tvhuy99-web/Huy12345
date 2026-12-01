@@ -54,6 +54,9 @@ public final class NvdaController implements AutoCloseable {
     private boolean androidSynth;
     private volatile String publishedVoiceEndpoint="";
     private final NvdaEditPromptState editPromptState = new NvdaEditPromptState();
+    private static final int MAX_AUTO_RECOVERIES = 3;
+    private static final long AUTO_RECOVERY_WINDOW_MS = 5L * 60L * 1000L;
+    private final java.util.ArrayDeque<Long> autoRecoveryTimestamps = new java.util.ArrayDeque<>();
 
     public NvdaController(XServerDisplayActivity activity, SharedPreferences preferences) {
         this.activity = activity; this.preferences = preferences;
@@ -191,6 +194,9 @@ public final class NvdaController implements AutoCloseable {
         // Winlator Wine compatibility & DLL redirect shims (AppInit_DLLs)
         copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
         copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
+        // Safe 32-bit msscript.ocx (MSScriptControl.ScriptControl) replacement
+        copyAssetStatic(context, "nvda/msscript.ocx", new File(driveC, "windows/syswow64/msscript.ocx"));
+        copyAssetStatic(context, "nvda/msscript.ocx", new File(shimBase, "x86/msscript.ocx"));
     }
     private static void copyAssetStatic(android.content.Context context, String asset, File to) {
         try {
@@ -250,7 +256,10 @@ public final class NvdaController implements AutoCloseable {
                 }
                 else if (ready && android.os.SystemClock.elapsedRealtime()>resumeGrace
                         || android.os.SystemClock.elapsedRealtime()>deadline) {
-                    starting=false;ready=false;clearEditPrompt();setStatus(R.string.nvda_no_response);return;
+                    boolean wasReady = ready;
+                    starting=false;ready=false;clearEditPrompt();setStatus(R.string.nvda_no_response);
+                    if (wasReady && active && autoStart(preferences) && scheduleAutoRecovery()) return;
+                    return;
                 }
                 main.postDelayed(() -> poll(session), healthy ? 600 : 2000);
             });
@@ -264,6 +273,24 @@ public final class NvdaController implements AutoCloseable {
         generation++; starting=false;ready=false;
         if(runtime!=null) activity.getWinHandler().exec("C:\\windows\\nvda-launcher.exe","stop "+runtime.getName());
         setStatus(R.string.nvda_stopped);
+    }
+    private boolean scheduleAutoRecovery() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        while (!autoRecoveryTimestamps.isEmpty() && now - autoRecoveryTimestamps.peekFirst() > AUTO_RECOVERY_WINDOW_MS) {
+            autoRecoveryTimestamps.pollFirst();
+        }
+        if (autoRecoveryTimestamps.size() >= MAX_AUTO_RECOVERIES) {
+            NvdaDiagnosticLog.record("runtime.recovery.exhausted", "Auto-recovery limit reached");
+            return false;
+        }
+        autoRecoveryTimestamps.addLast(now);
+        NvdaDiagnosticLog.record("runtime.recovery.scheduled", "attempt=" + autoRecoveryTimestamps.size());
+        setStatus(R.string.nvda_recovering);
+        if (androidSpeech != null) {
+            androidSpeech.announce(activity.getString(R.string.nvda_recovering));
+        }
+        restart();
+        return true;
     }
     public void restart() {
         stop(); final int request=generation;
