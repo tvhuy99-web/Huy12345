@@ -6,7 +6,9 @@
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -30,6 +32,27 @@ static HANDLE owned_process(const WCHAR *binary) {
     WCHAR path[1024];DWORD size=1024;
     if(!QueryFullProcessImageNameW(process,0,path,&size) || lstrcmpiW(path,binary)) {CloseHandle(process);return NULL;}
     return process;
+}
+static void kill_stale_nvda_processes(DWORD skip_pid) {
+    HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+    if(snap==INVALID_HANDLE_VALUE)return;
+    PROCESSENTRY32W entry;
+    entry.dwSize=sizeof(entry);
+    if(Process32FirstW(snap,&entry)) {
+        do {
+            if(entry.th32ProcessID==0 || entry.th32ProcessID==skip_pid)continue;
+            if(lstrcmpiW(entry.szExeFile,L"nvda.exe")==0 ||
+               lstrcmpiW(entry.szExeFile,L"nvdaHelperRemoteLoader.exe")==0) {
+                HANDLE proc=OpenProcess(PROCESS_TERMINATE|SYNCHRONIZE,FALSE,entry.th32ProcessID);
+                if(proc) {
+                    TerminateProcess(proc,0);
+                    WaitForSingleObject(proc,1500);
+                    CloseHandle(proc);
+                }
+            }
+        } while(Process32NextW(snap,&entry));
+    }
+    CloseHandle(snap);
 }
 static BOOL CALLBACK inspect_window(HWND window, LPARAM child) {
     if (!IsWindowVisible(window)) return TRUE;
@@ -59,13 +82,22 @@ int main(int argc, char **argv) {
     swprintf(binary,256,L"C:\\winlator-nvda\\%ls\\nvda.exe",wide);
     BOOL stopping=!strcmp(argv[1],"stop");
     HANDLE owned=stopping ? owned_process(binary):NULL;
-    if(stopping && !owned)return 0;
-    if(stopping && GetFileAttributesW(L"C:\\winlator-nvda\\config\\winlator-status.json")==INVALID_FILE_ATTRIBUTES) {
-        TerminateProcess(owned,0);CloseHandle(owned);DeleteFileW(pid_path);return 0;
+    if(stopping && !owned) {
+        kill_stale_nvda_processes(GetCurrentProcessId());
+        DeleteFileW(pid_path);
+        return 0;
     }
-    const WCHAR *options = !strcmp(argv[1],"stop") ? L"--quit" : !strcmp(argv[1],"probe")
-        ? L"-c C:\\winlator-nvda\\config --log-file=C:\\winlator-nvda\\nvda.log --log-level=10"
-        : L"-c C:\\winlator-nvda\\config --no-logging";
+    if(stopping && GetFileAttributesW(L"C:\\winlator-nvda\\config\\winlator-status.json")==INVALID_FILE_ATTRIBUTES) {
+        TerminateProcess(owned,0);WaitForSingleObject(owned,1500);CloseHandle(owned);
+        kill_stale_nvda_processes(GetCurrentProcessId());
+        DeleteFileW(pid_path);return 0;
+    }
+    if(!stopping) {
+        kill_stale_nvda_processes(GetCurrentProcessId());
+    }
+    const WCHAR *options = stopping ? L"--quit" : !strcmp(argv[1],"probe")
+        ? L"-r -c C:\\winlator-nvda\\config --log-file=C:\\winlator-nvda\\nvda.log --log-level=10"
+        : L"-r -c C:\\winlator-nvda\\config --no-logging";
     swprintf(command,1024,L"\"%ls\" %ls",binary,options);
     SECURITY_ATTRIBUTES inherit = {sizeof(SECURITY_ATTRIBUTES),NULL,TRUE};
     HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,OPEN_EXISTING,0,NULL);
@@ -88,9 +120,11 @@ int main(int argc, char **argv) {
     CloseHandle(process.hThread);
     DWORD result=0;
     if(stopping) {
-        if(WaitForSingleObject(owned,3000)!=WAIT_OBJECT_0)TerminateProcess(owned,0);
-        CloseHandle(owned);DeleteFileW(pid_path);
+        if(WaitForSingleObject(owned,2500)!=WAIT_OBJECT_0)TerminateProcess(owned,0);
+        CloseHandle(owned);
         if(WaitForSingleObject(process.hProcess,1000)!=WAIT_OBJECT_0)TerminateProcess(process.hProcess,0);
+        kill_stale_nvda_processes(GetCurrentProcessId());
+        DeleteFileW(pid_path);
     } else save_pid(process.dwProcessId);
     if(!strcmp(argv[1],"probe")) {
         if(WaitForSingleObject(process.hProcess,90000)==WAIT_OBJECT_0)GetExitCodeProcess(process.hProcess,&result);
