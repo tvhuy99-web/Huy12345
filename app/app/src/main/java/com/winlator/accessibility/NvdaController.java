@@ -224,6 +224,7 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(shimBase, "x64/ZDSRAPI.dll"));
         // BoyCtrl (BoyPCReader) shims (x86 + x64)
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(driveC, "windows/syswow64/BoyCtrl.dll"));
+        copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(shimBase, "x86/BoyCtrl32.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(shimBase, "x86/BoyCtrl.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(driveC, "windows/system32/BoyCtrl64.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(driveC, "windows/system32/BoyCtrl.dll"));
@@ -231,6 +232,7 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(shimBase, "x64/BoyCtrl.dll"));
         // Tolk screen-reader abstraction shims (x86 + x64)
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(driveC, "windows/syswow64/Tolk.dll"));
+        copyAssetStatic(context, "nvda/Tolk32.dll", new File(shimBase, "x86/Tolk32.dll"));
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(shimBase, "x86/Tolk.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(driveC, "windows/system32/Tolk64.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(driveC, "windows/system32/Tolk.dll"));
@@ -240,8 +242,15 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
         copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
         // SAPI 5 COM bridge shims (x86 + x64; deployed to shim/ only without overwriting system32/sapi.dll)
+        copyAssetStatic(context, "nvda/winlator-sapi-x86.dll", new File(shimBase, "x86/sapi.dll"));
         copyAssetStatic(context, "nvda/winlator-sapi-x86.dll", new File(shimBase, "x86/winlator-sapi.dll"));
+        copyAssetStatic(context, "nvda/winlator-sapi-x64.dll", new File(shimBase, "x64/sapi.dll"));
         copyAssetStatic(context, "nvda/winlator-sapi-x64.dll", new File(shimBase, "x64/winlator-sapi.dll"));
+        // Scoped UIA notification & targeted native accessibility hooks (x86 + x64)
+        copyAssetStatic(context, "nvda/winlator-uia-notif-x86.dll", new File(shimBase, "x86/winlator-uia-notif.dll"));
+        copyAssetStatic(context, "nvda/winlator-uia-notif-x64.dll", new File(shimBase, "x64/winlator-uia-notif.dll"));
+        copyAssetStatic(context, "nvda/winlator-native-hooks-x86.dll", new File(shimBase, "x86/winlator-native-hooks.dll"));
+        copyAssetStatic(context, "nvda/winlator-native-hooks-x64.dll", new File(shimBase, "x64/winlator-native-hooks.dll"));
         // Cross-process 32/64-bit Win32 control reader helpers
         copyAssetStatic(context, "nvda/winlator-xproc-x86.exe", new File(shimBase, "winlator-xproc-x86.exe"));
         copyAssetStatic(context, "nvda/winlator-xproc-x64.exe", new File(shimBase, "winlator-xproc-x64.exe"));
