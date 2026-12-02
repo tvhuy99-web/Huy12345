@@ -69,15 +69,19 @@ public abstract class RootFSInstaller {
             try {
                 worker.execute(() -> {
                     boolean installed = false;
+                    String stage = "archive-read";
+                    String failure = null;
                     try {
                         // Check the bundled archive before changing the existing root directory.
-                        final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
+                        final long contentLength = TarCompressorUtils.getBundledSystemContentLength(activity, FILENAME, rootDir);
                         if (contentLength <= 0) throw new java.io.IOException("Missing or unreadable system archive");
                         NvdaDiagnosticLog.record("startup.rootfs.install", "Archive contentBytes="+contentLength);
+                        stage = "prepare-directory";
                         clearRootDir(rootDir);
+                        stage = "extract-archive";
                         AtomicLong totalSizeRef = new AtomicLong();
                         final int[] lastProgress = {-1};
-                        boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
+                        TarCompressorUtils.extractBundledSystemArchive(activity, FILENAME, rootDir, (file, size) -> {
                             if (size > 0) {
                                 long totalSize = totalSizeRef.addAndGet(size);
                                 int progress = Math.min(100, (int)(100.0 * totalSize / contentLength));
@@ -88,25 +92,29 @@ public abstract class RootFSInstaller {
                             }
                             return file;
                         });
-                        if (!success) throw new java.io.IOException("System archive extraction failed");
+                        stage = "container-metadata";
                         resetContainerRFSVersions(activity);
+                        stage = "version-marker";
                         rootFS.createRFSVersionFile(LATEST_VERSION);
                         installed = rootFS.isValid() && rootFS.getVersion() == LATEST_VERSION;
                         if (!installed) throw new java.io.IOException("System version marker could not be written");
                         NvdaDiagnosticLog.record("startup.rootfs.install", "System extraction completed");
                     }
                     catch (java.io.IOException | RuntimeException | LinkageError error) {
+                        failure = RootFSFailureDetails.describe(stage, error, activity.getFilesDir().getUsableSpace());
+                        NvdaDiagnosticLog.record("startup.rootfs.failure", failure);
                         NvdaDiagnosticLog.error("startup.rootfs.error", error);
                         android.util.Log.e("WinlatorStartup", "System extraction failed", error);
                     }
                     finally {
                         final boolean ready = installed;
+                        final String details = failure;
                         activity.runOnUiThread(() -> {
                             dialog.close();
                             INSTALLING.set(false);
                             if (!activity.isFinishing() && !activity.isDestroyed()) {
                                 if (ready) AppUtils.showToast(activity, R.string.rootfs_install_ready);
-                                else com.winlator.contentdialog.ContentDialog.alert(activity, R.string.rootfs_install_retry, null);
+                                else showInstallFailure(activity, details);
                             }
                         });
                     }
@@ -119,8 +127,25 @@ public abstract class RootFSInstaller {
             INSTALLING.set(false);
             NvdaDiagnosticLog.error("startup.rootfs.error", error);
             android.util.Log.e("WinlatorStartup", "Unable to start system installation", error);
-            AppUtils.showToast(activity, R.string.rootfs_install_retry);
+            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                showInstallFailure(activity, RootFSFailureDetails.describe("start-install", error, activity.getFilesDir().getUsableSpace()));
+            }
         }
+    }
+
+    private static void showInstallFailure(MainActivity activity, String details) {
+        String diagnostic = details != null ? details : "No exception reported";
+        String message = activity.getString(R.string.rootfs_install_retry) + "\n\n" + diagnostic;
+        androidx.appcompat.app.AlertDialog dialog = new androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle(R.string.unable_to_install_system_files)
+            .setMessage(message)
+            .setPositiveButton(R.string.ok, null)
+            .setNeutralButton(R.string.copy, (d, which) -> {
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("RootFS", message));
+            })
+            .create();
+        dialog.show();
     }
 
     public static void installIfNeeded(final MainActivity activity) {
