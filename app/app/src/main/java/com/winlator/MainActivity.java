@@ -83,7 +83,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             actionBar.setHomeActionContentDescription(R.string.touchpad_help_main_menu_title);
             onNavigationItemSelected(navigationView.getMenu().findItem(menuItemId));
             navigationView.setCheckedItem(menuItemId);
-            if (!requestAppPermissions()) startSystemSetup();
+            // RootFS is private storage; a missing permission callback must never
+            // leave startup blocked. Wait for the first usable window focus.
+            requestAppPermissions();
 
             int containerId = intent.getIntExtra("container_id", 0);
             String startPath = intent.getStringExtra("start_path");
@@ -106,8 +108,14 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             // returned empty on newer Android versions. RootFS is app-private.
             NvdaDiagnosticLog.record("startup.permissions.result",
                 "returned="+grantResults.length+"; "+storagePermissionStatus());
-            startSystemSetup();
+            if (hasWindowFocus()) startSystemSetup();
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) startSystemSetup();
     }
 
     @Override
@@ -177,7 +185,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     }
 
     private void startSystemSetup() {
-        if (editInputControls || systemSetupStarted || isFinishing() || isDestroyed()) return;
+        if (editInputControls || systemSetupStarted || isFinishing() || isDestroyed() || preferences == null) return;
         systemSetupStarted = true;
         NvdaDiagnosticLog.record("startup.rootfs", "Checking private system files; "+storagePermissionStatus());
         try {

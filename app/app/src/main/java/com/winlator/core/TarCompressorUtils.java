@@ -113,6 +113,8 @@ public abstract class TarCompressorUtils {
             return extract(type, context.getAssets().open(assetFile), destination, onExtractFileListener);
         }
         catch (IOException e) {
+            com.winlator.accessibility.NvdaDiagnosticLog.error("archive.asset.error", e);
+            android.util.Log.e("WinlatorArchive", "Unable to read bundled archive", e);
             return false;
         }
     }
@@ -178,17 +180,19 @@ public abstract class TarCompressorUtils {
             return true;
         }
         catch (IOException e) {
+            com.winlator.accessibility.NvdaDiagnosticLog.error("archive.extract.error", e);
+            android.util.Log.e("WinlatorArchive", "Archive extraction failed", e);
             return false;
         }
     }
 
     public static long getContentLength(Type type, Context context, String assetFile, File destination) {
         AtomicLong totalSizeRef = new AtomicLong();
-        extract(type, context, assetFile, destination, (file, size) -> {
+        boolean success = extract(type, context, assetFile, destination, (file, size) -> {
             totalSizeRef.addAndGet(size);
             return null;
         });
-        return totalSizeRef.get();
+        return success ? totalSizeRef.get() : 0;
     }
 
     public static byte[] read(Type type, File source, String localPath) {

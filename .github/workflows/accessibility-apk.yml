@@ -242,6 +242,12 @@ jobs:
           helper = pathlib.Path('app/app/src/main/assets/accessibility/winlator-a11y.exe').read_bytes()
           with zipfile.ZipFile('app/app/build/outputs/apk/release/app-release.apk') as apk:
               packaged = apk.read('assets/accessibility/winlator-a11y.exe')
+              for name in ('rootfs.tzst', 'container_pattern.tzst', 'rootfs_patches.tzst'):
+                  source = pathlib.Path('app/app/src/main/assets') / name
+                  assert source.stat().st_size > 0, name
+                  with source.open('rb') as original, apk.open('assets/' + name) as bundled:
+                      assert hashlib.file_digest(original, 'sha256').digest() == hashlib.file_digest(bundled, 'sha256').digest(), name
+                  print('Verified packaged system archive:', name)
               import json
               nvda = apk.read('assets/nvda/nvda-portable.zip')
               metadata = json.loads(apk.read('assets/nvda/manifest.json'))

@@ -30,6 +30,15 @@ public abstract class RootFSInstaller {
     public static final byte LATEST_VERSION = 23; // TODO increment it on rootfs update
     public static final byte UPDATE_WINEPREFIX_VERSION = 16; // set it if main wine version change
     public static final String FILENAME = "rootfs.tzst";
+    private static final java.util.concurrent.atomic.AtomicBoolean INSTALLING =
+        new java.util.concurrent.atomic.AtomicBoolean();
+
+    public static boolean isInstalling() { return INSTALLING.get(); }
+
+    public static boolean requiresInstall(Context context) {
+        RootFS rootFS = RootFS.find(context);
+        return !rootFS.isValid() || rootFS.getVersion() < LATEST_VERSION;
+    }
 
     private static void resetContainerRFSVersions(Context context) {
         ContainerManager manager = new ContainerManager(context);
@@ -46,56 +55,76 @@ public abstract class RootFSInstaller {
     }
 
     public static void install(final MainActivity activity) {
-        AppUtils.keepScreenOn(activity);
-        RootFS rootFS = RootFS.find(activity);
-        final File rootDir = rootFS.getRootDir();
-
-        SettingsFragment.resetPreferenceVersions(activity);
-
+        if (activity.isFinishing() || activity.isDestroyed() || !INSTALLING.compareAndSet(false, true)) return;
         final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
-        dialog.show(R.string.installing_system_files);
-        NvdaDiagnosticLog.record("startup.rootfs.install", "Starting private system extraction");
-        java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor();
-        worker.execute(() -> {
+        try {
+            AppUtils.keepScreenOn(activity);
+            RootFS rootFS = RootFS.find(activity);
+            final File rootDir = rootFS.getRootDir();
+            SettingsFragment.resetPreferenceVersions(activity);
+            dialog.show(R.string.installing_system_files);
+            NvdaDiagnosticLog.record("startup.rootfs.install",
+                "Starting private system extraction; availableBytes="+activity.getFilesDir().getUsableSpace());
+            java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor();
             try {
-                clearRootDir(rootDir);
-                final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
-                AtomicLong totalSizeRef = new AtomicLong();
-
-                boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
-                    if (size > 0 && contentLength > 0) {
-                        long totalSize = totalSizeRef.addAndGet(size);
-                        final int progress = (int)(((float)totalSize / contentLength) * 100);
-                        activity.runOnUiThread(() -> dialog.setProgress(progress));
+                worker.execute(() -> {
+                    boolean installed = false;
+                    try {
+                        // Check the bundled archive before changing the existing root directory.
+                        final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
+                        if (contentLength <= 0) throw new java.io.IOException("Missing or unreadable system archive");
+                        NvdaDiagnosticLog.record("startup.rootfs.install", "Archive contentBytes="+contentLength);
+                        clearRootDir(rootDir);
+                        AtomicLong totalSizeRef = new AtomicLong();
+                        final int[] lastProgress = {-1};
+                        boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
+                            if (size > 0) {
+                                long totalSize = totalSizeRef.addAndGet(size);
+                                int progress = Math.min(100, (int)(100.0 * totalSize / contentLength));
+                                if (progress != lastProgress[0]) {
+                                    lastProgress[0] = progress;
+                                    dialog.setProgress(progress);
+                                }
+                            }
+                            return file;
+                        });
+                        if (!success) throw new java.io.IOException("System archive extraction failed");
+                        resetContainerRFSVersions(activity);
+                        rootFS.createRFSVersionFile(LATEST_VERSION);
+                        installed = rootFS.isValid() && rootFS.getVersion() == LATEST_VERSION;
+                        if (!installed) throw new java.io.IOException("System version marker could not be written");
+                        NvdaDiagnosticLog.record("startup.rootfs.install", "System extraction completed");
                     }
-                    return file;
+                    catch (java.io.IOException | RuntimeException | LinkageError error) {
+                        NvdaDiagnosticLog.error("startup.rootfs.error", error);
+                        android.util.Log.e("WinlatorStartup", "System extraction failed", error);
+                    }
+                    finally {
+                        final boolean ready = installed;
+                        activity.runOnUiThread(() -> {
+                            dialog.close();
+                            INSTALLING.set(false);
+                            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                                if (ready) AppUtils.showToast(activity, R.string.rootfs_install_ready);
+                                else com.winlator.contentdialog.ContentDialog.alert(activity, R.string.rootfs_install_retry, null);
+                            }
+                        });
+                    }
                 });
-
-                if (success) {
-                    rootFS.createRFSVersionFile(LATEST_VERSION);
-                    resetContainerRFSVersions(activity);
-                    NvdaDiagnosticLog.record("startup.rootfs.install", "System extraction completed");
-                }
-                else {
-                    NvdaDiagnosticLog.record("startup.rootfs.install", "System extraction failed");
-                    AppUtils.showToast(activity, R.string.unable_to_install_system_files);
-                }
             }
-            catch (RuntimeException | LinkageError error) {
-                NvdaDiagnosticLog.error("startup.rootfs.error", error);
-                android.util.Log.e("WinlatorStartup", "System extraction failed", error);
-                AppUtils.showToast(activity, R.string.unable_to_install_system_files);
-            }
-            finally {
-                dialog.closeOnUiThread();
-            }
-        });
-        worker.shutdown();
+            finally { worker.shutdown(); }
+        }
+        catch (RuntimeException | LinkageError error) {
+            dialog.close();
+            INSTALLING.set(false);
+            NvdaDiagnosticLog.error("startup.rootfs.error", error);
+            android.util.Log.e("WinlatorStartup", "Unable to start system installation", error);
+            AppUtils.showToast(activity, R.string.rootfs_install_retry);
+        }
     }
 
     public static void installIfNeeded(final MainActivity activity) {
-        RootFS rootFS = RootFS.find(activity);
-        if (!rootFS.isValid() || rootFS.getVersion() < LATEST_VERSION) install(activity);
+        if (requiresInstall(activity)) install(activity);
     }
 
     private static void clearOptDir(File optDir) {

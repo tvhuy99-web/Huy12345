@@ -32,9 +32,9 @@ public class MainActivityStartupPermissionTest {
         ActivityController<StartupActivity> controller=Robolectric.buildActivity(StartupActivity.class).setup();
         StartupActivity activity=controller.get();
         try {
-            assertEquals(0,activity.installs);
             activity.onRequestPermissionsResult(MainActivity.PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE, permissions, results);
             assertFalse("Permission result must not finish the activity",activity.isFinishing());
+            activity.onWindowFocusChanged(true);
             assertEquals(1,activity.installs);
             activity.onRequestPermissionsResult(MainActivity.PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE, permissions, results);
             assertEquals("Duplicate callback must not start another install",1,activity.installs);
@@ -45,11 +45,25 @@ public class MainActivityStartupPermissionTest {
     @Test public void partialGrant() { verifyCallback(new String[]{WRITE,READ},new int[]{DENIED,GRANTED}); }
     @Test public void denied() { verifyCallback(new String[]{WRITE,READ},new int[]{DENIED,DENIED}); }
     @Test public void emptyResult() { verifyCallback(new String[0],new int[0]); }
+    @Test public void focusStartsSetupEvenWithoutPermissionCallback() {
+        ActivityController<StartupActivity> controller=Robolectric.buildActivity(StartupActivity.class).setup();
+        try {
+            StartupActivity activity=controller.get();
+            activity.onWindowFocusChanged(true);
+            assertEquals(1,activity.installs);
+            activity.onWindowFocusChanged(false);
+            activity.onWindowFocusChanged(true);
+            assertEquals(1,activity.installs);
+            assertFalse(activity.isFinishing());
+        }
+        finally {controller.pause().stop().destroy();}
+    }
     @Test public void noRequestNeeded() {
         ActivityController<StartupActivity> controller=Robolectric.buildActivity(StartupActivity.class);
         controller.get().pendingPermission=false;
         controller.setup();
         try {
+            controller.get().onWindowFocusChanged(true);
             assertEquals(1,controller.get().installs);
             assertFalse(controller.get().isFinishing());
         }

@@ -18,6 +18,9 @@
     <string name="updating_system_files">Updating System Files...</string>
     <string name="starting_up">Starting up...</string>
     <string name="unable_to_install_system_files">Unable to install system files</string>
+    <string name="rootfs_required_before_add">System files are not ready. Install them now? After installation, tap Add again.</string>
+    <string name="rootfs_install_retry">System file installation failed. Check free internal storage, then tap Add to retry.</string>
+    <string name="rootfs_install_ready">System files installed. You can now create a container.</string>
     <string name="keyboard">Keyboard</string>
     <string name="toggle_fullscreen">Toggle Fullscreen</string>
     <string name="exit">Exit</string>
