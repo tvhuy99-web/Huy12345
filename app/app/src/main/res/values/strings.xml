@@ -18,6 +18,9 @@
     <string name="updating_system_files">Updating System Files...</string>
     <string name="starting_up">Starting up...</string>
     <string name="unable_to_install_system_files">Unable to install system files</string>
+    <string name="rootfs_required_before_add">System files are not ready. Install them now? After installation, tap Add again.</string>
+    <string name="rootfs_install_retry">System file installation failed. Copy the technical details below to report the error. Tap Add to retry.</string>
+    <string name="rootfs_install_ready">System files installed. You can now create a container.</string>
     <string name="keyboard">Keyboard</string>
     <string name="toggle_fullscreen">Toggle Fullscreen</string>
     <string name="exit">Exit</string>
@@ -383,4 +386,5 @@
     <string name="credit_vkd3d"><![CDATA[VKD3D (<a href="https://gitlab.winehq.org/wine/vkd3d">gitlab.winehq.org/wine/vkd3d</a>)]]></string>
     <string name="credit_cnc_ddraw"><![CDATA[CNC DDraw (<a href="https://github.com/FunkyFr3sh/cnc-ddraw">github.com/FunkyFr3sh/cnc-ddraw</a>)]]></string>
     <string name="permission_trigger_channel_name">Permission Trigger</string>
+    <string name="machine_probe_title">Windows machine ID diagnostics</string>
 </resources>

@@ -9,7 +9,7 @@
 +    A11Y_UP=1, A11Y_DOWN, A11Y_LEFT, A11Y_RIGHT, A11Y_TAB, A11Y_BACKTAB,
 +    A11Y_ENTER, A11Y_SPACE, A11Y_ESCAPE, A11Y_HOME, A11Y_END,
 +    A11Y_PAGEUP, A11Y_PAGEDOWN, A11Y_BACKSPACE, A11Y_SELECTALL,
-+    A11Y_COPY, A11Y_PASTE, A11Y_CUT, A11Y_ADDRESS, A11Y_SEARCH
++    A11Y_COPY, A11Y_PASTE, A11Y_CUT, A11Y_ADDRESS, A11Y_SEARCH, A11Y_SHORTCUT_TARGET
 +};
 +enum WfmEffect { A11Y_UNSUPPORTED=0, A11Y_HANDLED=1, A11Y_CHANGED=2, A11Y_BOUNDARY=3 };
 +#define WFM_A11Y_ASYNC (WM_APP + 0x4f)
@@ -20,11 +20,12 @@
 +#endif
 --- a/include/content_view.h
 +++ b/include/content_view.h
-@@ -10,6 +10,9 @@
+@@ -10,6 +10,10 @@
  
  LRESULT contentViewNotify(NMHDR* nmhdr);
  void createContentView();
 +void publishContentSelection(void);
++LRESULT publishShortcutTarget(void);
 +void focusContentSelection(void);
 +void updateSelectedItems(void);
  void clearContentView();
@@ -65,7 +66,7 @@
 \ No newline at end of file
 --- /dev/null
 +++ b/src/accessibility.c
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,185 @@
 +/* SPDX-License-Identifier: MIT
 + * Execute in WFM's own GUI thread. No global keyboard injection or remote pointers.
 + */
@@ -125,6 +126,10 @@
 +        return A11Y_UNSUPPORTED;
 +    }
 +    HWND focus=GetFocus();
++    if(action==A11Y_SHORTCUT_TARGET) {
++        SetDlgItemTextW(hwndMain,0x7e07,L"");
++        return focus==hwndContentView?publishShortcutTarget():A11Y_UNSUPPORTED;
++    }
 +    int index=focus==hwndContentView?0:focus==hwndTreeview?1:accessibilityNavbarIndex(focus);
 +    if(action==A11Y_TAB || action==A11Y_BACKTAB) {
 +        index=(index+(action==A11Y_BACKTAB?3:1))%4;
@@ -249,7 +254,7 @@
 +}
 --- a/src/content_view.c
 +++ b/src/content_view.c
-@@ -210,6 +210,30 @@
+@@ -210,6 +210,45 @@
      return OrigWndProc(hwnd, msg, wParam, lParam);  
  }
  
@@ -268,6 +273,21 @@
 +    SetDlgItemTextW(hwndMain, 0x7e01, text);
 +}
 +
++/* Explicit, read-only request; publish exactly one real selected executable. */
++LRESULT publishShortcutTarget(void) {
++    if(!items || ListView_GetSelectedCount(hwndContentView)!=1)return A11Y_UNSUPPORTED;
++    int index=ListView_GetNextItem(hwndContentView,-1,LVNI_SELECTED);
++    if(index<0 || index>=numItems || items[index].node->type!=TYPE_FILE)return A11Y_UNSUPPORTED;
++    struct FileNode* node=items[index].node;
++    const wchar_t* ext=wcsrchr(node->name,L'.');
++    if(!ext || _wcsicmp(ext,L".exe")!=0)return A11Y_UNSUPPORTED;
++    wchar_t path[MAX_PATH]={0};
++    getFileNodePath(node,path);
++    if(!path[0])return A11Y_UNSUPPORTED;
++    SetDlgItemTextW(hwndMain,0x7e07,path);
++    return A11Y_HANDLED;
++}
++
 +void focusContentSelection(void) {
 +    SetFocus(hwndContentView);
 +    if (numItems > 0 && ListView_GetNextItem(hwndContentView, -1, LVNI_FOCUSED) < 0) {
@@ -280,7 +300,7 @@
  void updateSelectedItems() {
      MEMFREE(selectedItems);
      numSelectedItems = 0;
-@@ -387,9 +411,15 @@
+@@ -387,9 +426,15 @@
  
  LRESULT contentViewNotify(NMHDR* nmhdr) {
      switch (nmhdr->code) {
@@ -296,7 +316,7 @@
              struct ListItem* item = &items[nmlvdi->item.iItem];
              
              if (!item->loaded) {
-@@ -853,5 +883,6 @@
+@@ -853,5 +898,6 @@
      if (sortColumnIdx != -1) sortItems();
      ListView_SetItemCountEx(hwndContentView, numItems, 0);
      
@@ -329,7 +349,7 @@
      }
      else navigateToFileNode(node);
  }
-@@ -281,6 +287,13 @@
+@@ -281,6 +287,14 @@
                                0, 0, hwndWidth, hwndHeight, NULL, NULL, hInstance, NULL);
      if (!hwndMain) return 0;
      
@@ -339,11 +359,12 @@
 +    CreateWindowW(L"Static", L"", WS_CHILD, 0,0,0,0, hwndMain, (HMENU)0x7e03,hInstance,NULL);
 +    CreateWindowW(L"Static", L"", WS_CHILD, 0,0,0,0, hwndMain, (HMENU)0x7e04,hInstance,NULL);
 +    CreateWindowW(L"Static", L"", WS_CHILD, 0,0,0,0, hwndMain, (HMENU)0x7e05,hInstance,NULL);
++    CreateWindowW(L"Static", L"", WS_CHILD, 0,0,0,0, hwndMain, (HMENU)0x7e07,hInstance,NULL);
 +    SetTimer(hwndMain,0x7e06,500,NULL);
      createMainMenu();
      createToolbar();
      createNavbar();
-@@ -300,9 +313,19 @@
+@@ -300,9 +314,19 @@
  
      ShowWindow(hwndMain, SW_SHOW);
      UpdateWindow(hwndMain);

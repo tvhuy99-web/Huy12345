@@ -35,12 +35,17 @@ public class RootFS {
     }
 
     public boolean isValid() {
-        return rootDir.isDirectory() && getRFSVersionFile().exists();
+        return rootDir.isDirectory() && getVersion() > 0;
     }
 
     public int getVersion() {
         File rfsVersionFile = getRFSVersionFile();
-        return rfsVersionFile.exists() ? Integer.parseInt(FileUtils.readLines(rfsVersionFile).get(0)) : 0;
+        if (!rfsVersionFile.isFile()) return 0;
+        try {
+            java.util.ArrayList<String> lines = FileUtils.readLines(rfsVersionFile);
+            return lines.isEmpty() ? 0 : Math.max(0, Integer.parseInt(lines.get(0).trim()));
+        }
+        catch (RuntimeException error) { return 0; }
     }
 
     public String getFormattedVersion() {

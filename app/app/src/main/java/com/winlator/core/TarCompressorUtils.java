@@ -113,6 +113,8 @@ public abstract class TarCompressorUtils {
             return extract(type, context.getAssets().open(assetFile), destination, onExtractFileListener);
         }
         catch (IOException e) {
+            com.winlator.accessibility.NvdaDiagnosticLog.error("archive.asset.error", e);
+            android.util.Log.e("WinlatorArchive", "Unable to read bundled archive", e);
             return false;
         }
     }
@@ -146,49 +148,90 @@ public abstract class TarCompressorUtils {
     }
 
     private static boolean extract(Type type, InputStream source, File destination, OnExtractFileListener onExtractFileListener) {
-        if (source == null) return false;
-        try (InputStream inStream = getCompressorInputStream(type, source);
-             ArchiveInputStream tar = new TarArchiveInputStream(inStream)) {
-            TarArchiveEntry entry;
-            while ((entry = (TarArchiveEntry)tar.getNextEntry()) != null) {
-                if (!tar.canReadEntryData(entry)) continue;
-                File file = new File(destination, entry.getName());
-
-                if (onExtractFileListener != null) {
-                    file = onExtractFileListener.onExtractFile(file, entry.getSize());
-                    if (file == null) continue;
-                }
-
-                if (entry.isDirectory()) {
-                    if (!file.isDirectory()) file.mkdirs();
-                }
-                else {
-                    if (entry.isSymbolicLink()) {
-                        FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
-                    }
-                    else {
-                        try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
-                            if (!StreamUtils.copy(tar, outStream)) return false;
-                        }
-                    }
-                }
-
-                FileUtils.chmod(file, 0771);
-            }
+        try {
+            extractOrThrow(type, source, destination, onExtractFileListener, false);
             return true;
         }
         catch (IOException e) {
+            com.winlator.accessibility.NvdaDiagnosticLog.error("archive.extract.error", e);
+            android.util.Log.e("WinlatorArchive", "Archive extraction failed", e);
             return false;
         }
     }
 
+    /** Only for the trusted, bundled system archive. Preserve the actual IO failure for startup diagnostics. */
+    public static void extractBundledSystemArchive(Context context, String assetFile, File destination,
+                                                   OnExtractFileListener listener) throws IOException {
+        extractOrThrow(Type.ZSTD, context.getAssets().open(assetFile), destination, listener, true);
+    }
+
+    private static void extractOrThrow(Type type, InputStream source, File destination,
+                                       OnExtractFileListener listener, boolean bundled) throws IOException {
+        if (source == null) throw new IOException("Archive input is missing");
+        try (InputStream raw = source;
+             InputStream inStream = getCompressorInputStream(type, raw);
+             ArchiveInputStream tar = new TarArchiveInputStream(inStream)) {
+            TarArchiveEntry entry;
+            byte[] buffer = new byte[StreamUtils.BUFFER_SIZE];
+            while ((entry = (TarArchiveEntry)tar.getNextEntry()) != null) {
+                if (!tar.canReadEntryData(entry)) {
+                    if (bundled) throw new IOException("Unsupported archive entry: " + entry.getName());
+                    continue;
+                }
+                File file = new File(destination, entry.getName());
+                if (listener != null) {
+                    file = listener.onExtractFile(file, entry.getSize());
+                    if (file == null) continue;
+                }
+                try {
+                    if (entry.isDirectory()) {
+                        if (!file.isDirectory() && !file.mkdirs() && !file.isDirectory())
+                            throw new IOException("Cannot create directory");
+                    }
+                    else {
+                        if (bundled) {
+                            File parent = file.getParentFile();
+                            if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())
+                                throw new IOException("Cannot create parent directory");
+                        }
+                        if (entry.isSymbolicLink()) {
+                            FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
+                            if (bundled && !FileUtils.isSymlink(file))
+                                throw new IOException("Cannot create symbolic link");
+                        }
+                        else {
+                            try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
+                                int n;
+                                while ((n = tar.read(buffer)) != -1) outStream.write(buffer, 0, n);
+                            }
+                        }
+                    }
+                    FileUtils.chmod(file, 0771);
+                }
+                catch (IOException e) {
+                    if (bundled) throw new IOException("Entry: " + entry.getName(), e);
+                    throw e;
+                }
+            }
+        }
+    }
+
+    public static long getBundledSystemContentLength(Context context, String assetFile, File destination) throws IOException {
+        AtomicLong bytes = new AtomicLong();
+        extractBundledSystemArchive(context, assetFile, destination, (file, size) -> {
+            bytes.addAndGet(size);
+            return null;
+        });
+        return bytes.get();
+    }
+
     public static long getContentLength(Type type, Context context, String assetFile, File destination) {
         AtomicLong totalSizeRef = new AtomicLong();
-        extract(type, context, assetFile, destination, (file, size) -> {
+        boolean success = extract(type, context, assetFile, destination, (file, size) -> {
             totalSizeRef.addAndGet(size);
             return null;
         });
-        return totalSizeRef.get();
+        return success ? totalSizeRef.get() : 0;
     }
 
     public static byte[] read(Type type, File source, String localPath) {

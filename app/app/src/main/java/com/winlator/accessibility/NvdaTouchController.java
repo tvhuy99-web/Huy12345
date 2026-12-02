@@ -22,6 +22,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private TextToSpeech rescueVoice;private boolean closed,active=true,enabled,rescueReady;
     private Mode mode=Mode.NORMAL;
     private NvdaGestureActionDialog manualActions,autoEditor;
+    private android.app.AlertDialog shortcutNameDialog;
+    private boolean shortcutPending;
     private int selection,group,character,voiceGeneration;
     private boolean assignedEscapeDown;
     private String pendingRescue,profileData="";
@@ -37,7 +39,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
         MENUS.put("reading",new String[]{"focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","win_run","start_menu","close_window"});
-        MENUS.put("tools",new String[]{"help","toggle_display","export_diagnostics","restart","disable"});
+        MENUS.put("tools",new String[]{"help","toggle_display","create_shortcut","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
     }
     private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",
         "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ",
@@ -73,7 +75,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(next) {surface.releasePointerCapture();announce(activity.getString(R.string.nvda_touch_started));}
         else {voiceGeneration++;pendingRescue=null;rescueVoice.stop();}
     }
-    public void setActive(boolean active,boolean exploration) {this.active=active;if(!active)closeManualActions();update(exploration);if(!active)modifiers.clear();}
+    public void setActive(boolean active,boolean exploration) {this.active=active;if(!active){closeManualActions();closeShortcutDialog();}update(exploration);if(!active)modifiers.clear();}
     public boolean dispatchTouchEvent(MotionEvent event) {
         boolean available=isEnabled()&&activity.hasWindowFocus()&&!activity.isFinishing();
         if(available&&event.getActionMasked()==MotionEvent.ACTION_DOWN) {
@@ -98,6 +100,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         switch(action) {
             case "navigation":return "Điều hướng";case "editing":return "Chỉnh sửa";case "keys":return "Phím";
             case "reading":return "Đọc màn hình";case "windows_group":return "Cửa sổ";case "tools":return "Công cụ";
+            case "machine_probe":return "Kiểm tra mã máy Windows";
+            case "machine_probe_copy":return "Sao chép báo cáo kiểm tra mã máy";
             case "disable":return "Tắt cử chỉ";case "close":return "Trở lại Windows";
             default:return NvdaGestureBindings.actionLabel(action);
         }
@@ -278,8 +282,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "cancel_modifiers":modifiers.clear();announce(activity.getString(R.string.nvda_modifiers_cleared),manual);return;
             case "keyboard":mode=Mode.KEYBOARD;group=character=0;surface.invalidate();speakCharacter();return;
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
+            case "create_shortcut":createShortcut(manual);return;
             case "gesture_diagnostics":copyDiagnostics();return;
             case "export_diagnostics":exportDiagnostics();return;
+            case "machine_probe":normal(false);announce("Đang kiểm tra thông tin Windows.",manual);activity.getMachineProbe().start(text->announce(text,manual));return;
+            case "machine_probe_copy":announce(activity.getMachineProbe().copy(),manual);return;
             case "copy_last": {
                 int ticket=voiceGeneration;
                 nvda.copyRecentSpeech(ok->{if(!ok&&(manual||(isEnabled()&&ticket==voiceGeneration)))announce(activity.getString(R.string.nvda_no_recent_speech),manual);});
@@ -294,6 +301,54 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 activity.getPreferences().edit().putBoolean(NvdaController.TOUCH_MODE,false).apply();main.postDelayed(activity::updateNvdaTouchMode,1800);return;
             default:command(action,"",manual);
         }
+    }
+    private void createShortcut(boolean manual) {
+        if(shortcutPending||(shortcutNameDialog!=null&&shortcutNameDialog.isShowing()))return;
+        normal(false);
+        shortcutPending=true;
+        nvda.getShortcutTarget(path->{
+            shortcutPending=false;
+            if(closed||!active||activity.isFinishing())return;
+            if(path==null||!com.winlator.container.ShortcutCreator.isAvailable(activity.getContainer(),path)) {
+                announce("Không tìm thấy tệp EXE hợp lệ. Hãy chọn một tệp EXE trong trình quản lý tệp Windows hoặc mở chương trình cần tạo lối tắt.",manual);
+                return;
+            }
+            android.widget.EditText input=new android.widget.EditText(activity);
+            input.setId(android.R.id.edit);input.setSingleLine(true);
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+            input.setHint("Tên lối tắt");input.setText(com.winlator.container.ShortcutCreator.suggestedName(path));
+            input.selectAll();
+            android.widget.FrameLayout box=new android.widget.FrameLayout(activity);
+            int pad=Math.round(20*activity.getResources().getDisplayMetrics().density);
+            box.setPadding(pad,0,pad,0);box.addView(input,new android.widget.FrameLayout.LayoutParams(-1,-2));
+            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(activity)
+                .setTitle("Tạo lối tắt").setView(box).setPositiveButton("Tạo",null)
+                .setNegativeButton(android.R.string.cancel,null).create();
+            shortcutNameDialog=dialog;
+            dialog.setOnDismissListener(d->{if(shortcutNameDialog==dialog)shortcutNameDialog=null;});
+            dialog.setOnShowListener(d->{
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                    com.winlator.container.ShortcutCreator.Result result=
+                        com.winlator.container.ShortcutCreator.create(activity.getContainer(),path,input.getText().toString());
+                    if(result==com.winlator.container.ShortcutCreator.Result.CREATED) {
+                        dialog.dismiss();announce("Đã tạo lối tắt. Bạn có thể mở trong mục Lối tắt.",true);
+                    }else {
+                        String error=result==com.winlator.container.ShortcutCreator.Result.EXISTS?"Tên lối tắt đã tồn tại.":
+                            result==com.winlator.container.ShortcutCreator.Result.INVALID_NAME?"Tên không hợp lệ.":
+                            "Không thể tạo lối tắt. Hãy kiểm tra tệp chương trình.";
+                        input.setError(error);input.requestFocus();AccessibilitySupport.focusDialog(input);
+                    }
+                });
+            });
+            if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            dialog.show();input.requestFocus();input.selectAll();AccessibilitySupport.focusDialog(input);
+            if(!activity.isGuestTouchExplorationEnabled())announce("Tạo lối tắt. Bật TalkBack nếu cần nhập tên.",true);
+        });
+    }
+    private void closeShortcutDialog() {
+        shortcutPending=false;
+        if(shortcutNameDialog!=null){shortcutNameDialog.dismiss();shortcutNameDialog=null;}
     }
     /** Close the local board without passing Escape or a queued tap to the guest. */
     public boolean closeAssignedOverlay() {
@@ -357,7 +412,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         NvdaDiagnosticLog.record("assigned.execute","source=gesture; gesture="+id);
         currentGesture=id;
         // Nested overlays use their existing navigation and confirmation behavior.
-        if(Arrays.asList("menu","keyboard","function_keys","digit_keys","exit").contains(action))normal(true);
+        if(Arrays.asList("menu","keyboard","function_keys","digit_keys","exit","create_shortcut").contains(action))normal(true);
         perform(action);
     }
     private String selectedKey() {return mode==Mode.FUNCTIONS?"F"+(selection+1):String.valueOf(selection);}
@@ -433,5 +488,5 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             canvas.drawText(title,24,getHeight()/2f,paint);
         }
     }
-    @Override public void close() {if(closed)return;closed=true;closeManualActions();voiceGeneration++;modifiers.clear();touchInput.cancel();main.removeCallbacksAndMessages(null);rescueVoice.stop();rescueVoice.shutdown();surface.setVisibility(View.GONE);}
+    @Override public void close() {if(closed)return;closed=true;closeManualActions();closeShortcutDialog();voiceGeneration++;modifiers.clear();touchInput.cancel();main.removeCallbacksAndMessages(null);rescueVoice.stop();rescueVoice.shutdown();surface.setVisibility(View.GONE);}
 }

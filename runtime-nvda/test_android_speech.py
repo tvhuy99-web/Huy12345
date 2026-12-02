@@ -83,6 +83,20 @@ def exercise_android_speech(config, command):
         assert not failures, failures
         print('PASS: real NVDA Android synth authenticates, streams Vietnamese, receives completion indexes and cancels speech', flush=True)
     finally:
-        command('espeak_voice')
-        closed.set(); listener.close();thread.join(timeout=2)
-        (config/'winlator-android-voice.json').unlink(missing_ok=True)
+        try:
+            print('Checking Android synth shutdown and return to eSpeak', flush=True)
+            command('espeak_voice')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    if json.loads((config/'winlator-status.json').read_text())['synth'] == 'espeak':
+                        break
+                except (OSError, ValueError, KeyError):
+                    pass
+                time.sleep(.05)
+            else:
+                raise AssertionError('NVDA did not return to eSpeak after Android synth shutdown')
+            print('PASS: NVDA returned to eSpeak after Android synth shutdown', flush=True)
+        finally:
+            closed.set(); listener.close();thread.join(timeout=2)
+            (config/'winlator-android-voice.json').unlink(missing_ok=True)

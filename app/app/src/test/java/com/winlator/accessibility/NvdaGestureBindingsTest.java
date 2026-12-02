@@ -156,4 +156,11 @@ public class NvdaGestureBindingsTest {
         assertEquals("up", new NvdaGestureBindings("").action("1:up"));
         assertEquals("repeat_last", loaded.action("3:double"));
     }
+    @org.junit.Test public void shortcutCreationIsSharedAndAssignable() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        profile.set("1:hold","create_shortcut");
+        org.junit.Assert.assertEquals("create_shortcut",new NvdaGestureBindings(profile.json()).action("1:hold"));
+        org.junit.Assert.assertEquals("Tạo lối tắt",NvdaGestureBindings.actionLabel("create_shortcut"));
+        org.junit.Assert.assertTrue(java.util.Arrays.asList(NvdaTouchController.menuItems("tools")).contains("create_shortcut"));
+    }
 }

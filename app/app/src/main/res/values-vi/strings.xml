@@ -18,6 +18,9 @@
     <string name="updating_system_files">Đang cập nhật tệp hệ thống...</string>
     <string name="starting_up">Đang khởi động...</string>
     <string name="unable_to_install_system_files">Không thể cài đặt tệp hệ thống</string>
+    <string name="rootfs_required_before_add">Tệp hệ thống chưa sẵn sàng. Bạn có muốn cài đặt ngay không? Sau khi cài đặt xong, nhấn Thêm lần nữa.</string>
+    <string name="rootfs_install_retry">Cài đặt tệp hệ thống thất bại. Hãy sao chép chi tiết kỹ thuật bên dưới để gửi báo lỗi. Nhấn Thêm để thử lại.</string>
+    <string name="rootfs_install_ready">Đã cài đặt tệp hệ thống. Bây giờ bạn có thể tạo môi trường.</string>
     <string name="keyboard">Bàn phím</string>
     <string name="toggle_fullscreen">Bật/tắt toàn màn hình</string>
     <string name="exit">Thoát</string>
@@ -370,4 +373,5 @@
     <string name="credit_vkd3d"><![CDATA[VKD3D (<a href="https://gitlab.winehq.org/wine/vkd3d">gitlab.winehq.org/wine/vkd3d</a>)]]></string>
     <string name="credit_cnc_ddraw"><![CDATA[CNC DDraw (<a href="https://github.com/FunkyFr3sh/cnc-ddraw">github.com/FunkyFr3sh/cnc-ddraw</a>)]]></string>
     <string name="permission_trigger_channel_name">Yêu cầu quyền truy cập</string>
+    <string name="machine_probe_title">Kiểm tra mã máy Windows</string>
 </resources>

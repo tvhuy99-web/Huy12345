@@ -17,3 +17,6 @@
 #}
 
 -dontobfuscate
+# Zstd JNI looks up Java fields and classes by name (srcPos, dstPos, etc.).
+# -dontobfuscate alone does not prevent R8 from deleting native-only fields.
+-keep class com.github.luben.zstd.** { *; }

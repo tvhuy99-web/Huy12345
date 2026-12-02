@@ -72,17 +72,9 @@ class SynthDriver(synthDriverHandler.SynthDriver):
         self._closed = threading.Event()
         self._out = queue.Queue(maxsize=32)
         self._connected = False
-        self._wakeRead = self._wakeWrite = None
+        # Keep socket ownership in the speech worker after initial connection.
+        # Wine can fail when a different thread closes a socket during select.
         self._connection = self._connect()
-        try:
-            self._wakeRead, self._wakeWrite = socket.socketpair()
-            self._wakeRead.setblocking(False)
-            self._wakeWrite.setblocking(False)
-        except (OSError, AttributeError):
-            for sock in (self._wakeRead, self._wakeWrite):
-                if sock is not None:
-                    sock.close()
-            self._wakeRead = self._wakeWrite = None
         self._connected = True
         self._thread = threading.Thread(target=self._run, name='WinlatorAndroidSpeech', daemon=True)
         self._thread.start()
@@ -128,29 +120,24 @@ class SynthDriver(synthDriverHandler.SynthDriver):
                 if self._connection is None:
                     self._connection = self._connect()
                     if self._closed.is_set():
-                        self._connection.close()
                         break
                     with self._lock:
                         self._connected = True
-                while True:
+                while not self._closed.is_set():
                     try:
                         message = self._out.get_nowait()
                     except queue.Empty:
                         break
                     if message['epoch'] == self._epoch:
                         send(self._connection, message)
+                if self._closed.is_set():
+                    break
                 if time.monotonic()-ping > 5:
                     send(self._connection, {'type': 'ping'})
                     ping = time.monotonic()
-                sockets = [self._connection]
-                if self._wakeRead is not None:
-                    sockets.append(self._wakeRead)
-                readable = select.select(sockets, [], [], .5 if self._wakeRead is not None else .02)[0]
-                if self._wakeRead in readable:
-                    try:
-                        self._wakeRead.recv(4096)
-                    except BlockingIOError:
-                        pass
+                readable = select.select([self._connection], [], [], .02)[0]
+                if self._closed.is_set():
+                    break
                 if self._connection in readable:
                     message = receive(self._connection)
                     if message.get('epoch') == self._epoch:
@@ -170,7 +157,13 @@ class SynthDriver(synthDriverHandler.SynthDriver):
                 self._notify('done', epoch=epoch)
                 self._closed.wait(1)
         if self._connection:
-            self._connection.close()
+            try:
+                send(self._connection, {'type': 'cancel', 'epoch': self._epoch + 1})
+            except (OSError, ValueError):
+                pass
+            finally:
+                self._connection.close()
+                self._connection = None
 
     def _enqueue(self, message):
         with self._lock:
@@ -183,11 +176,6 @@ class SynthDriver(synthDriverHandler.SynthDriver):
             message['epoch'] = self._epoch
             try:
                 self._out.put_nowait(message)
-                if self._wakeWrite is not None:
-                    try:
-                        self._wakeWrite.send(b'1')
-                    except OSError:
-                        pass  # The wake buffer may already contain a notification.
             except queue.Full:
                 self.cancel()
                 self._notify('done', epoch=self._epoch)
@@ -248,21 +236,10 @@ class SynthDriver(synthDriverHandler.SynthDriver):
 
     def terminate(self):
         self._closed.set()
-        self._connected = False
-        connection = self._connection
-        if connection:
-            try:
-                connection.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            connection.close()
-        if self._wakeWrite is not None:
-            try:
-                self._wakeWrite.send(b'1')
-            except OSError:
-                pass
+        with self._lock:
+            self._connected = False
+            self._clear()
+        # Let the worker close its own socket after its bounded network call.
+        # Do not close or shut it down concurrently with select or receive.
         self._thread.join(timeout=.7)
-        for sock in (self._wakeRead, self._wakeWrite):
-            if sock is not None:
-                sock.close()
         super().terminate()

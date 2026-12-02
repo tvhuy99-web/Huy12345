@@ -25,6 +25,7 @@ import androidx.fragment.app.FragmentManager;
 import androidx.preference.PreferenceManager;
 
 import com.google.android.material.navigation.NavigationView;
+import com.winlator.accessibility.NvdaDiagnosticLog;
 import com.winlator.contentdialog.AboutDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
@@ -46,6 +47,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private Callback<Uri> openFileCallback;
     private SharedPreferences preferences;
     private Fragment currentFragment;
+    private boolean systemSetupStarted;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,7 +83,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             actionBar.setHomeActionContentDescription(R.string.touchpad_help_main_menu_title);
             onNavigationItemSelected(navigationView.getMenu().findItem(menuItemId));
             navigationView.setCheckedItem(menuItemId);
-            if (!requestAppPermissions()) RootFSInstaller.installIfNeeded(this);
+            // RootFS is private storage; a missing permission callback must never
+            // leave startup blocked. Wait for the first usable window focus.
+            requestAppPermissions();
 
             int containerId = intent.getIntExtra("container_id", 0);
             String startPath = intent.getStringExtra("start_path");
@@ -100,11 +104,18 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                RootFSInstaller.installIfNeeded(this);
-            }
-            else finish();
+            // Legacy storage permissions may be denied, partially granted or
+            // returned empty on newer Android versions. RootFS is app-private.
+            NvdaDiagnosticLog.record("startup.permissions.result",
+                "returned="+grantResults.length+"; "+storagePermissionStatus());
+            if (hasWindowFocus()) startSystemSetup();
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) startSystemSetup();
     }
 
     @Override
@@ -146,13 +157,49 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         this.openFileCallback = openFileCallback;
     }
 
-    private boolean requestAppPermissions() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return false;
+    private boolean hasStoragePermission(String permission) {
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED;
+    }
 
-        String[] permissions = new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
-        ActivityCompat.requestPermissions(this, permissions, PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE);
-        return true;
+    private String storagePermissionStatus() {
+        return "read="+hasStoragePermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+            +"; write="+hasStoragePermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            +"; sdk="+android.os.Build.VERSION.SDK_INT;
+    }
+
+    boolean requestAppPermissions() {
+        java.util.ArrayList<String> missing = new java.util.ArrayList<>();
+        if (!hasStoragePermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) missing.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        if (!hasStoragePermission(Manifest.permission.READ_EXTERNAL_STORAGE)) missing.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        NvdaDiagnosticLog.record("startup.permissions", storagePermissionStatus()+"; requested="+missing.size());
+        if (missing.isEmpty()) return false;
+        try {
+            ActivityCompat.requestPermissions(this, missing.toArray(new String[0]), PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE);
+            return true;
+        }
+        catch (RuntimeException error) {
+            // A permission dialog failure must not prevent private system setup.
+            NvdaDiagnosticLog.error("startup.permissions.error", error);
+            return false;
+        }
+    }
+
+    private void startSystemSetup() {
+        if (editInputControls || systemSetupStarted || isFinishing() || isDestroyed() || preferences == null) return;
+        systemSetupStarted = true;
+        NvdaDiagnosticLog.record("startup.rootfs", "Checking private system files; "+storagePermissionStatus());
+        try {
+            installSystemFilesIfNeeded();
+        }
+        catch (RuntimeException error) {
+            NvdaDiagnosticLog.error("startup.rootfs.error", error);
+            android.util.Log.e("WinlatorStartup", "Unable to initialize system files", error);
+            AppUtils.showToast(this, R.string.unable_to_install_system_files);
+        }
+    }
+
+    void installSystemFilesIfNeeded() {
+        RootFSInstaller.installIfNeeded(this);
     }
 
     @Override

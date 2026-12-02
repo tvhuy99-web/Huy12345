@@ -96,6 +96,9 @@ WFM_ACTIONS = dict(zip(('up', 'down', 'left', 'right', 'tab', 'shift_tab', 'ente
                        'escape', 'home', 'end', 'page_up', 'page_down', 'backspace', 'select_all',
                        'copy', 'paste', 'cut'), range(1, 19)))
 USER32 = ctypes.windll.user32
+ENUM_WND_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+_ENUM_LOCK = threading.RLock()
+USER32.EnumChildWindows.argtypes = [wintypes.HWND, ENUM_WND_PROC, wintypes.LPARAM]
 
 
 class GUIThreadInfo(ctypes.Structure):
@@ -187,7 +190,7 @@ def process_snapshot():
 
 def process_windows(pids):
     rows = []
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ENUM_WND_PROC
     def visit(hwnd, unused):
         pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if pid.value not in pids:
@@ -198,7 +201,8 @@ def process_windows(pids):
                          visible=bool(USER32.IsWindowVisible(hwnd)), enabled=bool(USER32.IsWindowEnabled(hwnd)),
                          foreground=hwnd == USER32.GetForegroundWindow()))
         return len(rows) < 64
-    USER32.EnumWindows(visit, 0)
+    with _ENUM_LOCK:
+        USER32.EnumWindows(visit, 0)
     return rows
 
 
@@ -225,6 +229,48 @@ def wfm_root():
     if value.value not in ('WFM-NVDA-2', 'WFM-NVDA-3'):
         raise RuntimeError('Restart the environment to load the updated file manager')
     return root
+
+
+def shortcut_target():
+    """Read a real selected executable or the foreground process image, never launch it."""
+    root = USER32.GetForegroundWindow()
+    if not root:
+        return ''
+    if wfm_root():
+        if _message(root, 0x8000 + 0x4e, 21, 2, timeout=500) != 1:
+            return ''
+        marker = USER32.GetDlgItem(root, 0x7e07)
+        value = ctypes.create_unicode_buffer(2048)
+        if not marker:
+            return ''
+        _message(marker, 0xD, len(value), ctypes.addressof(value))
+        path = value.value
+    else:
+        pid = wintypes.DWORD()
+        USER32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+        if not pid.value or pid.value == os.getpid():
+            return ''
+        handle = KERNEL32.OpenProcess(0x1000, False, pid.value)
+        if not handle:
+            return ''
+        try:
+            value = ctypes.create_unicode_buffer(2048)
+            size = wintypes.DWORD(len(value))
+            query_image = getattr(KERNEL32, 'QueryFullProcessImageNameW', None)
+            if query_image is None:
+                return ''
+            query_image.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+            query_image.restype = wintypes.BOOL
+            if not query_image(handle, 0, value, ctypes.byref(size)):
+                return ''
+            path = value.value
+        finally:
+            KERNEL32.CloseHandle(handle)
+    if USER32.GetForegroundWindow() != root:
+        return ''
+    if not re.fullmatch(r'[A-Za-z]:\\[^\x00-\x1f]+\.exe', path, re.IGNORECASE):
+        return ''
+    return path
 
 
 def wfm_text(text):
@@ -439,9 +485,8 @@ def native_inventory(root=None):
     result = dict(hwnd=int(root or 0), controls=[], limited=False, source='Win32')
     if not root:
         return result
-    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     started = time.monotonic()
-    @callback_type
+    @ENUM_WND_PROC
     def visit(hwnd, unused):
         if len(result['controls']) >= 96 or time.monotonic()-started > .15:
             result['limited'] = True; return False
@@ -456,8 +501,8 @@ def native_inventory(root=None):
             text=text.value, visible=bool(USER32.IsWindowVisible(hwnd)), enabled=bool(USER32.IsWindowEnabled(hwnd)),
             tabstop=bool(USER32.GetWindowLongW(hwnd, -16) & 0x10000), controlId=int(USER32.GetDlgCtrlID(hwnd))))
         return True
-    USER32.EnumChildWindows.argtypes = [wintypes.HWND, callback_type, wintypes.LPARAM]
-    USER32.EnumChildWindows(root, visit, 0)
+    with _ENUM_LOCK:
+        USER32.EnumChildWindows(root, visit, 0)
     result['elapsedMs'] = round((time.monotonic()-started)*1000)
     return result
 
@@ -550,8 +595,7 @@ def native_window_snapshot():
         result['dialog'] = False
         return result
     budget = 6000
-    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    @callback_type
+    @ENUM_WND_PROC
     def visit(hwnd, unused):
         nonlocal budget
         if len(result['controls']) >= 48 or budget <= 0:
@@ -573,8 +617,8 @@ def native_window_snapshot():
                 text=text.value, enabled=bool(USER32.IsWindowEnabled(hwnd))))
             budget -= len(text.value)
         return True
-    USER32.EnumChildWindows.argtypes = [wintypes.HWND, callback_type, wintypes.LPARAM]
-    USER32.EnumChildWindows(root, visit, 0)
+    with _ENUM_LOCK:
+        USER32.EnumChildWindows(root, visit, 0)
     result['dialog'] = kind.value == '#32770'
     return result
 
@@ -826,7 +870,7 @@ def send_text(text):
 
 
 # All handles come from the current desktop. Calls are bounded or verified.
-USER32.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM), wintypes.LPARAM]
+USER32.EnumWindows.argtypes = [ENUM_WND_PROC, wintypes.LPARAM]
 USER32.IsWindowVisible.argtypes = [wintypes.HWND]
 USER32.IsWindowEnabled.argtypes = [wintypes.HWND]
 USER32.IsWindow.argtypes = [wintypes.HWND]
@@ -849,7 +893,7 @@ USER32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, c
 
 def runtime_windows():
     windows = []
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ENUM_WND_PROC
     def visit(hwnd, unused):
         if len(windows) >= 128:
             return False
@@ -863,7 +907,8 @@ def runtime_windows():
             if USER32.IsWindowEnabled(hwnd) and not (owner and USER32.IsWindowVisible(owner) and USER32.IsWindowEnabled(owner)):
                 windows.append((hwnd, title.value, kind.value))
         return True
-    USER32.EnumWindows(visit, 0)
+    with _ENUM_LOCK:
+        USER32.EnumWindows(visit, 0)
     return windows
 
 
@@ -1226,18 +1271,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._diagnosticProtected = None
         self._commandTimer = None
         self._feedbackTimer = None
-        try:
-            fault_path = os.path.join(self._config, 'winlator-nvda-fault.log')
-            if os.path.isfile(fault_path) and os.path.getsize(fault_path) > 32768:
-                os.remove(fault_path)
-            self._faultFile = open(fault_path, 'a', encoding='utf-8')
-            faulthandler.enable(file=self._faultFile, all_threads=True)
-        except Exception:
-            self._faultFile = None
         pre_speech.register(self._spoke)
         self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
         self._diagnosticThread.start()
         self._timer = wx.CallLater(2500, self._started)
+
+    def _enable_fault_log(self):
+        # Do not access shared storage on the NVDA initialization thread.
+        # Keep a bounded private fault log after the bridge has become ready.
+        if self._closed or self._faultFile:
+            return
+        fault_path = os.path.join(self._config, 'winlator-nvda-fault.log')
+        try:
+            if os.path.isfile(fault_path) and os.path.getsize(fault_path) > 65536:
+                os.remove(fault_path)
+            self._faultFile = open(fault_path, 'a', encoding='utf-8', buffering=1)
+            self._faultFile.write('[START] pid=%d\n' % os.getpid())
+            faulthandler.enable(file=self._faultFile, all_threads=True)
+        except Exception:
+            if self._faultFile:
+                self._faultFile.close()
+            self._faultFile = None
 
     def chooseNVDAObjectOverlayClasses(self, obj, clsList):
         try:
@@ -1421,6 +1475,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._commands()
         self._keyThread = threading.Thread(target=self._key_loop, name='WinlatorKeys', daemon=True)
         self._keyThread.start()
+        wx.CallLater(500, self._enable_fault_log)
 
     def _android_voice(self, required):
         path = os.path.join(self._config, 'winlator-android-voice.json')
@@ -2212,6 +2267,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
         if action == 'close_window':
             self._close_window(request); return
+        if action == 'shortcut_target':
+            path = '' if self._wfmPending else shortcut_target()
+            self._reply(request, bool(path), 'shortcut-target' if path else 'unavailable', path); return
         if action == 'edit_text':
             ok, effect = send_targeted_edit(request.get('text', ''), lambda details: self._trace('edit.focus', json.dumps(details)))
             self._reply(request, ok, effect); return
@@ -2604,6 +2662,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         pre_speech.unregister(self._spoke)
         if self._faultFile:
             try:
+                self._faultFile.write('[STOP] pid=%d\n' % os.getpid())
                 faulthandler.disable()
                 self._faultFile.close()
             except Exception:

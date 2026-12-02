@@ -424,6 +424,12 @@ public final class NvdaController implements AutoCloseable {
     public void command(String action,String text,CommandResult callback) {
         commandReply(action,text,reply->{if(callback!=null)callback.done(reply!=null && reply.optBoolean("ok",false));});
     }
+    public void getShortcutTarget(java.util.function.Consumer<String> callback) {
+        commandReply("shortcut_target","",reply->{
+            String path=reply!=null&&reply.optBoolean("ok")?reply.optString("text",""):"";
+            callback.accept(path.isEmpty()?null:path);
+        });
+    }
     // Only speech is replaceable: never clear the key or general command queue.
     public void discardSpeechFeedback() {
         speechEpoch++;

@@ -238,7 +238,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         if(!value) {speech.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;}
         changed.run();
     }
-    public void stop() {speech.reset();}
+    public void stop() {speech.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;changed.run();}
     public void announce(String text) {
         if (closed || !ready || tts == null || text == null || text.trim().isEmpty()) return;
         try {

@@ -31,7 +31,9 @@ import com.winlator.container.ContainerManager;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.contentdialog.StorageInfoDialog;
 import com.winlator.core.PreloaderDialog;
-import com.winlator.xenvironment.RootFS;
+import com.winlator.xenvironment.RootFSInstaller;
+import com.winlator.core.AppUtils;
+import com.winlator.accessibility.NvdaDiagnosticLog;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -86,7 +88,17 @@ public class ContainersFragment extends Fragment {
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         if (menuItem.getItemId() == R.id.menu_item_add) {
-            if (!RootFS.find(getContext()).isValid()) return false;
+            Context context = requireContext();
+            if (RootFSInstaller.isInstalling()) {
+                AppUtils.showToast(context, R.string.installing_system_files);
+                return true;
+            }
+            if (RootFSInstaller.requiresInstall(context)) {
+                NvdaDiagnosticLog.record("startup.rootfs.add", "Add requested before system files are ready");
+                ContentDialog.confirm(context, R.string.rootfs_required_before_add,
+                    () -> RootFSInstaller.installIfNeeded((MainActivity)requireActivity()));
+                return true;
+            }
             FragmentManager fragmentManager = getParentFragmentManager();
             fragmentManager.beginTransaction()
                 .addToBackStack(null)

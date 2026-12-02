@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 100
     env:
       WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/app/app/accessibility-test.keystore
       WINLATOR_ROBOLECTRIC_SDK_DIR: ${{ github.workspace }}/.ci-robolectric-sdk
@@ -47,6 +47,7 @@ jobs:
           path: |
             app/app/src/main/assets/nvda/
             app/app/src/main/assets/accessibility/winlator-a11y.exe
+            app/app/src/main/assets/accessibility/machine-probe.exe
             .ci-tested-runtime/sha256.txt
           key: tested-runtime-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu24-py313-${{ hashFiles('runtime-accessibility/**', 'runtime-nvda/**', 'app/app/src/main/assets/nvda/**', 'app/app/src/main/assets/accessibility/**', '.github/workflows/accessibility-apk.yml') }}
       - name: Explain runtime cache decision
@@ -58,12 +59,41 @@ jobs:
           fi
       - name: Install Windows compiler and Wine test environment
         if: steps.tested-runtime.outputs.cache-hit != 'true'
-        timeout-minutes: 10
+        timeout-minutes: 40
+        shell: bash
         run: |
+          set -euo pipefail
           sudo dpkg --add-architecture i386
-          sudo sed -i 's/^Architectures: amd64$/Architectures: amd64 i386/' /etc/apt/sources.list.d/ubuntu.sources
-          sudo timeout 120s apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-posix wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          sudo sed -i 's/^Architectures: amd64$/Architectures: amd64 i386/' "$sources"
+          sudo cp "$sources" "$RUNNER_TEMP/ubuntu.sources.original"
+          # The regional EC2 archive previously downloaded packages for ten
+          # minutes before the step timed out. Try the official archive first.
+          sudo sed -E -i 's@https?://[^ /]+\.archive\.ubuntu\.com/ubuntu/?@http://archive.ubuntu.com/ubuntu/@g' "$sources"
+          apt_opts=(-o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          # The wine package supplies /usr/bin/wine, wineboot and wineserver wrappers.
+          packages=(gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-posix wine wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool)
+          # Download before installing so a mirror retry cannot interrupt dpkg.
+          download_packages() {
+            sudo timeout 180s apt-get "${apt_opts[@]}" update -qq &&
+            sudo timeout 14m env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get "${apt_opts[@]}" install -y --download-only --no-install-recommends "${packages[@]}"
+          }
+          if ! download_packages; then
+            echo '::warning::Archive download failed or timed out; retrying with the runner mirror.'
+            sudo cp "$RUNNER_TEMP/ubuntu.sources.original" "$sources"
+            download_packages
+          fi
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get "${apt_opts[@]}" install -y --no-download --no-install-recommends "${packages[@]}"
+          # Verify the exact commands used by the Wine integration tests.
+          for executable in wine wineboot wineserver xvfb-run x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
+            if ! command -v "$executable"; then
+              echo "::error::Required Wine test command missing: $executable"
+              dpkg-query -W wine wine64 wine32:i386 || true
+              exit 1
+            fi
+          done
+          wine --version
+          wineserver --version
       - name: Compile the Wine helper from source
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
@@ -71,7 +101,9 @@ jobs:
           x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -mwindows -static -static-libgcc runtime-nvda/touch-fixture.c -lcomctl32 -lcomdlg32 -o runtime-nvda/touch-fixture.exe
       - name: Exercise real Windows controls under Wine
         if: steps.tested-runtime.outputs.cache-hit != 'true'
-        run: xvfb-run -a python3 runtime-accessibility/test_wine.py
+        run: |
+          xvfb-run -a python3 runtime-accessibility/test_wine.py
+          xvfb-run -a python3 runtime-accessibility/test_machine_probe.py
       - name: Prepare bundled NVDA and compile its launcher
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
@@ -117,7 +149,7 @@ jobs:
         run: |
           mkdir -p .ci-tested-runtime
           find app/app/src/main/assets/nvda -type f -print0 | sort -z | xargs -0 sha256sum > .ci-tested-runtime/sha256.txt
-          sha256sum app/app/src/main/assets/accessibility/winlator-a11y.exe >> .ci-tested-runtime/sha256.txt
+          sha256sum app/app/src/main/assets/accessibility/winlator-a11y.exe app/app/src/main/assets/accessibility/machine-probe.exe >> .ci-tested-runtime/sha256.txt
       - name: Validate runtime files against tested checksums
         run: |
           test -s .ci-tested-runtime/sha256.txt
@@ -132,6 +164,7 @@ jobs:
           path: |
             app/app/src/main/assets/nvda/
             app/app/src/main/assets/accessibility/winlator-a11y.exe
+            app/app/src/main/assets/accessibility/machine-probe.exe
             .ci-tested-runtime/sha256.txt
           key: ${{ steps.tested-runtime.outputs.cache-primary-key }}
       - name: Upload Wine and NVDA diagnostics on failure
@@ -225,6 +258,14 @@ jobs:
           helper = pathlib.Path('app/app/src/main/assets/accessibility/winlator-a11y.exe').read_bytes()
           with zipfile.ZipFile('app/app/build/outputs/apk/release/app-release.apk') as apk:
               packaged = apk.read('assets/accessibility/winlator-a11y.exe')
+              probe = apk.read('assets/accessibility/machine-probe.exe')
+              assert probe.startswith(b'MZ') and probe == pathlib.Path('app/app/src/main/assets/accessibility/machine-probe.exe').read_bytes()
+              for name in ('rootfs.tzst', 'container_pattern.tzst', 'rootfs_patches.tzst'):
+                  source = pathlib.Path('app/app/src/main/assets') / name
+                  assert source.stat().st_size > 0, name
+                  with source.open('rb') as original, apk.open('assets/' + name) as bundled:
+                      assert hashlib.file_digest(original, 'sha256').digest() == hashlib.file_digest(bundled, 'sha256').digest(), name
+                  print('Verified packaged system archive:', name)
               import json
               nvda = apk.read('assets/nvda/nvda-portable.zip')
               metadata = json.loads(apk.read('assets/nvda/manifest.json'))
