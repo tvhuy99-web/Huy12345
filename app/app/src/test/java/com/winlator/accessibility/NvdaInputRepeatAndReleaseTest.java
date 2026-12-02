@@ -5,9 +5,7 @@ import android.os.Looper;
 import android.view.KeyEvent;
 
 import com.winlator.xserver.Keyboard;
-import com.winlator.xserver.ScreenInfo;
 import com.winlator.xserver.XKeycode;
-import com.winlator.xserver.XServer;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -41,17 +39,17 @@ public class NvdaInputRepeatAndReleaseTest {
         assertFalse(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_A, 2, 1006L));
         assertFalse(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_A, 3, 1010L));
 
-        XServer xServer = new XServer(null, new ScreenInfo(800, 600));
+        Keyboard keyboard = Keyboard.createKeyboard(null);
         List<Byte> presses = new ArrayList<>();
-        xServer.keyboard.addOnKeyboardListener(new Keyboard.OnKeyboardListener() {
+        keyboard.addOnKeyboardListener(new Keyboard.OnKeyboardListener() {
             @Override public void onKeyPress(byte keycode, int keysym) { presses.add(keycode); }
             @Override public void onKeyRelease(byte keycode) {}
         });
 
-        assertTrue(xServer.keyboard.onKeyEvent(keyEvent(1000L, 1000L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
-        assertTrue(xServer.keyboard.onKeyEvent(keyEvent(1000L, 1004L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 1, 0)));
-        assertTrue(xServer.keyboard.isKeyPressed(XKeycode.KEY_A.id));
-        assertTrue(xServer.keyboard.isPhysicalKeyPressed(XKeycode.KEY_A.id));
+        assertTrue(keyboard.onKeyEvent(keyEvent(1000L, 1000L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
+        assertTrue(keyboard.onKeyEvent(keyEvent(1000L, 1004L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 1, 0)));
+        assertTrue(keyboard.isKeyPressed(XKeycode.KEY_A.id));
+        assertTrue(keyboard.isPhysicalKeyPressed(XKeycode.KEY_A.id));
         assertEquals(1, presses.size());
     }
 
@@ -66,31 +64,30 @@ public class NvdaInputRepeatAndReleaseTest {
         // Same key after threshold (>8ms) is allowed
         assertFalse(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_A, 0, 1020L));
 
-        XServer xServer = new XServer(null, new ScreenInfo(800, 600));
+        Keyboard keyboard = Keyboard.createKeyboard(null);
         List<Byte> presses = new ArrayList<>();
-        xServer.keyboard.addOnKeyboardListener(new Keyboard.OnKeyboardListener() {
+        keyboard.addOnKeyboardListener(new Keyboard.OnKeyboardListener() {
             @Override public void onKeyPress(byte keycode, int keysym) { presses.add(keycode); }
             @Override public void onKeyRelease(byte keycode) {}
         });
 
-        assertTrue(xServer.keyboard.onKeyEvent(keyEvent(1000L, 1000L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
-        assertTrue(xServer.keyboard.onKeyEvent(keyEvent(1000L, 1001L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, 0)));
+        assertTrue(keyboard.onKeyEvent(keyEvent(1000L, 1000L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
+        assertTrue(keyboard.onKeyEvent(keyEvent(1000L, 1001L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, 0)));
         // Abnormal duplicate key-down at 3ms with repeatCount == 0 must be filtered
-        assertTrue(xServer.keyboard.onKeyEvent(keyEvent(1003L, 1003L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
-        assertFalse(xServer.keyboard.isKeyPressed(XKeycode.KEY_A.id));
+        assertTrue(keyboard.onKeyEvent(keyEvent(1003L, 1003L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
+        assertFalse(keyboard.isKeyPressed(XKeycode.KEY_A.id));
         assertEquals(1, presses.size());
     }
 
     @Test
     public void ownershipIsSeparatedBetweenPhysicalKeyboardAndNvdaKeySender() {
-        XServer xServer = new XServer(null, new ScreenInfo(800, 600));
-        Keyboard keyboard = xServer.keyboard;
+        Keyboard keyboard = Keyboard.createKeyboard(null);
 
         NvdaKeySender sender = new NvdaKeySender(new Handler(Looper.getMainLooper()), new NvdaKeySender.Sink() {
             @Override public boolean pressed(XKeycode key) { return keyboard.isKeyPressed(key.id); }
-            @Override public void press(XKeycode key) { xServer.injectKeyPress(key); }
+            @Override public void press(XKeycode key) { keyboard.setKeyPress(key.id,0); }
             @Override public void release(XKeycode key) {
-                if (!keyboard.isPhysicalKeyPressed(key.id)) xServer.injectKeyRelease(key);
+                if (!keyboard.isPhysicalKeyPressed(key.id)) keyboard.setKeyRelease(key.id);
             }
         });
 

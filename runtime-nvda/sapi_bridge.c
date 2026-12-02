@@ -1507,6 +1507,34 @@ static IClassFactoryVtbl g_class_factory_vtbl = {
 static IClassFactory g_class_factory = { &g_class_factory_vtbl };
 
 /* ---------- COM DLL entrypoints ---------- */
+/* When Android speech is absent, delegate SpVoice to the saved native server.
+ * Do not overwrite system sapi.dll and do not recursively load ourselves. */
+typedef HRESULT (WINAPI *NativeClassFactory)(REFCLSID,REFIID,LPVOID *);
+static HRESULT native_sapi_factory(REFCLSID clsid,REFIID iid,LPVOID *out) {
+    wchar_t path[MAX_PATH];DWORD size=sizeof(path),type=0;
+    const wchar_t *key=L"Software\\Classes\\CLSID\\{96749377-3391-11D2-9EE3-00C04F797396}\\InprocServer32";
+    HKEY opened=NULL;
+    if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,key,0,KEY_QUERY_VALUE,&opened)!=ERROR_SUCCESS)
+        return CLASS_E_CLASSNOTAVAILABLE;
+    LONG status=RegQueryValueExW(opened,L"WinlatorOriginalServer",NULL,&type,(BYTE *)path,&size);
+    RegCloseKey(opened);
+    if(status!=ERROR_SUCCESS || (type!=REG_SZ && type!=REG_EXPAND_SZ) || size<sizeof(wchar_t))
+        return CLASS_E_CLASSNOTAVAILABLE;
+    path[MAX_PATH-1]=0;
+    if(!path[0])return CLASS_E_CLASSNOTAVAILABLE;
+    wchar_t expanded[MAX_PATH];
+    DWORD len=ExpandEnvironmentStringsW(path,expanded,MAX_PATH);
+    if(!len || len>MAX_PATH)return CLASS_E_CLASSNOTAVAILABLE;
+    HMODULE mod=LoadLibraryW(expanded);
+    if(!mod || mod==g_hInstance){if(mod)FreeLibrary(mod);return CLASS_E_CLASSNOTAVAILABLE;}
+    NativeClassFactory factory=(NativeClassFactory)(void *)GetProcAddress(mod,"DllGetClassObject");
+    if(!factory){FreeLibrary(mod);return CLASS_E_CLASSNOTAVAILABLE;}
+    HRESULT hr=factory(clsid,iid,out);
+    if(FAILED(hr))FreeLibrary(mod);
+    /* The factory/object may outlive this call. Keep its module loaded. */
+    return hr;
+}
+
 
 HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv) {
     if (!ppv) return E_POINTER;
@@ -1514,6 +1542,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv) {
     if (!IsEqualCLSID(rclsid, &CLSID_SpVoice)) {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
+    if(!ws_is_available())return native_sapi_factory(rclsid,riid,ppv);
     return g_class_factory.lpVtbl->QueryInterface(&g_class_factory, riid, ppv);
 }
 

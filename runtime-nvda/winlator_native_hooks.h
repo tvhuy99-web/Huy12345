@@ -7,6 +7,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>
+#include <stddef.h>
+#include <wchar.h>
 
 #define WINLATOR_HOOK_MAX_TEXT 512
 
@@ -37,7 +39,20 @@ typedef struct {
     wchar_t  text[WINLATOR_HOOK_MAX_TEXT];
 } WinlatorHookEvent;
 
+/* Fixed-size channel owned by foreground receiver; no blocking in hook. */
+#define WINLATOR_HOOK_CAPACITY 64
+#define WINLATOR_HOOK_MAGIC 0x574C4832u
+typedef struct {
+    volatile LONG lock;
+    DWORD magic, pid, tid, head, count;
+    WinlatorHookEvent events[WINLATOR_HOOK_CAPACITY];
+} WinlatorHookChannel;
+#define WINLATOR_HOOK_WIRE_SIZE (offsetof(WinlatorHookEvent,text)+sizeof(((WinlatorHookEvent *)0)->text))
+static inline void winlator_hook_channel_name(wchar_t name[96],DWORD pid,DWORD tid) {
+    swprintf(name,96,L"Local\\WinlatorA11yHook2-%lu-%lu",(unsigned long)pid,(unsigned long)tid);
+}
 /* Exported DLL API */
+__declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid);
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install(void);
 __declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void);
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_poll_event(WinlatorHookEvent *out_event);

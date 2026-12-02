@@ -52,6 +52,8 @@ class Handler(socketserver.StreamRequestHandler):
                 typ = msg.get('type')
                 if typ == 'direct_speak':
                     assert seq > 0 and msg.get('text')
+                    if msg.get('text') == 'SAPI Automation activation':
+                        self.server.automation_count += 1
                     if msg.get('interrupt'):
                         for key, value in states.items():
                             if key[0] == owner and value[0] in ('queued', 'speaking'):
@@ -96,6 +98,7 @@ def main():
         server.daemon_threads = True
         server.token = secrets.token_hex(32)
         server.failures = []
+        server.automation_count = 0
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -104,12 +107,26 @@ def main():
             config.mkdir(parents=True)
             (config / 'winlator-android-voice.json').write_text(json.dumps(
                 dict(enabled=True, version=1, port=server.server_address[1], token=server.token)))
+            # Mirror production's per-prefix registration, preserving system sapi.dll.
+            for arch, bits in (('x64', '64'), ('x86', '32')):
+                shim = prefix / 'drive_c/winlator-nvda/shim' / arch
+                shim.mkdir(parents=True, exist_ok=True)
+                import shutil
+                shutil.copyfile(ASSETS / f'winlator-sapi-{arch}.dll', shim / 'winlator-sapi.dll')
+                clsid = r'{96749377-3391-11D2-9EE3-00C04F797396}'
+                key = r'HKLM\Software\Classes\CLSID' + '\\' + clsid + r'\InprocServer32'
+                for k, name, value in ((key, '/ve', r'C:\winlator-nvda\shim' + '\\' + arch + r'\winlator-sapi.dll'),
+                                       (key, 'ThreadingModel', 'Both'),
+                                       (r'HKLM\Software\Classes\SAPI.SpVoice\CLSID', '/ve', clsid)):
+                    name_args = [name] if name == '/ve' else ['/v', name]
+                    subprocess.run(['wine', 'reg', 'add', k, *name_args, '/t', 'REG_SZ', '/d', value, '/f', '/reg:'+bits],
+                                   env=env, check=True, timeout=20)
             for arch, compiler, bits in (('x64', 'x86_64-w64-mingw32-gcc', '64'),
                                          ('x86', 'i686-w64-mingw32-gcc', '32')):
                 exe = Path(tmp) / f'speech-{arch}.exe'
                 subprocess.run([compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                                 '-static', '-static-libgcc', str(RUNTIME / 'speech_protocol_fixture.c'),
-                                '-lole32', '-luuid', '-o', str(exe)], check=True, timeout=60)
+                                '-lole32', '-loleaut32', '-luuid', '-o', str(exe)], check=True, timeout=60)
                 result = subprocess.run(['wine', str(exe), f'nvdaControllerClient{bits}.dll',
                                          f'Tolk{bits}.dll', f'winlator-sapi-{arch}.dll'],
                                         cwd=ASSETS, env=env, capture_output=True, text=True, timeout=60)
@@ -119,6 +136,7 @@ def main():
                 print(result.stdout + result.stderr, flush=True)
                 assert result.returncode == 0, (arch, result.returncode)
             assert not server.failures, server.failures
+            assert server.automation_count == 2, server.automation_count
         finally:
             subprocess.run(['wineserver', '-k'], env=env, check=False, timeout=15)
             server.shutdown()

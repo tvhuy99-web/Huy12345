@@ -165,7 +165,7 @@ public final class NvdaController implements AutoCloseable {
                         "winlator_safe_query.py", "win32_xproc.py", "win32_listview.py", "win32_treeview.py",
                         "win32_common_controls.py", "win32_labels.py", "win32_menu.py", "win32_dialogs.py",
                         "nvda_object_browser.py", "nvda_navigator.py", "nvda_native_overlay.py",
-                        "nvda_focus_speech.py", "winlator_shell.py"}) {
+                        "nvda_focus_speech.py", "winlator_shell.py", "native_hook_receiver.py"}) {
                     new File(plugin, helper).delete();
                     copyAsset("nvda/" + helper, new File(addonLib, helper), false);
                 }
@@ -251,6 +251,8 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/winlator-uia-notif-x64.dll", new File(shimBase, "x64/winlator-uia-notif.dll"));
         copyAssetStatic(context, "nvda/winlator-native-hooks-x86.dll", new File(shimBase, "x86/winlator-native-hooks.dll"));
         copyAssetStatic(context, "nvda/winlator-native-hooks-x64.dll", new File(shimBase, "x64/winlator-native-hooks.dll"));
+        copyAssetStatic(context, "nvda/winlator-hook-host-x86.exe", new File(shimBase, "x86/winlator-hook-host.exe"));
+        copyAssetStatic(context, "nvda/winlator-hook-host-x64.exe", new File(shimBase, "x64/winlator-hook-host.exe"));
         // Cross-process 32/64-bit Win32 control reader helpers
         copyAssetStatic(context, "nvda/winlator-xproc-x86.exe", new File(shimBase, "winlator-xproc-x86.exe"));
         copyAssetStatic(context, "nvda/winlator-xproc-x64.exe", new File(shimBase, "winlator-xproc-x64.exe"));

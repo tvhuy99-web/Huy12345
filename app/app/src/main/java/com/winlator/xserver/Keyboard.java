@@ -185,6 +185,16 @@ public class Keyboard {
         }
     }
 
+    // With no XServer the keyboard state machine is independently testable;
+    // the production path still takes the normal XServer input locks.
+    private void inputPress(XKeycode key,int keysym) {
+        if(xServer!=null)xServer.injectKeyPress(key,keysym);
+        else setKeyPress(key.id,keysym);
+    }
+    private void inputRelease(XKeycode key) {
+        if(xServer!=null)xServer.injectKeyRelease(key);
+        else setKeyRelease(key.id);
+    }
     public boolean onKeyEvent(KeyEvent event) {
         if (ExternalController.isGameController(event.getDevice())) return false;
 
@@ -203,17 +213,17 @@ public class Keyboard {
                 boolean shiftPressed = event.isShiftPressed() || keyCode == KeyEvent.KEYCODE_AT || keyCode == KeyEvent.KEYCODE_STAR || keyCode == KeyEvent.KEYCODE_POUND || keyCode == KeyEvent.KEYCODE_PLUS;
                 if (shiftPressed && xKeycode != XKeycode.KEY_SHIFT_L && xKeycode != XKeycode.KEY_SHIFT_R && !isKeyPressed(XKeycode.KEY_SHIFT_L.id)) {
                     synthesizedPhysicalShift = true;
-                    xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+                    inputPress(XKeycode.KEY_SHIFT_L,0);
                 }
-                xServer.injectKeyPress(xKeycode, xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0);
+                inputPress(xKeycode, xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0);
             }
             else if (action == KeyEvent.ACTION_UP) {
                 physicalPressedKeys.remove(xKeycode.id);
                 if (synthesizedPhysicalShift && !physicalPressedKeys.contains(XKeycode.KEY_SHIFT_L.id)) {
                     synthesizedPhysicalShift = false;
-                    xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
+                    inputRelease(XKeycode.KEY_SHIFT_L);
                 }
-                xServer.injectKeyRelease(xKeycode);
+                inputRelease(xKeycode);
             }
         }
         else if (action == KeyEvent.ACTION_MULTIPLE) {
@@ -221,8 +231,8 @@ public class Keyboard {
             if (chars != null && chars.length() == 1) {
                 int keysym = chars.charAt(0);
                 XKeycode xKeycode = getCustomXKeycodeForKeysym(keysym);
-                xServer.injectKeyPress(xKeycode, keysym);
-                AppUtils.runDelayed(() -> xServer.injectKeyRelease(xKeycode), 30);
+                inputPress(xKeycode, keysym);
+                AppUtils.runDelayed(() -> inputRelease(xKeycode), 30);
             }
         }
         return true;

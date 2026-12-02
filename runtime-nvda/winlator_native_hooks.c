@@ -107,7 +107,30 @@ void winlator_hooks_push_event(const WinlatorHookEvent *evt) {
     }
     copy.text[WINLATOR_HOOK_MAX_TEXT - 1] = L'\0';
 
-    EnterCriticalSection(&g_ring_lock);
+    if(copy.flags & WINLATOR_HOOK_FLAG_PASSWORD) {
+        memset(copy.text,0,sizeof(copy.text));copy.sel_start=copy.sel_end=0;
+    }
+    wchar_t name[96];DWORD tid=GetCurrentThreadId();
+    winlator_hook_channel_name(name,copy.pid,tid);
+    HANDLE mapping=OpenFileMappingW(FILE_MAP_WRITE,FALSE,name);
+    if(mapping) {
+        WinlatorHookChannel *ch=(WinlatorHookChannel *)MapViewOfFile(mapping,FILE_MAP_WRITE,0,0,sizeof(*ch));
+        if(ch) {
+            if(InterlockedCompareExchange(&ch->lock,1,0)==0) {
+                if(ch->magic==WINLATOR_HOOK_MAGIC && ch->pid==copy.pid && ch->tid==tid &&
+                   ch->head<WINLATOR_HOOK_CAPACITY && ch->count<=WINLATOR_HOOK_CAPACITY) {
+                    if(ch->count==WINLATOR_HOOK_CAPACITY) {
+                        ch->head=(ch->head+1)%WINLATOR_HOOK_CAPACITY;ch->count--;
+                    }
+                    ch->events[(ch->head+ch->count)%WINLATOR_HOOK_CAPACITY]=copy;ch->count++;
+                }
+                InterlockedExchange(&ch->lock,0);
+            }
+            UnmapViewOfFile(ch);
+        }
+        CloseHandle(mapping);
+    }
+    if(!TryEnterCriticalSection(&g_ring_lock))return;
     if (g_ring_count == HOOK_RING_CAPACITY) {
         g_ring_head = (g_ring_head + 1) % HOOK_RING_CAPACITY;
         g_ring_count--;
@@ -119,9 +142,9 @@ void winlator_hooks_push_event(const WinlatorHookEvent *evt) {
 }
 
 static void dispatch_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (!winlator_hooks_can_process()) return;
-    if (!hwnd) return;
+    if (!hwnd || GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) return;
     if (!hook_is_foreground_thread_safe(hwnd)) return;
+    if (!winlator_hooks_can_process()) return;
 
     if (msg == WM_SETFOCUS) {
         winlator_native_hooks_notify_focus_change(hwnd);
@@ -168,13 +191,16 @@ __declspec(dllexport) uint64_t WINAPI winlator_native_hooks_get_focus_gen(void) 
 }
 
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install(void) {
+    return winlator_native_hooks_install_thread(GetCurrentThreadId());
+}
+__declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid) {
     ensure_init();
+    if(!tid)return FALSE;
     if (!winlator_hooks_can_process()) {
         winlator_native_hooks_uninstall();
         return FALSE;
     }
 
-    DWORD tid = GetCurrentThreadId();
     if (g_callwnd_hook && g_getmsg_hook && g_hook_tid == tid) {
         return TRUE;
     }

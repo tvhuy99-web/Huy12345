@@ -611,6 +611,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             FileUtils.copy(this, "nvda/wfm-" + license, new File(nvdaFileManager, license));
         com.winlator.accessibility.NvdaController.deployCompatShims(this, container);
         WineUtils.applyCompatShimRegistry(container);
+        WineUtils.applySapiBridgeRegistry(container, com.winlator.accessibility.NvdaController.autoStart(preferences));
         if (containerDataChanged) container.saveData();
     }
 

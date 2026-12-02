@@ -13,6 +13,7 @@ import traceback
 import zipfile
 import wave
 from test_touch import exercise
+from test_native_hook_delivery import exercise_native_hook_delivery
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,11 +49,17 @@ def probe():
                 'winlator_safe_query.py', 'win32_xproc.py', 'win32_listview.py', 'win32_treeview.py',
                 'win32_common_controls.py', 'win32_labels.py', 'win32_menu.py', 'win32_dialogs.py',
                 'nvda_object_browser.py', 'nvda_navigator.py', 'nvda_native_overlay.py',
-                'nvda_focus_speech.py', 'winlator_shell.py',
+                'nvda_focus_speech.py', 'winlator_shell.py', 'native_hook_receiver.py',
             ):
                 src_helper = ROOT / 'runtime-nvda' / helper_name
                 if src_helper.is_file():
                     shutil.copyfile(src_helper, addon_lib / helper_name)
+            for arch in ('x64', 'x86'):
+                shim = folder / 'shim' / arch
+                shim.mkdir(parents=True, exist_ok=True)
+                for asset, dest in ((f'winlator-hook-host-{arch}.exe', 'winlator-hook-host.exe'),
+                                    (f'winlator-native-hooks-{arch}.dll', 'winlator-native-hooks.dll')):
+                    shutil.copyfile(ROOT / 'app/app/src/main/assets/nvda' / asset, shim / dest)
             shutil.copyfile(ROOT / 'runtime-nvda/manifest.ini', plugin.parent / 'manifest.ini')
             synth = plugin.parent / 'synthDrivers'; synth.mkdir()
             shutil.copyfile(ROOT / 'runtime-nvda/winlatorAndroid.py', synth / 'winlatorAndroid.py')
@@ -82,6 +89,7 @@ def probe():
             if ready:
                 try:
                     exercise(wine, env, prefix, log, output)
+                    exercise_native_hook_delivery(env, prefix, output)
                     touch = True
                 except Exception as error:
                     print('NVDA touch integration failed: ' + str(error), flush=True)

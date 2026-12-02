@@ -178,11 +178,7 @@ static inline BOOL hook_is_supported_arch(void) {
 #endif
 }
 
-static inline BOOL hook_is_excluded_process(void) {
-    wchar_t path[MAX_PATH];
-    DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
-    if (len == 0 || len >= MAX_PATH) return TRUE;
-
+static inline BOOL hook_is_excluded_path(const wchar_t *path) {
     const wchar_t *name = hook_basename_w(path);
     static const wchar_t *const kExcluded[] = {
         /* Wine / Windows core system processes */
@@ -265,6 +261,11 @@ static inline BOOL hook_is_excluded_process(void) {
     return FALSE;
 }
 
+static inline BOOL hook_is_excluded_process(void) {
+    wchar_t path[MAX_PATH];
+    DWORD len=GetModuleFileNameW(NULL,path,MAX_PATH);
+    return len==0 || len>=MAX_PATH || hook_is_excluded_path(path);
+}
 static inline BOOL hook_is_foreground_thread_safe(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd)) return FALSE;
     if (!hook_is_supported_arch()) return FALSE;

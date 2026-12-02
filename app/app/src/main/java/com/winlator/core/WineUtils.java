@@ -129,6 +129,56 @@ public abstract class WineUtils {
             }
         }
     }
+    /** Configure only SpVoice in this Wine prefix. Never replace system sapi.dll.
+     * Back up the previous server and threading model so disable is reversible.
+     */
+    public static void applySapiBridgeRegistry(Container container, boolean enabled) {
+        if(container==null)return;
+        File prefix=new File(container.getRootDir(), ".wine");
+        File registry=new File(prefix,"system.reg");
+        if(!registry.isFile())return;
+        File flag=new File(prefix,"drive_c/winlator-nvda/config/winlator-sapi-override.flag");
+        if(flag.isFile()) {
+            try {
+                String value=new String(java.nio.file.Files.readAllBytes(flag.toPath()),java.nio.charset.StandardCharsets.UTF_8).trim();
+                if("off".equalsIgnoreCase(value)||"false".equalsIgnoreCase(value)||"0".equals(value))enabled=false;
+                else if("on".equalsIgnoreCase(value)||"true".equalsIgnoreCase(value)||"1".equals(value))enabled=true;
+            } catch(Exception error) {enabled=false;}
+        }
+        try(WineRegistryEditor editor=new WineRegistryEditor(registry)) {
+            for(String arch:new String[]{"x64","x86"}) {
+                String classes="Software\\Classes\\";
+                String clsidRoot=classes+("x86".equals(arch)?"Wow6432Node\\":"")+"CLSID\\{96749377-3391-11D2-9EE3-00C04F797396}";
+                String key=clsidRoot+"\\InprocServer32";
+                String bridge="C:\\winlator-nvda\\shim\\"+arch+"\\winlator-sapi.dll";
+                boolean installed=new File(prefix,"drive_c/winlator-nvda/shim/"+arch+"/winlator-sapi.dll").isFile();
+                String current=editor.getStringValue(key,null);
+                boolean ours=bridge.equalsIgnoreCase(current);
+                String saved=editor.getStringValue(key,"WinlatorOriginalServer");
+                if(enabled&&installed) {
+                    if(!ours) {
+                        editor.setStringValue(key,"WinlatorOriginalServer",current==null?"":current);
+                        String model=editor.getStringValue(key,"ThreadingModel");
+                        editor.setStringValue(key,"WinlatorOriginalThreadingModel",model==null?"":model);
+                        editor.setStringValue(key,null,bridge);
+                        editor.setStringValue(key,"ThreadingModel","Both");
+                    }
+                    if(editor.getStringValue(classes+"SAPI.SpVoice\\CLSID",null)==null)
+                        editor.setStringValue(classes+"SAPI.SpVoice\\CLSID",null,"{96749377-3391-11D2-9EE3-00C04F797396}");
+                    if(editor.getStringValue(classes+"SAPI.SpVoice.1\\CLSID",null)==null)
+                        editor.setStringValue(classes+"SAPI.SpVoice.1\\CLSID",null,"{96749377-3391-11D2-9EE3-00C04F797396}");
+                } else if(ours) {
+                    if(saved==null||saved.isEmpty())editor.removeValue(key,null);
+                    else editor.setStringValue(key,null,saved);
+                    String model=editor.getStringValue(key,"WinlatorOriginalThreadingModel");
+                    if(model==null||model.isEmpty())editor.removeValue(key,"ThreadingModel");
+                    else editor.setStringValue(key,"ThreadingModel",model);
+                    editor.removeValue(key,"WinlatorOriginalServer");
+                    editor.removeValue(key,"WinlatorOriginalThreadingModel");
+                }
+            }
+        }
+    }
     public static void applyContainerLocale(Container container, String locale) {
         LocaleHelper.WineLocaleSpec spec = LocaleHelper.resolveWineLocaleSpec(locale);
         File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");

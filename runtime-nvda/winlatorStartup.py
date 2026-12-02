@@ -66,6 +66,7 @@ FocusSyncCoordinator, SpeechCoordinator = _import_optional(
 StartMenuController, DesktopController, detect_native_start_menu, detect_native_desktop = _import_optional(
     'winlator_shell', ('StartMenuController', 'DesktopController', 'detect_native_start_menu', 'detect_native_desktop')
 )
+NativeHookReceiver, = _import_optional('native_hook_receiver', ('NativeHookReceiver',))
 import threading
 import traceback
 import api
@@ -1306,6 +1307,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         pre_speech.register(self._spoke)
         self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
         self._diagnosticThread.start()
+        self._nativeHookReceiver = None
+        self._nativeHookTimer = None
+        self._nativeHookPending = None
         self._timer = wx.CallLater(2500, self._started)
 
     def _enable_fault_log(self):
@@ -1559,6 +1563,54 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._keyThread = threading.Thread(target=self._key_loop, name='WinlatorKeys', daemon=True)
         self._keyThread.start()
         wx.CallLater(500, self._enable_fault_log)
+        if NativeHookReceiver is not None:
+            try:
+                self._nativeHookReceiver = NativeHookReceiver(os.path.join(os.path.dirname(self._config), 'shim'))
+                self._nativeHookTimer = wx.CallLater(50, self._poll_native_hooks)
+            except Exception as error:
+                self._trace('native.hook.error', type(error).__name__)
+
+    def _poll_native_hooks(self):
+        if self._closed or self._nativeHookReceiver is None:
+            return
+        try:
+            root, pid, focus = native_focus_identity()
+            now = time.monotonic()
+            for event in self._nativeHookReceiver.drain():
+                at, typ, ep, hwnd, seq, gen, flags, text = event
+                if ep != pid or now-at > .5 or not USER32.IsWindow(hwnd):
+                    continue
+                actual_pid = wintypes.DWORD()
+                USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(actual_pid))
+                if actual_pid.value != pid or USER32.GetAncestor(hwnd, 2) != root:
+                    continue
+                self._trace('native.hook.received', f'kind={typ}; pid={ep}; hwnd={hwnd}; seq={seq}; protected={bool(flags & 2)}')
+                if typ == 2 or flags & 2:
+                    self._nativeHookPending = None
+                    continue
+                if typ != 1 and hwnd != focus:
+                    continue
+                if text:
+                    self._nativeHookPending = event
+            event = self._nativeHookPending
+            if event is not None:
+                at, typ, ep, hwnd, seq, gen, flags, text = event
+                if now-at >= .15:
+                    self._nativeHookPending = None
+                    if ep == pid and now-at < .5 and USER32.IsWindow(hwnd) and USER32.GetAncestor(hwnd,2)==root and (typ == 1 or hwnd == focus) and not self._protected_focus():
+                        # Never override normal NVDA speech or expose protected text.
+                        if self._lastNaturalSpeech < at-.12 and self._lastSpeech < at-.12:
+                            self._bridgeSpeech += 1
+                            try:
+                                ui.message(text)
+                                self._trace('native.hook.fallback', f'kind={typ}; seq={seq}')
+                            finally:
+                                self._bridgeSpeech -= 1
+        except Exception as error:
+            self._trace('native.hook.error', type(error).__name__)
+        finally:
+            if not self._closed:
+                self._nativeHookTimer = wx.CallLater(50, self._poll_native_hooks)
 
     def _android_voice(self, required):
         path = os.path.join(self._config, 'winlator-android-voice.json')
@@ -2812,6 +2864,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def terminate(self):
         self._closed = True
+        if self._nativeHookTimer:
+            self._nativeHookTimer.Stop()
+        if self._nativeHookReceiver:
+            self._nativeHookReceiver.close()
         for key in list(self._launchWatch):
             self._finish_launch_watch(key, 'nvda-stopped')
         self._keyStop.set()

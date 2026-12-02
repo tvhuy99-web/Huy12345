@@ -265,7 +265,7 @@ class StartupIntegrationTests(unittest.TestCase):
             node for node in ast.walk(STARTUP_AST)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == '_import_optional'
         ]
-        self.assertEqual(len(calls), 13)
+        self.assertEqual(len(calls), 14)
 
     # 3. BrowseModeNavigator.navigate in _execute
     def test_execute_browse_mode_passes_focus_obj_and_reads_dataclass_attrs(self):

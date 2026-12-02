@@ -93,3 +93,9 @@ i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static -static-
   runtime-nvda/winlator_native_hooks.c runtime-nvda/native_menu_hook.c \
   runtime-nvda/native_edit_hook.c runtime-nvda/native_scintilla_hook.c \
   -o app/app/src/main/assets/nvda/winlator-native-hooks-x86.dll
+
+# Foreground-only native hook receivers.
+x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -static -static-libgcc \
+  runtime-nvda/native_hook_host.c -o app/app/src/main/assets/nvda/winlator-hook-host-x64.exe
+i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -static -static-libgcc \
+  runtime-nvda/native_hook_host.c -o app/app/src/main/assets/nvda/winlator-hook-host-x86.exe

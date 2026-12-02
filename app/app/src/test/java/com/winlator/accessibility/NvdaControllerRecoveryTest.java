@@ -115,9 +115,11 @@ public class NvdaControllerRecoveryTest {
     public void resumeGraceExceededTransitionsToNoResponseThenRecoversWhenHeartbeatReturns() throws Exception {
         NvdaController controller = newController();
         long nowSec = System.currentTimeMillis() / 1000;
-        writeStatus(SESSION_1, 101, nowSec, "espeak");
+        // Start first: a status file from before start belongs to a retired session.
         controller.startPollingForTest(1, 60000, nowSec);
         shadowOf(Looper.getMainLooper()).idle();
+        writeStatus(SESSION_1, 101, System.currentTimeMillis() / 1000, "espeak");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000));
 
         assertTrue(controller.isReadyForTest());
         assertEquals(R.string.nvda_ready, controller.getStatusForTest());
@@ -187,9 +189,11 @@ public class NvdaControllerRecoveryTest {
     public void rejectsMismatchedSessionOrPidWhileSessionIsActive() throws Exception {
         NvdaController controller = newController();
         long nowSec = System.currentTimeMillis() / 1000;
-        writeStatus(SESSION_1, 301, nowSec, "espeak");
+        // Start first: a status file from before start belongs to a retired session.
         controller.startPollingForTest(1, 60000, nowSec);
         shadowOf(Looper.getMainLooper()).idle();
+        writeStatus(SESSION_1, 301, System.currentTimeMillis() / 1000, "espeak");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000));
 
         assertTrue(controller.isReadyForTest());
         assertEquals(SESSION_1, controller.getActiveSessionIdForTest());

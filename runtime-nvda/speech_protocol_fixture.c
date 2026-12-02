@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
+#include <oleauto.h>
 #include <sapi.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -22,7 +23,6 @@ typedef unsigned long (WINAPI *NvdaSsml)(const wchar_t *,int,int,int);
 typedef void (__cdecl *TolkLoad)(void);
 typedef bool (__cdecl *TolkSpeak)(const wchar_t *,bool);
 typedef bool (__cdecl *TolkBool)(void);
-typedef HRESULT (WINAPI *GetFactory)(REFCLSID,REFIID,void **);
 static int marks;
 static unsigned long WINAPI mark(const wchar_t *name) {
     if(name && wcscmp(name,L"test-mark")==0)marks++;
@@ -34,8 +34,7 @@ int main(int argc,char **argv) {
     CHECK(argc==4);
     HMODULE nvda=LoadLibraryA(argv[1]);
     HMODULE tolk=LoadLibraryA(argv[2]);
-    HMODULE sapi=LoadLibraryA(argv[3]);
-    CHECK(nvda && tolk && sapi);
+    CHECK(nvda && tolk); /* SAPI must be loaded by COM, not this fixture. */
     NvdaSpeak speak=FN(nvda,"nvdaController_speakText",NvdaSpeak);
     NvdaStatus status=FN(nvda,"nvdaController_isSpeaking",NvdaStatus);
     NvdaCancel cancel=FN(nvda,"nvdaController_cancelSpeech",NvdaCancel);
@@ -65,13 +64,23 @@ int main(int argc,char **argv) {
     CHECK(silence() && !tstatus());
     HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
     CHECK(SUCCEEDED(hr));
-    GetFactory getFactory=FN(sapi,"DllGetClassObject",GetFactory);
-    CHECK(getFactory);
-    IClassFactory *factory=NULL;
-    CHECK(SUCCEEDED(getFactory(&voice_clsid,&IID_IClassFactory,(void **)&factory)) && factory);
+    CLSID from_progid;
+    CHECK(SUCCEEDED(CLSIDFromProgID(L"SAPI.SpVoice",&from_progid)));
+    CHECK(IsEqualCLSID(&from_progid,&voice_clsid));
     ISpVoice *voice=NULL;
-    CHECK(SUCCEEDED(IClassFactory_CreateInstance(factory,NULL,&voice_iid,(void **)&voice)) && voice);
-    IClassFactory_Release(factory);
+    CHECK(SUCCEEDED(CoCreateInstance(&voice_clsid,NULL,CLSCTX_INPROC_SERVER,&voice_iid,(void **)&voice)) && voice);
+    IDispatch *dispatch=NULL;
+    CHECK(SUCCEEDED(CoCreateInstance(&from_progid,NULL,CLSCTX_INPROC_SERVER,&IID_IDispatch,(void **)&dispatch)) && dispatch);
+    LPOLESTR speak_name=L"Speak";
+    DISPID dispid=0;
+    CHECK(SUCCEEDED(IDispatch_GetIDsOfNames(dispatch,&IID_NULL,&speak_name,1,LOCALE_USER_DEFAULT,&dispid)));
+    VARIANTARG args[2];VariantInit(&args[0]);VariantInit(&args[1]);
+    V_VT(&args[0])=VT_I4;V_I4(&args[0])=0;
+    V_VT(&args[1])=VT_BSTR;V_BSTR(&args[1])=SysAllocString(L"SAPI Automation activation");
+    DISPPARAMS params={args,NULL,2,0};
+    VARIANT result;VariantInit(&result);
+    CHECK(SUCCEEDED(IDispatch_Invoke(dispatch,dispid,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_METHOD,&params,&result,NULL,NULL)));
+    VariantClear(&result);VariantClear(&args[1]);IDispatch_Release(dispatch);
     CHECK(SUCCEEDED(ISpVoice_Speak(voice,L"SAPI pending",SPF_ASYNC,NULL)));
     CHECK(ISpVoice_WaitUntilDone(voice,10)==S_FALSE);
     CHECK(ISpVoice_WaitUntilDone(voice,5000)==S_OK);
@@ -80,6 +89,6 @@ int main(int argc,char **argv) {
     CHECK(ISpVoice_WaitUntilDone(voice,5000)==S_OK);
     ISpVoice_Release(voice);
     CoUninitialize();
-    puts("PASS NVDA Controller v3 ABI, synchronous marks, Tolk busy/cancel, SAPI real status wait and purge");
+    puts("PASS NVDA Controller v3 ABI, synchronous marks, Tolk busy/cancel, SAPI COM ProgID/CoCreateInstance/IDispatch wait and purge");
     return 0;
 }

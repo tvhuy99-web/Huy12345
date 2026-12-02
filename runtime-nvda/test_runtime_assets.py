@@ -56,7 +56,7 @@ def main():
                     f'winlator-compat-{arch}.dll': [],
                     f'winlator-uia-notif-{arch}.dll': exports('native_uia_notification.def'),
                     f'winlator-native-hooks-{arch}.dll': [
-                        'winlator_native_hooks_install', 'winlator_native_hooks_uninstall',
+                        'winlator_native_hooks_install', 'winlator_native_hooks_install_thread', 'winlator_native_hooks_uninstall',
                         'winlator_native_hooks_poll_event', 'winlator_native_hooks_notify_focus_change',
                         'winlator_native_hooks_get_focus_gen'],
                 }
@@ -73,6 +73,8 @@ def main():
                     assert result.returncode == 0, (arch, name, result.returncode)
                 helper = ASSETS / f'winlator-xproc-{arch}.exe'
                 assert machine(helper) == expected, helper
+                host = ASSETS / f'winlator-hook-host-{arch}.exe'
+                assert machine(host) == expected, host
                 probe = RUNTIME / 'probe-results' / f'winlator-api-probe-{arch}.exe'
                 assert machine(probe) == expected, probe
                 result = subprocess.run(['wine', str(probe)], env=env, timeout=60,
