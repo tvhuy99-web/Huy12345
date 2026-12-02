@@ -602,6 +602,14 @@
                     android:gravity="center_horizontal"
                     android:layout_marginTop="4dp" />
             </LinearLayout>
+            <Button
+                android:id="@+id/BTEnvironmentBackup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="80dp"
+                android:text="Xuất nhập môi trường"
+                android:textAllCaps="false" />
         </LinearLayout>
     </ScrollView>
 

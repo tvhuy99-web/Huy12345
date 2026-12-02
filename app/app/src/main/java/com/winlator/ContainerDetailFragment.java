@@ -80,6 +80,60 @@ public class ContainerDetailFragment extends Fragment {
     private Container container;
     private PreloaderDialog preloaderDialog;
     private Callback<String> openDirectoryCallback;
+    private static final int EXPORT_ENVIRONMENT=4810, IMPORT_ENVIRONMENT=4811;
+    private boolean environmentBackupBusy;
+
+    private void showEnvironmentBackup() {
+        if(container==null||environmentBackupBusy)return;
+        new android.app.AlertDialog.Builder(requireContext()).setTitle("Xuất nhập môi trường")
+            .setItems(new String[]{"Xuất","Nhập"},(d,index)->{
+                if(index==0) {
+                    new android.app.AlertDialog.Builder(requireContext()).setTitle("Xuất môi trường")
+                        .setMessage("Xuất cấu hình đã lưu, lối tắt và tệp cấu hình được tham chiếu. Hãy lưu các thay đổi đang chỉnh sửa trước khi xuất.")
+                        .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Xuất",(x,y)->{
+                            Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/zip").putExtra(Intent.EXTRA_TITLE,"Winlator-"+container.getName().replaceAll("[^\\p{L}\\p{N}._-]","_")+".zip");
+                            startActivityForResult(intent,EXPORT_ENVIRONMENT);
+                        }).show();
+                }else {
+                    new android.app.AlertDialog.Builder(requireContext()).setTitle("Nhập môi trường")
+                        .setMessage("Ghi đè cấu hình và lối tắt của môi trường hiện tại, kể cả tệp cấu hình bên ngoài và một số tùy chọn NVDA dùng chung. Không khôi phục game hoặc ổ C. Chỉ nhập bản sao lưu đáng tin cậy.")
+                        .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Nhập",(x,y)->{
+                            Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                            startActivityForResult(intent,IMPORT_ENVIRONMENT);
+                        }).show();
+                }
+            }).show();
+    }
+
+    private void runEnvironmentBackup(boolean importing,Uri uri) {
+        if(container==null||environmentBackupBusy||uri==null)return;
+        environmentBackupBusy=true;
+        final Container target=container;
+        final Context context=requireContext().getApplicationContext();
+        final FragmentActivity owner=requireActivity();
+        final android.app.ProgressDialog progress=new android.app.ProgressDialog(owner);
+        progress.setMessage(importing?"Đang nhập môi trường…":"Đang xuất môi trường…");
+        progress.setCancelable(false);progress.show();
+        new Thread(()->{
+            String message;boolean success=false;
+            try {
+                message=importing?com.winlator.container.EnvironmentBackup.restore(context,target,uri):
+                    com.winlator.container.EnvironmentBackup.export(context,target,uri);
+                success=true;
+            }catch(Exception error) {message="Không thành công: "+(error.getMessage()==null?error.getClass().getSimpleName():error.getMessage());}
+            final String result=message;final boolean ok=success;
+            owner.runOnUiThread(()->{
+                environmentBackupBusy=false;
+                if(!owner.isFinishing())progress.dismiss();
+                if(!isAdded()||owner.isFinishing())return;
+                new android.app.AlertDialog.Builder(owner).setTitle(ok?"Hoàn tất":"Lỗi xuất nhập")
+                    .setMessage(result).setPositiveButton(android.R.string.ok,(d,w)->{
+                        if(ok&&importing&&isAdded())((MainActivity)owner).showFragment(new ContainerDetailFragment(containerId));
+                    }).setCancelable(!(ok&&importing)).show();
+            });
+        },"environment-backup").start();
+    }
 
     public ContainerDetailFragment() {
         this(0);
@@ -98,6 +152,10 @@ public class ContainerDetailFragment extends Fragment {
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        if(requestCode==EXPORT_ENVIRONMENT||requestCode==IMPORT_ENVIRONMENT) {
+            if(resultCode==Activity.RESULT_OK&&data!=null)runEnvironmentBackup(requestCode==IMPORT_ENVIRONMENT,data.getData());
+            return;
+        }
         if (requestCode == MainActivity.OPEN_DIRECTORY_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
             if (data != null) {
                 String path = FileUtils.getFilePathFromUri(data.getData());
@@ -125,6 +183,9 @@ public class ContainerDetailFragment extends Fragment {
         final View view = inflater.inflate(R.layout.container_detail_fragment, root, false);
         manager = new ContainerManager(context);
         container = containerId > 0 ? manager.getContainerById(containerId) : null;
+        View backup=view.findViewById(R.id.BTEnvironmentBackup);
+        backup.setVisibility(isEditMode()?View.VISIBLE:View.GONE);
+        backup.setOnClickListener(v->showEnvironmentBackup());
 
         final EditText etName = view.findViewById(R.id.ETName);
 
