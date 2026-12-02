@@ -1,147 +1,82 @@
 package com.winlator.accessibility;
 
 import org.junit.Test;
-
-import java.util.ArrayList;
-import java.util.List;
-
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
+import java.util.*;
+import static org.junit.Assert.*;
 
 public class NvdaDirectSpeechQueueTest {
-    private static final class RecordingOutput implements NvdaAndroidSpeech.GameSpeechQueue.Output {
-        final List<String> events = new ArrayList<>();
-        final List<String> spokenTexts = new ArrayList<>();
-        final List<Long> spokenSeqs = new ArrayList<>();
-        final List<Long> spokenEpochs = new ArrayList<>();
-        int stops = 0;
-
-        @Override
-        public boolean speak(String id, String text, long seq, long epoch) {
-            events.add("speak:" + id + ":" + seq + ":" + epoch + ":" + text);
-            spokenTexts.add(text);
-            spokenSeqs.add(seq);
-            spokenEpochs.add(epoch);
-            return true;
+    private static final class Output implements NvdaPlaybackCoordinator.Output {
+        final List<String> spoken=new ArrayList<>();
+        final List<String> ids=new ArrayList<>();
+        int stops;
+        boolean accept=true;
+        public boolean start(String id,String text,int rate,int pitch,int volume) {
+            ids.add(id);spoken.add(text);return accept;
         }
-
-        @Override
-        public void stop() {
-            stops++;
-            events.add("stop");
-        }
+        public void stop() {stops++;}
+        String latest(){return ids.get(ids.size()-1);}
     }
-
-    @Test
-    public void enqueueDoesNotInvokeOutputUntilDrain() {
-        RecordingOutput out = new RecordingOutput();
-        NvdaAndroidSpeech.GameSpeechQueue queue = new NvdaAndroidSpeech.GameSpeechQueue(out);
-
-        assertTrue(queue.enqueue("first", 1L, false, 4000));
-        assertFalse(queue.enqueue("second", 2L, false, 4000));
-        assertEquals(2, queue.getPendingCount());
-        assertTrue(out.events.isEmpty());
-        assertEquals(0, out.stops);
-
-        queue.drain();
-
-        assertEquals(0, queue.getPendingCount());
-        assertFalse(queue.isDrainScheduled());
-        assertEquals(List.of("first", "second"), out.spokenTexts);
-        assertEquals(List.of(1L, 2L), out.spokenSeqs);
-        assertEquals(List.of(0L, 0L), out.spokenEpochs);
+    private static final class Record implements NvdaPlaybackCoordinator.Listener {
+        final List<NvdaPlaybackCoordinator.State> states=new ArrayList<>();
+        public void state(NvdaPlaybackCoordinator.State s){states.add(s);}
+        NvdaPlaybackCoordinator.State last(){return states.get(states.size()-1);}
     }
-
-    @Test
-    public void interruptDropsOldPendingWithoutDroppingNonInterruptBeforeItUnlessInterrupted() {
-        RecordingOutput out = new RecordingOutput();
-        NvdaAndroidSpeech.GameSpeechQueue queue = new NvdaAndroidSpeech.GameSpeechQueue(out);
-
-        assertTrue(queue.enqueue("line-1", 1L, false, 4000));
-        assertFalse(queue.enqueue("line-2", 2L, false, 4000));
-        assertEquals(2, queue.getPendingCount());
-
-        // interrupt=true drops line-1 and line-2, keeps epoch unchanged
-        assertFalse(queue.enqueue("urgent", 3L, true, 4000));
-        assertEquals(1, queue.getPendingCount());
-        assertEquals(0L, queue.getEpoch());
-
-        // Subsequent interrupt=false appends after urgent
-        assertFalse(queue.enqueue("follow-up", 4L, false, 4000));
-        assertEquals(2, queue.getPendingCount());
-
-        queue.drain();
-        assertEquals(List.of("urgent", "follow-up"), out.spokenTexts);
-        assertEquals(List.of(3L, 4L), out.spokenSeqs);
+    private static boolean speak(NvdaPlaybackCoordinator q,Object owner,Record record,boolean interrupt,String... text) {
+        return q.enqueue(owner,Arrays.asList(text),50,50,100,interrupt,record);
     }
-
-    @Test
-    public void cancelIncrementsEpochClearsPendingAndStopsBeforeNewSpeech() {
-        RecordingOutput out = new RecordingOutput();
-        NvdaAndroidSpeech.GameSpeechQueue queue = new NvdaAndroidSpeech.GameSpeechQueue(out);
-
-        assertTrue(queue.enqueue("stale-1", 10L, false, 4000));
-        assertFalse(queue.enqueue("stale-2", 11L, false, 4000));
-        assertEquals(0L, queue.getEpoch());
-
-        assertFalse(queue.cancel());
-        assertEquals(1L, queue.getEpoch());
-        assertEquals(0, queue.getPendingCount());
-        assertTrue(queue.isCancelPending());
-
-        // Enqueue after cancel before drain runs: stop must execute before new speech
-        assertFalse(queue.enqueue("fresh", 12L, false, 4000));
-        queue.drain();
-
-        assertEquals(1, out.stops);
-        assertEquals(List.of("stop", "speak:game-3:12:1:fresh"), out.events);
-        assertFalse(queue.isCancelPending());
+    @Test public void completionComesOnlyFromLastRealCallback() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,8);Record r=new Record();
+        assertTrue(speak(q,new Object(),r,false,"one","two"));
+        assertEquals(NvdaPlaybackCoordinator.State.QUEUED,r.last());
+        String first=o.latest();q.started(first);
+        assertEquals(NvdaPlaybackCoordinator.State.SPEAKING,r.last());
+        q.finished(first,NvdaPlaybackCoordinator.State.DONE);
+        assertEquals(Arrays.asList("one","two"),o.spoken);
+        q.finished(first,NvdaPlaybackCoordinator.State.DONE);
+        assertNotEquals(NvdaPlaybackCoordinator.State.DONE,r.last());
+        q.finished(o.latest(),NvdaPlaybackCoordinator.State.DONE);
+        assertEquals(NvdaPlaybackCoordinator.State.DONE,r.last());
     }
-
-    @Test
-    public void backlogIsBoundedAtDefaultMaxPending24() {
-        RecordingOutput out = new RecordingOutput();
-        NvdaAndroidSpeech.GameSpeechQueue queue = new NvdaAndroidSpeech.GameSpeechQueue(out);
-
-        for (int i = 1; i <= 30; i++) {
-            queue.enqueue("msg-" + i, i, false, 4000);
-        }
-
-        assertEquals(24, queue.getPendingCount());
-        queue.drain();
-
-        assertEquals(24, out.spokenTexts.size());
-        assertEquals("msg-7", out.spokenTexts.get(0));
-        assertEquals("msg-30", out.spokenTexts.get(23));
+    @Test public void cancelPendingGameNeverStopsNvda() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,8);
+        Object nvda=new Object(),game=new Object();Record n=new Record(),g=new Record();
+        speak(q,nvda,n,false,"NVDA");String id=o.latest();speak(q,game,g,false,"game");
+        q.cancel(game);assertEquals(0,o.stops);assertEquals(NvdaPlaybackCoordinator.State.CANCELLED,g.last());
+        assertTrue(q.busy(nvda));q.finished(id,NvdaPlaybackCoordinator.State.DONE);
+        assertEquals(NvdaPlaybackCoordinator.State.DONE,n.last());assertEquals(Collections.singletonList("NVDA"),o.spoken);
     }
-
-    @Test
-    public void splitsLongTextOver4000CharsWithoutBreakingUtf16SurrogatePairs() {
-        RecordingOutput out = new RecordingOutput();
-        NvdaAndroidSpeech.GameSpeechQueue queue = new NvdaAndroidSpeech.GameSpeechQueue(out);
-
-        // Place a surrogate pair straddling index 3999..4000
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 3999; i++) {
-            sb.append('a');
-        }
-        sb.append("😀"); // UTF-16 length 2: high surrogate at 3999, low surrogate at 4000
-        sb.append("tail");
-        String original = sb.toString();
-
-        assertTrue(queue.enqueue(original, 99L, false, 4000));
-        assertEquals(2, queue.getPendingCount());
-        queue.drain();
-
-        assertEquals(2, out.spokenTexts.size());
-        String first = out.spokenTexts.get(0);
-        String second = out.spokenTexts.get(1);
-
-        assertEquals(3999, first.length());
-        assertFalse(Character.isHighSurrogate(first.charAt(first.length() - 1)));
-        assertFalse(Character.isLowSurrogate(second.charAt(0)));
-        assertEquals("😀tail", second);
-        assertEquals(original, first + second);
+    @Test public void interruptActiveGamePreservesOtherOwnersAndIgnoresLateCallback() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,8);
+        Object game=new Object(),other=new Object();Record a=new Record(),b=new Record(),c=new Record();
+        speak(q,game,a,false,"old");String old=o.latest();speak(q,other,b,false,"other");
+        speak(q,game,c,true,"new");assertEquals(1,o.stops);
+        assertEquals(NvdaPlaybackCoordinator.State.CANCELLED,a.last());
+        assertEquals(Arrays.asList("old","other"),o.spoken);
+        q.finished(old,NvdaPlaybackCoordinator.State.DONE);assertTrue(q.busy(other));
+        q.finished(o.latest(),NvdaPlaybackCoordinator.State.DONE);
+        assertEquals(Arrays.asList("old","other","new"),o.spoken);
+        q.finished(o.latest(),NvdaPlaybackCoordinator.State.DONE);assertEquals(NvdaPlaybackCoordinator.State.DONE,c.last());
+    }
+    @Test public void rejectOverloadWithoutDroppingAcceptedSpeech() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,2);Object owner=new Object();
+        assertTrue(speak(q,owner,new Record(),false,"one"));
+        assertTrue(speak(q,owner,new Record(),false,"two"));
+        assertFalse(speak(q,owner,new Record(),false,"three"));
+        q.finished(o.latest(),NvdaPlaybackCoordinator.State.DONE);
+        assertEquals(Arrays.asList("one","two"),o.spoken);
+    }
+    @Test public void timeoutAndStartFailureAreErrorsNotCompletion() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,4);Record r=new Record();
+        speak(q,new Object(),r,false,"one");q.timeout(o.latest());
+        assertEquals(NvdaPlaybackCoordinator.State.ERROR,r.last());assertEquals(1,o.stops);
+        o.accept=false;Record failed=new Record();speak(q,new Object(),failed,false,"two");
+        assertEquals(NvdaPlaybackCoordinator.State.ERROR,failed.last());
+    }
+    @Test public void splitSurrogatePairsAndResetCancel() {
+        assertEquals(Arrays.asList("ab","😀c","d"),NvdaPlaybackCoordinator.chunks("ab😀cd",3));
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,4);Record a=new Record(),b=new Record();
+        speak(q,new Object(),a,false,"one");speak(q,new Object(),b,false,"two");
+        q.reset();assertEquals(NvdaPlaybackCoordinator.State.CANCELLED,a.last());
+        assertEquals(NvdaPlaybackCoordinator.State.CANCELLED,b.last());assertEquals(1,o.stops);
     }
 }

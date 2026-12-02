@@ -22,84 +22,27 @@
 
 typedef unsigned long (__stdcall *onSsmlMarkReachedFuncType)(const wchar_t *mark);
 
-static ULONGLONG g_ws_speaking_until = 0ULL;
 static volatile LONG g_speech_gen = 0;
 static onSsmlMarkReachedFuncType g_mark_callback = NULL;
 
-static BOOL shim_endpoint_ready(void) {
-    if (!ws_is_available()) return FALSE;
-    BOOL cb_open = FALSE;
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    cb_open = ws_cb_is_open();
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    return !cb_open;
-}
+static BOOL shim_endpoint_ready(void) {return ws_is_available();}
 
-static void shim_note_speech_started(size_t wchar_count, BOOL interrupt) {
-    ULONGLONG est_ms = 500ULL + (ULONGLONG)wchar_count * 70ULL;
-    if (est_ms > 60000ULL) est_ms = 60000ULL;
-    ULONGLONG now = GetTickCount64();
-
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    if (interrupt || g_ws_speaking_until <= now) {
-        g_ws_speaking_until = now + est_ms;
-    } else {
-        g_ws_speaking_until += est_ms;
-        if (g_ws_speaking_until > now + 120000ULL) {
-            g_ws_speaking_until = now + 120000ULL;
-        }
+static BOOL shim_send_wide_text(const wchar_t *text,size_t wlen,BOOL interrupt,LONG gen,BOOL wait) {
+    if(!text || !wlen)return TRUE;
+    for(size_t at=0;at<wlen;) {
+        if(InterlockedCompareExchange(&g_speech_gen,0,0)!=gen)return FALSE;
+        int count=(int)((wlen-at)>3000?3000:(wlen-at));
+        if(at+(size_t)count<wlen && text[at+count-1]>=0xD800 && text[at+count-1]<=0xDBFF)count--;
+        WsTicket ticket={0};
+        if(g_ws_lock_ready)EnterCriticalSection(&g_ws_lock);
+        BOOL valid=InterlockedCompareExchange(&g_speech_gen,0,0)==gen;
+        BOOL sent=valid && ws_submit_wide(text+at,count,at==0 && interrupt,"nvda",0,-1,-1,&ticket);
+        if(g_ws_lock_ready)LeaveCriticalSection(&g_ws_lock);
+        if(!sent)return FALSE;
+        if(wait && ws_wait_ticket(ticket,NULL,120000)!=WS_DONE)return FALSE;
+        at+=(size_t)count;
     }
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-}
-
-static BOOL shim_send_wide_text(const wchar_t *text, size_t wlen, BOOL interrupt, LONG gen) {
-    if (!text || wlen == 0) return TRUE;
-    if (InterlockedCompareExchange(&g_speech_gen, 0, 0) != gen) return TRUE;
-
-    int utf8_len = WideCharToMultiByte(CP_UTF8, 0, text, (int)wlen, NULL, 0, NULL, NULL);
-    if (utf8_len <= 0) return TRUE;
-
-    char *utf8 = (char *)malloc((size_t)utf8_len + 1);
-    if (!utf8) return FALSE;
-
-    int actual = WideCharToMultiByte(CP_UTF8, 0, text, (int)wlen, utf8, utf8_len, NULL, NULL);
-    if (actual <= 0) {
-        free(utf8);
-        return TRUE;
-    }
-    utf8[actual] = '\0';
-
-    int offset = 0;
-    BOOL first_chunk = TRUE;
-    BOOL ok = TRUE;
-    while (offset < actual) {
-        if (InterlockedCompareExchange(&g_speech_gen, 0, 0) != gen) {
-            break;
-        }
-        int chunk_len = actual - offset;
-        if (chunk_len > WS_MAX_TEXT_UTF8) {
-            chunk_len = WS_MAX_TEXT_UTF8;
-            while (chunk_len > 0 && (((unsigned char)utf8[offset + chunk_len]) & 0xC0) == 0x80) {
-                chunk_len--;
-            }
-            if (chunk_len == 0) {
-                chunk_len = WS_MAX_TEXT_UTF8;
-            }
-        }
-        BOOL chunk_interrupt = (first_chunk && interrupt) ? TRUE : FALSE;
-        if (!ws_speak_utf8_api(utf8 + offset, chunk_len, chunk_interrupt, "nvda")) {
-            ok = FALSE;
-            break;
-        }
-        if (InterlockedCompareExchange(&g_speech_gen, 0, 0) == gen) {
-            shim_note_speech_started((size_t)chunk_len, chunk_interrupt);
-        }
-        offset += chunk_len;
-        first_chunk = FALSE;
-    }
-
-    free(utf8);
-    return ok;
+    return InterlockedCompareExchange(&g_speech_gen,0,0)==gen;
 }
 
 static BOOL shim_is_pid_usable(DWORD pid) {
@@ -350,15 +293,15 @@ unsigned long __stdcall nvdaController_speakText(const wchar_t *text) {
     if (!text || !text[0]) return 0UL;
     if (!shim_endpoint_ready()) return RPC_UNAVAILABLE;
     LONG gen = InterlockedCompareExchange(&g_speech_gen, 0, 0);
-    return shim_send_wide_text(text, wcslen(text), FALSE, gen) ? 0UL : RPC_UNAVAILABLE;
+    return shim_send_wide_text(text, wcslen(text), FALSE, gen, FALSE) ? 0UL : RPC_UNAVAILABLE;
 }
 
 unsigned long __stdcall nvdaController_cancelSpeech(void) {
-    InterlockedIncrement(&g_speech_gen);
     if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    g_ws_speaking_until = 0ULL;
+    InterlockedIncrement(&g_speech_gen);
+    BOOL ok=ws_cancel();
     if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    return ws_cancel() ? 0UL : RPC_UNAVAILABLE;
+    return ok ? 0UL : RPC_UNAVAILABLE;
 }
 
 unsigned long __stdcall nvdaController_brailleMessage(const wchar_t *message) {
@@ -367,7 +310,7 @@ unsigned long __stdcall nvdaController_brailleMessage(const wchar_t *message) {
 }
 
 unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbolLevel, int priority, int asynchronous) {
-    (void)asynchronous;
+    BOOL wait=asynchronous?FALSE:TRUE;
     if (!ssml) return ERROR_INVALID_PARAMETER;
     if (symbolLevel < -1) return ERROR_INVALID_PARAMETER;
     if (priority < 0 || priority > 2) return ERROR_INVALID_PARAMETER;
@@ -446,14 +389,15 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
                     if (seg_len > 0) {
                         seg[seg_len] = L'\0';
                         BOOL intr = (first_segment && interrupt_first) ? TRUE : FALSE;
-                        if (!shim_send_wide_text(seg, seg_len, intr, gen)) {
+                        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait)) {
                             rc = RPC_UNAVAILABLE;
                             break;
                         }
                         first_segment = FALSE;
                         seg_len = 0;
                     }
-                    shim_invoke_mark_callback(mark_name, gen);
+                    /* NVDA calls mark callbacks only in synchronous SSML mode. */
+                    if(wait)shim_invoke_mark_callback(mark_name, gen);
                 }
             } else if (!is_closing && name_len == 5 && _wcsnicmp(ssml + name_start, L"break", 5) == 0) {
                 if (seg_len > 0 && !iswspace(seg[seg_len - 1])) {
@@ -482,12 +426,13 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
     if (rc == 0UL && seg_len > 0 && InterlockedCompareExchange(&g_speech_gen, 0, 0) == gen) {
         seg[seg_len] = L'\0';
         BOOL intr = (first_segment && interrupt_first) ? TRUE : FALSE;
-        if (!shim_send_wide_text(seg, seg_len, intr, gen)) {
+        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait)) {
             rc = RPC_UNAVAILABLE;
         }
     }
 
     free(seg);
+    if(rc==0UL && InterlockedCompareExchange(&g_speech_gen,0,0)!=gen)return ERROR_CANCELLED;
     return rc;
 }
 
@@ -514,18 +459,14 @@ unsigned long __stdcall nvdaController_setOnSsmlMarkReachedCallback(onSsmlMarkRe
     return 0UL;
 }
 
-unsigned long __stdcall nvdaController_isSpeaking(void) {
-    if (!shim_endpoint_ready()) return 0UL;
-    ULONGLONG now = GetTickCount64();
-    BOOL speaking = FALSE;
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    if (g_ws_speaking_until > now) {
-        speaking = TRUE;
-    } else {
-        g_ws_speaking_until = 0ULL;
-    }
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    return speaking ? 1UL : 0UL;
+/* NVDA Controller Client v3 uses RPC boolean* (one byte) and a status code. */
+unsigned long __stdcall nvdaController_isSpeaking(unsigned char *speaking) {
+    if(!speaking)return ERROR_INVALID_PARAMETER;
+    *speaking=0;
+    WsState state=ws_owner_status(0);
+    if(state!=WS_BUSY && state!=WS_IDLE)return RPC_UNAVAILABLE;
+    *speaking=(state==WS_BUSY)?1:0;
+    return 0UL;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
@@ -534,7 +475,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
         ws_init(instance);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_mark_callback = NULL;
-        g_ws_speaking_until = 0ULL;
         ws_cleanup();
     }
     return TRUE;

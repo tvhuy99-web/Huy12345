@@ -93,6 +93,8 @@ jobs:
             download_packages https://mirrors.edge.kernel.org/ubuntu/
           fi
           sudo rm -f "$cache/lock"
+          sudo rm -rf "$cache/partial"
+          sudo chmod -R a+rX "$cache"
       - name: Cache downloaded Wine dependencies independently of runtime tests
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -137,6 +139,17 @@ jobs:
       - name: Verify new runtime DLL load and exports in Wine x86 and x64
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: xvfb-run -a python3 runtime-nvda/test_runtime_assets.py
+      - name: Exercise speech DLL ABI and callback status protocol
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
+        run: xvfb-run -a python3 runtime-nvda/test_speech_protocol.py
+      - name: Audit native hook delivery chain
+        if: always() && steps.tested-runtime.outputs.cache-hit != 'true'
+        run: python3 runtime-nvda/native_hook_audit.py
+      - name: Smoke test production speech coordinator
+        run: |
+          mkdir -p "$RUNNER_TEMP/playback-smoke"
+          javac -d "$RUNNER_TEMP/playback-smoke" app/app/src/main/java/com/winlator/accessibility/NvdaPlaybackCoordinator.java runtime-nvda/PlaybackCoordinatorSmoke.java
+          java -cp "$RUNNER_TEMP/playback-smoke" com.winlator.accessibility.PlaybackCoordinatorSmoke
       - name: Upload runtime DLL and Windows API probe evidence
         if: always() && hashFiles('runtime-nvda/runtime-smoke-results/**') != ''
         uses: actions/upload-artifact@v4

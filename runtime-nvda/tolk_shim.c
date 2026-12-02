@@ -14,13 +14,7 @@ static volatile LONG g_tolk_endpoint_ok = 0;
 static volatile LONG g_tolk_try_sapi = 0;
 static volatile LONG g_tolk_prefer_sapi = 0;
 
-static BOOL tolk_is_nvda_ready(void) {
-    if (ws_is_available()) return TRUE;
-    if (GetFileAttributesW(TOLK_NVDA_STATUS_PATH) != INVALID_FILE_ATTRIBUTES) {
-        return TRUE;
-    }
-    return FALSE;
-}
+static BOOL tolk_is_nvda_ready(void) { return ws_is_available(); }
 
 void __cdecl Tolk_Load(void) {
     BOOL locked = (InterlockedCompareExchange(&g_tolk_lock_ready, 0, 0) != 0);
@@ -47,7 +41,6 @@ void __cdecl Tolk_Unload(void) {
         if (g_ws_lock_ready) {
             EnterCriticalSection(&g_ws_lock);
             ws_close_conn();
-            g_ws_speaking_until_ms = 0;
             LeaveCriticalSection(&g_ws_lock);
         }
     }
@@ -71,14 +64,11 @@ const wchar_t * __cdecl Tolk_DetectScreenReader(void) {
     BOOL nvda_ready = tolk_is_nvda_ready();
     InterlockedExchange(&g_tolk_endpoint_ok, nvda_ready ? 1 : 0);
 
-    if (try_sapi && prefer_sapi) {
+    if (nvda_ready && try_sapi && prefer_sapi) {
         return L"SAPI";
     }
     if (nvda_ready) {
         return L"NVDA";
-    }
-    if (try_sapi) {
-        return L"SAPI";
     }
     return NULL;
 }

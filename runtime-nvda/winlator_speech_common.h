@@ -14,10 +14,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #define WS_VOICE_CONFIG_PATH L"C:\\winlator-nvda\\config\\winlator-android-voice.json"
 #define WS_MAX_FRAME_BYTES   65536
-#define WS_MAX_TEXT_UTF8     12000
+#define WS_MAX_TEXT_UTF8     10000
 #define WS_SOCKET_TIMEOUT_MS 250
 #define WS_CB_THRESHOLD      2
 #define WS_CB_COOLDOWN_MS    2000ULL
@@ -31,7 +32,11 @@ static char g_ws_token[65] = {0};
 static int g_ws_fail_count = 0;
 static ULONGLONG g_ws_cb_open_until = 0;
 static uint64_t g_ws_seq = 0;
-static ULONGLONG g_ws_speaking_until_ms = 0;
+static uint64_t g_ws_connection_generation = 0;
+typedef enum {
+    WS_UNKNOWN=0, WS_QUEUED, WS_SPEAKING, WS_DONE, WS_CANCELLED, WS_ERROR, WS_BUSY, WS_IDLE
+} WsState;
+typedef struct { uint64_t owner, seq, generation; } WsTicket;
 
 static void ws_ensure_wsa(void) {
     if (!g_ws_wsa_ready) {
@@ -195,7 +200,7 @@ static BOOL ws_ensure_connected(void) {
 
     char hello[256];
     int hlen = snprintf(hello, sizeof(hello),
-                        "{\"type\":\"hello\",\"version\":1,\"token\":\"%s\",\"client\":\"game\"}",
+                        "{\"type\":\"hello\",\"version\":1,\"token\":\"%s\",\"client\":\"game\",\"directProtocol\":2}",
                         token);
     if (hlen <= 0 || !ws_send_frame(s, hello, hlen)) {
         closesocket(s);
@@ -204,32 +209,41 @@ static BOOL ws_ensure_connected(void) {
 
     char reply[512];
     int rlen = 0;
-    if (!ws_recv_frame(s, reply, sizeof(reply), &rlen) || !strstr(reply, "\"ready\"")) {
+    if (!ws_recv_frame(s, reply, sizeof(reply), &rlen) || !strstr(reply, "\"ready\"") || !strstr(reply, "\"directProtocol\":2")) {
         closesocket(s);
         return FALSE;
     }
 
     g_ws_sock = s;
+    ++g_ws_connection_generation;
     g_ws_port = port;
     memcpy(g_ws_token, token, 65);
     return TRUE;
 }
 
-static BOOL ws_send_json_with_retry(const char *json, int len) {
-    if (ws_cb_is_open()) return FALSE;
-    for (int attempt = 0; attempt < 2; attempt++) {
-        if (!ws_ensure_connected()) {
-            ws_cb_record_failure();
-            return FALSE;
-        }
-        if (ws_send_frame(g_ws_sock, json, len)) {
-            ws_cb_record_success();
-            return TRUE;
-        }
-        ws_close_conn();
+/* Request/reply on a single authenticated connection. Never replay a request
+ * after ambiguous send/receive failure: it may already have been accepted. */
+static WsState ws_exchange_locked(const char *json, BOOL connect_allowed) {
+    if (ws_cb_is_open()) return WS_UNKNOWN;
+    if (connect_allowed && !ws_ensure_connected()) {
+        ws_cb_record_failure(); return WS_UNKNOWN;
     }
-    ws_cb_record_failure();
-    return FALSE;
+    if (g_ws_sock == INVALID_SOCKET) return WS_UNKNOWN;
+    char reply[512];
+    if (!ws_send_frame(g_ws_sock, json, (int)strlen(json)) ||
+        !ws_recv_frame(g_ws_sock, reply, sizeof(reply), NULL) ||
+        !strstr(reply, "\"type\":\"direct_result\"")) {
+        ws_close_conn(); ws_cb_record_failure(); return WS_UNKNOWN;
+    }
+    ws_cb_record_success();
+    if (strstr(reply, "\"status\":\"queued\"")) return WS_QUEUED;
+    if (strstr(reply, "\"status\":\"speaking\"")) return WS_SPEAKING;
+    if (strstr(reply, "\"status\":\"done\"")) return WS_DONE;
+    if (strstr(reply, "\"status\":\"cancelled\"")) return WS_CANCELLED;
+    if (strstr(reply, "\"status\":\"error\"")) return WS_ERROR;
+    if (strstr(reply, "\"status\":\"busy\"")) return WS_BUSY;
+    if (strstr(reply, "\"status\":\"idle\"")) return WS_IDLE;
+    return WS_UNKNOWN;
 }
 
 static int ws_json_escape(const char *src, int src_len, char *dst, int dst_cap) {
@@ -257,130 +271,120 @@ static int ws_json_escape(const char *src, int src_len, char *dst, int dst_cap) 
     return j;
 }
 
+static inline WsState ws_owner_status(uint64_t owner) {
+    char frame[128];
+    snprintf(frame,sizeof(frame),"{\"type\":\"direct_status\",\"owner\":%llu,\"seq\":0}",(unsigned long long)owner);
+    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
+    WsState result=ws_exchange_locked(frame,TRUE);
+    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
+    return result;
+}
 static inline BOOL ws_is_available(void) {
-    int port = 0;
-    char token[65] = {0};
-    return ws_read_voice_config(&port, token);
+    WsState state=ws_owner_status(0);
+    return state==WS_BUSY || state==WS_IDLE;
+}
+static inline BOOL ws_is_speaking(void) { return ws_owner_status(0)==WS_BUSY; }
+static inline BOOL ws_cancel_owner(uint64_t owner) {
+    char frame[128];
+    snprintf(frame,sizeof(frame),"{\"type\":\"direct_cancel\",\"owner\":%llu}",(unsigned long long)owner);
+    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
+    WsState result=ws_exchange_locked(frame,TRUE);
+    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
+    return result==WS_CANCELLED;
+}
+static inline BOOL ws_cancel(void) {return ws_cancel_owner(0);}
+static inline void ws_release_owner(uint64_t owner) {
+    char frame[128];
+    snprintf(frame,sizeof(frame),"{\"type\":\"direct_release\",\"owner\":%llu}",(unsigned long long)owner);
+    if(g_ws_lock_ready)EnterCriticalSection(&g_ws_lock);
+    if(g_ws_sock!=INVALID_SOCKET)(void)ws_exchange_locked(frame,FALSE);
+    if(g_ws_lock_ready)LeaveCriticalSection(&g_ws_lock);
 }
 
-static inline BOOL ws_is_speaking(void) {
-    BOOL speaking = FALSE;
+static inline WsState ws_ticket_status(WsTicket ticket) {
+    char frame[160];
+    snprintf(frame,sizeof(frame),"{\"type\":\"direct_status\",\"owner\":%llu,\"seq\":%llu}",
+             (unsigned long long)ticket.owner,(unsigned long long)ticket.seq);
     if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    if (g_ws_speaking_until_ms != 0) {
-        ULONGLONG now = GetTickCount64();
-        if (now < g_ws_speaking_until_ms) {
-            speaking = TRUE;
-        } else {
-            g_ws_speaking_until_ms = 0;
-        }
-    }
+    WsState result=WS_UNKNOWN;
+    if (ticket.generation==g_ws_connection_generation && g_ws_sock!=INVALID_SOCKET)
+        result=ws_exchange_locked(frame,FALSE);
     if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    return speaking;
+    return result;
 }
 
-static inline BOOL ws_cancel(void) {
-    const char *msg = "{\"type\":\"direct_cancel\"}";
-    BOOL ok = FALSE;
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    g_ws_speaking_until_ms = 0;
-    ok = ws_send_json_with_retry(msg, (int)strlen(msg));
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    return ok;
+/* Poll real engine state, releasing the connection lock between requests so
+ * cancellation can run concurrently. Timeout is an error, not completion. */
+static inline WsState ws_wait_ticket(WsTicket ticket,HANDLE cancel_event,DWORD timeout_ms) {
+    ULONGLONG start=GetTickCount64();
+    for (;;) {
+        if(cancel_event && WaitForSingleObject(cancel_event,0)==WAIT_OBJECT_0)return WS_CANCELLED;
+        WsState state=ws_ticket_status(ticket);
+        if(state!=WS_QUEUED && state!=WS_SPEAKING)return state;
+        if(GetTickCount64()-start>=timeout_ms)return WS_ERROR;
+        if(cancel_event) {
+            if(WaitForSingleObject(cancel_event,30)==WAIT_OBJECT_0)return WS_CANCELLED;
+        } else Sleep(30);
+    }
 }
 
-static inline BOOL ws_speak_utf8_api(const char *utf8, int payload_len, BOOL interrupt, const char *api) {
-    if (!utf8 || payload_len <= 0) return TRUE;
-    if (payload_len > WS_MAX_TEXT_UTF8) payload_len = WS_MAX_TEXT_UTF8;
-
-    int frame_cap = payload_len * 6 + 256;
-    if (frame_cap > WS_MAX_FRAME_BYTES) frame_cap = WS_MAX_FRAME_BYTES;
-    char *frame = (char *)malloc((size_t)frame_cap);
-    if (!frame) return FALSE;
-
-    const char *api_name = (api && api[0]) ? api : "shim";
-    BOOL ok = FALSE;
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-
-    if (ws_cb_is_open()) {
-        if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-        free(frame);
-        return FALSE;
+static inline BOOL ws_submit_utf8(const char *utf8,int len,BOOL interrupt,const char *api,
+                                   uint64_t owner,int rate,int volume,WsTicket *ticket) {
+    if (!utf8 || len<=0 || len>WS_MAX_TEXT_UTF8) return FALSE;
+    int cap=len*6+512;
+    char *frame=(char *)malloc((size_t)cap);
+    if(!frame)return FALSE;
+    if(g_ws_lock_ready)EnterCriticalSection(&g_ws_lock);
+    uint64_t seq=++g_ws_seq;
+    int plen=snprintf(frame,(size_t)cap,
+        "{\"type\":\"direct_speak\",\"owner\":%llu,\"seq\":%llu,\"interrupt\":%s,\"api\":\"%s\",",
+        (unsigned long long)owner,(unsigned long long)seq,interrupt?"true":"false",api?api:"shim");
+    if(plen>0 && rate>=0)plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"rate\":%d,",rate);
+    if(plen>0 && volume>=0)plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"volume\":%d,",volume);
+    WsState result=WS_UNKNOWN;
+    if(plen>0 && plen+16<cap) {
+        memcpy(frame+plen,"\"text\":\"",8);plen+=8;
+        int escaped=ws_json_escape(utf8,len,frame+plen,cap-plen-4);
+        memcpy(frame+plen+escaped,"\"}",3);
+        result=ws_exchange_locked(frame,TRUE);
     }
-
-    if (!ws_ensure_connected()) {
-        ws_cb_record_failure();
-        if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-        free(frame);
-        return FALSE;
+    BOOL ok=(result==WS_QUEUED || result==WS_SPEAKING || result==WS_DONE);
+    if(ok && ticket) {
+        ticket->owner=owner;ticket->seq=seq;ticket->generation=g_ws_connection_generation;
     }
-
-    if (interrupt) {
-        const char *cancel_msg = "{\"type\":\"direct_cancel\"}";
-        if (!ws_send_json_with_retry(cancel_msg, (int)strlen(cancel_msg))) {
-            if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-            free(frame);
-            return FALSE;
-        }
-    }
-
-    uint64_t seq = ++g_ws_seq;
-    int plen = snprintf(frame, (size_t)frame_cap,
-                        "{\"type\":\"direct_speak\",\"token\":\"%s\",\"seq\":%llu,"
-                        "\"interrupt\":%s,\"api\":\"%s\",\"text\":\"",
-                        g_ws_token,
-                        (unsigned long long)seq,
-                        interrupt ? "true" : "false",
-                        api_name);
-    if (plen <= 0 || plen + 8 >= frame_cap) {
-        if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-        free(frame);
-        return FALSE;
-    }
-
-    int elen = ws_json_escape(utf8, payload_len, frame + plen, frame_cap - plen - 4);
-    memcpy(frame + plen + elen, "\"}", 3);
-    int total = plen + elen + 2;
-
-    ok = ws_send_json_with_retry(frame, total);
-    if (ok) {
-        ULONGLONG now = GetTickCount64();
-        ULONGLONG est_ms = 500ULL + (ULONGLONG)payload_len * 65ULL;
-        if (est_ms > 30000ULL) est_ms = 30000ULL;
-        if (interrupt || g_ws_speaking_until_ms <= now) {
-            g_ws_speaking_until_ms = now + est_ms;
-        } else {
-            g_ws_speaking_until_ms += est_ms;
-            if (g_ws_speaking_until_ms > now + 60000ULL) {
-                g_ws_speaking_until_ms = now + 60000ULL;
-            }
-        }
-    }
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-
+    if(g_ws_lock_ready)LeaveCriticalSection(&g_ws_lock);
     free(frame);
     return ok;
 }
-
-static inline BOOL ws_speak_utf8(const char *utf8, int payload_len, BOOL interrupt) {
-    return ws_speak_utf8_api(utf8, payload_len, interrupt, "shim");
+static inline BOOL ws_speak_utf8_api(const char *utf8,int len,BOOL interrupt,const char *api) {
+    if(!utf8 || len<=0)return TRUE;
+    return ws_submit_utf8(utf8,len,interrupt,api,0,-1,-1,NULL);
 }
-
-static inline BOOL ws_speak_w(const wchar_t *text, BOOL interrupt) {
-    if (!text || !text[0]) return TRUE;
-    int utf8_len = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
-    if (utf8_len <= 1) return TRUE;
-    if (utf8_len > WS_MAX_TEXT_UTF8) utf8_len = WS_MAX_TEXT_UTF8;
-
-    char *utf8 = (char *)malloc((size_t)utf8_len + 1);
-    if (!utf8) return FALSE;
-    int actual = WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8, utf8_len, NULL, NULL);
-    if (actual <= 1) {
-        free(utf8);
-        return TRUE;
-    }
-    BOOL ok = ws_speak_utf8(utf8, actual - 1, interrupt);
+static inline BOOL ws_speak_utf8(const char *utf8,int len,BOOL interrupt) {
+    return ws_speak_utf8_api(utf8,len,interrupt,"shim");
+}
+static inline BOOL ws_submit_wide(const wchar_t *text,int count,BOOL interrupt,const char *api,
+                                  uint64_t owner,int rate,int volume,WsTicket *ticket) {
+    if(!text || count<=0)return FALSE;
+    int len=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,count,NULL,0,NULL,NULL);
+    if(len<=0 || len>WS_MAX_TEXT_UTF8)return FALSE;
+    char *utf8=(char *)malloc((size_t)len);
+    if(!utf8)return FALSE;
+    int actual=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,count,utf8,len,NULL,NULL);
+    BOOL ok=actual==len && ws_submit_utf8(utf8,len,interrupt,api,owner,rate,volume,ticket);
     free(utf8);
     return ok;
+}
+static inline BOOL ws_speak_w(const wchar_t *text,BOOL interrupt) {
+    if(!text || !text[0])return TRUE;
+    size_t total=wcslen(text);
+    for(size_t at=0;at<total;) {
+        int n=(int)((total-at)>3000?3000:(total-at));
+        if(at+(size_t)n<total && text[at+n-1]>=0xD800 && text[at+n-1]<=0xDBFF)n--;
+        if(!ws_submit_wide(text+at,n,at==0 && interrupt,"shim",0,-1,-1,NULL))return FALSE;
+        at+=(size_t)n;
+    }
+    return TRUE;
 }
 
 static inline BOOL ws_speak_a(const char *text, UINT codepage, BOOL interrupt) {
@@ -411,7 +415,6 @@ static inline void ws_cleanup(void) {
         g_ws_fail_count = 0;
         g_ws_cb_open_until = 0;
         g_ws_seq = 0;
-        g_ws_speaking_until_ms = 0;
         LeaveCriticalSection(&g_ws_lock);
         DeleteCriticalSection(&g_ws_lock);
         g_ws_lock_ready = FALSE;
