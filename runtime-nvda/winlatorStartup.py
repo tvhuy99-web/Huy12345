@@ -577,7 +577,9 @@ def send_targeted_edit(payload, report=None):
         return False, 'invalid-edit-target'
     root, hwnd, pid = map(int, parts[:3])
     password, enter, value = parts[3:]
-    if not root or not hwnd or not pid or password not in ('0', '1') or enter not in ('0', '1') or len(value) > 256 or (not value and enter == '0'):
+    if not root or not hwnd or not pid or password not in ('0', '1') or enter not in ('0', '1', '2') or len(value) > 256 or (not value and enter == '0'):
+        return False, 'invalid-edit-target'
+    if enter == '2' and (password != '0' or not re.fullmatch(r'[0-9]{1,10}', value) or int(value) > 2147483647):
         return False, 'invalid-edit-target'
     expected = dict(root=root, hwnd=hwnd, pid=pid, password=password == '1')
     if active_editable_prompt() != expected:
@@ -590,9 +592,14 @@ def send_targeted_edit(payload, report=None):
             return False, 'edit-focus-unavailable'
     if native_focus_identity() != (root, pid, hwnd) or active_editable_prompt() != expected:
         return False, 'edit-target-changed'
+    if enter == '2':
+        # Replace the current selection/value in the validated edit, not append digits.
+        _message(hwnd, 0xb1, 0, -1)  # EM_SETSEL, select all.
+        if native_focus_identity() != (root, pid, hwnd) or active_editable_prompt() != expected:
+            return False, 'edit-target-changed'
     if value:
         send_text(value)
-    if enter == '1':
+    if enter in ('1', '2'):
         if native_focus_identity() != (root, pid, hwnd):
             return (True, 'text-sent-enter-skipped') if value else (False, 'edit-target-changed')
         keyboardHandler.KeyboardInputGesture.fromName('enter').send()
@@ -2541,14 +2548,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if effect == 'pending':
                 self._feedbackTimer = wx.CallLater(250, self._shell_feedback, request)
                 return
-            if effect == 'unavailable':
-                ctrl = self._startMenu if action == 'start_menu' else self._desktop
-                if ctrl is not None:
-                    res = ctrl.open()
-                    if res.speech:
-                        self._control_message(res.speech)
-                    self._reply(request, res.ok, res.effect)
-                    return
+            # shell_action already speaks the explicit limitation when the native
+            # shell is absent. Do not cancel that feedback by silently opening a
+            # virtual shell; retain the same native-shell contract as main.
             self._reply(request, True, effect)
             return
         if action == 'nvda_menu':

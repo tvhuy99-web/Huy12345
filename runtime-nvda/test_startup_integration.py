@@ -291,6 +291,25 @@ class StartupIntegrationTests(unittest.TestCase):
         self.assertEqual(obj._replies[-1], ('b2', False, 'unavailable', ''))
         self.assertTrue(any('Không còn form_field nào trước đó' in s for s in spoken))
 
+    def test_missing_shell_preserves_explicit_feedback_and_does_not_open_virtual_shell(self):
+        spoken = []
+        calls = []
+        def shell_action(action):
+            spoken.append(action + ': unavailable native shell')
+            return 'unavailable'
+        obj, _ = self._compile_plugin({
+            'shell_action': shell_action,
+            'native_menu_key': lambda action: False,
+        })
+        obj._touchMenu = types.SimpleNamespace(action=lambda *args: False)
+        obj._startMenu = types.SimpleNamespace(active=False, open=lambda: calls.append('start'))
+        obj._desktop = types.SimpleNamespace(active=False, open=lambda: calls.append('desktop'))
+        for action in ('desktop', 'start_menu'):
+            obj._execute({'id': action, 'action': action})
+            self.assertEqual(obj._replies[-1], (action, True, 'unavailable', ''))
+        self.assertEqual(spoken, ['desktop: unavailable native shell', 'start_menu: unavailable native shell'])
+        self.assertEqual(calls, [])
+
     # 4. SafeQueryExecutor + UIAConfigGuard integration
     def test_safe_query_and_uia_guard_isolate_hanging_provider(self):
         class HangingProvider:

@@ -557,19 +557,45 @@ public final class NvdaController implements AutoCloseable {
             NvdaDiagnosticLog.record("ui.edit.target",target==null?"none":"root="+target.root+"; hwnd="+target.hwnd+"; pid="+target.pid+"; password="+target.password);
         }
         boolean allowed=active&&!closed&&ready&&!activity.isFinishing()&&(dialog==null||!dialog.isShowing());
-        switch(editPromptState.next(allowed,activity.hasWindowFocus())) {
+        switch(editPromptState.next(allowed,activity.hasWindowFocus(),activity.isNvdaEditGestureAvailable())) {
+            case CHOOSE:
+                if(activity.showEditChoice(target.root,target.hwnd,target.pid,target.password))editPromptState.choiceShown();
+                break;
             case ANNOUNCE:
-                editPromptState.announced();
-                NvdaDiagnosticLog.record("ui.edit.wait","hwnd="+target.hwnd+"; waiting for touch exploration");
-                command("message","Đã vào ô nhập liệu. Hãy bật TalkBack để nhập văn bản.",ok->{
-                    if(!ok)NvdaDiagnosticLog.record("ui.edit.notice","NVDA did not acknowledge input notice");
-                });
+                announceManualEdit(target);
                 break;
             case OPEN:
                 if(activity.showAutoTextInput(target.root,target.hwnd,target.pid,target.password))editPromptState.shown();
                 break;
             default:break;
         }
+    }
+    private void announceManualEdit(NvdaEditPromptState.Target target) {
+        editPromptState.announced();
+        NvdaDiagnosticLog.record("ui.edit.wait","hwnd="+target.hwnd+"; waiting for touch exploration");
+        command("message","Đã vào ô nhập liệu. Hãy bật TalkBack để nhập văn bản.",ok->{
+            if(!ok)NvdaDiagnosticLog.record("ui.edit.notice","NVDA did not acknowledge input notice");
+        });
+    }
+    boolean chooseManualEdit(NvdaEditPromptState.Target target) {
+        if(!active||closed||!ready||!editPromptState.chooseManual(target))return false;
+        if(!activity.isGuestTouchExplorationEnabled())announceManualEdit(target);
+        return true;
+    }
+    void cancelEditChoice(NvdaEditPromptState.Target target) {editPromptState.cancel(target);}
+    void sendQuickEdit(NvdaEditPromptState.Target target,int value,java.util.function.Consumer<Boolean> finished) {
+        if(closed||!active||!ready||value<0||activity.isGuestTouchExplorationEnabled()
+                ||!editPromptState.beginQuick(target)) {finished.accept(false);return;}
+        String payload=target.root+":"+target.hwnd+":"+target.pid+":0:2:"+value;
+        commandReply("edit_text",payload,reply->{
+            boolean ok=reply!=null&&reply.optBoolean("ok",false);
+            String effect=reply==null?"unconfirmed":reply.optString("effect","unconfirmed");
+            editPromptState.finishQuick(target,ok);
+            NvdaDiagnosticLog.record("ui.edit.quick.result","ok="+ok+"; effect="+effect);
+            finished.accept(ok);
+            if(ok&&"text-sent-enter-skipped".equals(effect))
+                command("message","Đã gửi số, chưa gửi Enter vì tiêu điểm thay đổi.",null);
+        });
     }
     void sendAutoEdit(long root,long hwnd,long pid,boolean password,String value,boolean enter,
                       java.util.function.Consumer<Boolean> finished) {

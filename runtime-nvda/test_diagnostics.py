@@ -536,6 +536,7 @@ class DiagnosticTests(unittest.TestCase):
             'active_editable_prompt': lambda: expected,
             'focus_native_control': lambda hwnd, root, report: (state.__setitem__(2,hwnd) or True),
             'send_text': sent.append,
+            '_message': lambda hwnd, msg, start, end: sent.append((hwnd,msg,start,end)),
             'keyboardHandler': types.SimpleNamespace(KeyboardInputGesture=types.SimpleNamespace(
                 fromName=lambda name: types.SimpleNamespace(send=lambda: sent.append(name)))),
         }
@@ -553,6 +554,13 @@ class DiagnosticTests(unittest.TestCase):
             namespace['focus_native_control']=lambda *args:False
             self.assertEqual(send('77:88:123:0:1:another'), (False,'edit-focus-unavailable'))
             self.assertEqual(len(sent),2)
+            state[2]=88
+            self.assertEqual(send('77:88:123:0:2:42'), (True,'edit-input-dispatched'))
+            self.assertEqual(sent[2:], [(88,0xb1,0,-1),'42','enter'])
+            self.assertEqual(send('77:88:123:0:2:-1'), (False,'invalid-edit-target'))
+            self.assertEqual(send('77:88:123:0:2:2147483648'), (False,'invalid-edit-target'))
+            self.assertEqual(send('77:88:123:1:2:42'), (False,'invalid-edit-target'))
+            self.assertEqual(len(sent),5)
         finally:
             namespace.update(old)
 
