@@ -105,6 +105,8 @@ KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 KERNEL32.OpenProcess.restype = wintypes.HANDLE
 KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
 KERNEL32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+KERNEL32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+KERNEL32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 KERNEL32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 KERNEL32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)]*4
 
@@ -196,6 +198,43 @@ def wfm_root():
     if value.value not in ('WFM-NVDA-2', 'WFM-NVDA-3'):
         raise RuntimeError('Restart the environment to load the updated file manager')
     return root
+
+
+def shortcut_target():
+    """Read a real selected executable or the foreground process image, never launch it."""
+    root = USER32.GetForegroundWindow()
+    if not root:
+        return ''
+    if wfm_root():
+        if _message(root, 0x8000 + 0x4e, 20, 2, timeout=500) != 1:
+            return ''
+        marker = USER32.GetDlgItem(root, 0x7e07)
+        value = ctypes.create_unicode_buffer(2048)
+        if not marker:
+            return ''
+        _message(marker, 0xD, len(value), ctypes.addressof(value))
+        path = value.value
+    else:
+        pid = wintypes.DWORD()
+        USER32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+        if not pid.value or pid.value == os.getpid():
+            return ''
+        handle = KERNEL32.OpenProcess(0x1000, False, pid.value)
+        if not handle:
+            return ''
+        try:
+            value = ctypes.create_unicode_buffer(2048)
+            size = wintypes.DWORD(len(value))
+            if not KERNEL32.QueryFullProcessImageNameW(handle, 0, value, ctypes.byref(size)):
+                return ''
+            path = value.value
+        finally:
+            KERNEL32.CloseHandle(handle)
+    if USER32.GetForegroundWindow() != root:
+        return ''
+    if not re.fullmatch(r'[A-Za-z]:\\[^\x00-\x1f]+\.exe', path, re.IGNORECASE):
+        return ''
+    return path
 
 
 def wfm_text(text):
@@ -2029,6 +2068,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
         if action == 'close_window':
             self._close_window(request); return
+        if action == 'shortcut_target':
+            path = '' if self._wfmPending else shortcut_target()
+            self._reply(request, bool(path), 'shortcut-target' if path else 'unavailable', path); return
         if action == 'edit_text':
             ok, effect = send_targeted_edit(request.get('text', ''), lambda details: self._trace('edit.focus', json.dumps(details)))
             self._reply(request, ok, effect); return

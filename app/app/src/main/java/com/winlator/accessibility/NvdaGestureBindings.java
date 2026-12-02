@@ -11,7 +11,7 @@ public final class NvdaGestureBindings {
         "hold_ctrl","hold_windows","hold_alt","hold_shift","cancel_modifiers","menu","function_keys","digit_keys","keyboard",
         "focus","window","read_all","inspect_controls","object_next","object_previous","object_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu","windows","files","desktop","start_menu","close_window",
         "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","select_all","copy","cut","paste",
-        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","help","toggle_display","export_diagnostics","restart","exit","assigned_gestures"};
+        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","help","toggle_display","create_shortcut","export_diagnostics","restart","exit","assigned_gestures"};
     private static final LinkedHashMap<String,String> DEFAULTS=new LinkedHashMap<>();
     static {
         for(int fingers=1;fingers<=4;fingers++) {
@@ -170,6 +170,7 @@ public final class NvdaGestureBindings {
             case "home":return "Home";case "end":return "End";case "page_up":return "Page Up";case "page_down":return "Page Down";
             case "backspace":return "Backspace";case "delete":return "Delete";case "select_all":return "Ctrl+A";case "copy":return "Ctrl+C";case "cut":return "Ctrl+X";case "paste":return "Ctrl+V";
             case "toggle_display":return "Bật hoặc tắt hiển thị hình ảnh";
+            case "create_shortcut":return "Tạo lối tắt";
             case "gesture_diagnostics":
             case "export_diagnostics":return "Xuất nhật ký công cụ";
             case "help":return "Hướng dẫn cử chỉ";case "restart":return "Khởi động lại NVDA";case "exit":return "Thoát môi trường";

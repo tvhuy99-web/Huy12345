@@ -36,6 +36,7 @@ public class Shortcut {
         }
         else {
             String execArgs = "";
+            String directExecutable = "";
             Bitmap icon = null;
             File iconFile = null;
             String wmClass = "";
@@ -56,6 +57,7 @@ public class Shortcut {
 
                     if (section.equals("Desktop Entry")) {
                         if (key.equals("Exec")) execArgs = value;
+                        if (key.equals("X-Winlator-Executable")) directExecutable = value;
                         if (key.equals("Icon")) {
                             for (short iconSize : iconSizes) {
                                 iconFile = new File(container.getIconsDir(iconSize), value+".png");
@@ -85,7 +87,7 @@ public class Shortcut {
             index = path.indexOf("start.exe ");
             if (index != -1) path = path.substring(index+10);
 
-            this.path = path;
+            this.path = directExecutable.isEmpty() ? path : directExecutable;
             Container.checkObsoleteOrMissingProperties(extraData);
         }
     }

@@ -127,4 +127,11 @@ public class NvdaGestureBindingsTest {
         NvdaModifierState modifiers=new NvdaModifierState();modifiers.toggle("alt",0);
         assertFalse(b.allowCancelledTap(3,"tap",modifiers.preview(NvdaShortcut.parse("F4")),false));
     }
+    @org.junit.Test public void shortcutCreationIsSharedAndAssignable() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        profile.set("1:hold","create_shortcut");
+        org.junit.Assert.assertEquals("create_shortcut",new NvdaGestureBindings(profile.json()).action("1:hold"));
+        org.junit.Assert.assertEquals("Tạo lối tắt",NvdaGestureBindings.actionLabel("create_shortcut"));
+        org.junit.Assert.assertTrue(java.util.Arrays.asList(NvdaTouchController.menuItems("tools")).contains("create_shortcut"));
+    }
 }
