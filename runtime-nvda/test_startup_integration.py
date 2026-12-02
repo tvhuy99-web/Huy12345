@@ -16,7 +16,9 @@ import unittest
 
 from nvda_focus_speech import FocusSyncCoordinator, SpeechCoordinator
 from nvda_native_overlay import BrowseModeNavigator, BrowseNavResult, UIAConfigGuard
-from winlator_safe_query import SafeQueryExecutor
+from winlator_safe_query import SafeQueryExecutor, Win32ControlInfo
+from nvda_object_browser import ObjectBrowser, activate_browsed_object, BM_CLICK
+from test_nvda_object_browser import _FakeBrowserUser32, _FakeWindow
 
 
 STARTUP_PATH = Path(__file__).with_name('winlatorStartup.py')
@@ -301,39 +303,38 @@ class StartupIntegrationTests(unittest.TestCase):
                 time.sleep(0.25)
                 return []
 
-        class SlowObjectBrowser:
-            root_hwnd = 0
-            items = []
-
-            def browse(self, root, pid, provider_root=None):
-                if provider_root is not None:
-                    time.sleep(0.25)
-                self.root_hwnd = root
-                self.items = [types.SimpleNamespace(label='Fallback', role='BUTTON', enabled=True)]
-                return types.SimpleNamespace(items=self.items)
-
         fg = HangingProvider()
+        user32 = _FakeBrowserUser32(root_hwnd=100)
+        user32.add_window(_FakeWindow(100, class_name='Dialog'))
+        user32.add_window(_FakeWindow(101, parent=100, class_name='Button', control_id=1))
+        user32.GetForegroundWindow = lambda: 100
+        user32.GetWindowThreadProcessId = lambda hwnd, pid_ptr: 1
+        def reader(hwnd):
+            return Win32ControlInfo(name='Fallback', role='button', actionable=True) if hwnd == 101 else None
         obj, _ = self._compile_plugin({
             'api': types.SimpleNamespace(
                 getForegroundObject=lambda: fg,
                 getFocusObject=lambda: None,
             ),
+            'USER32': user32,
+            'activate_browsed_object': activate_browsed_object,
         })
         sq = SafeQueryExecutor(per_query_timeout=0.05, total_budget=0.2)
         self.addCleanup(lambda: sq.shutdown(wait=False))
         guard = UIAConfigGuard(threshold=1)
         obj._safeQuery = sq
         obj._uiaGuard = guard
-        obj._objectBrowser = SlowObjectBrowser()
+        obj._objectBrowser = lambda: ObjectBrowser(user32=user32, win32_reader=reader)
 
-        # First call times out in SafeQueryExecutor and records failure in UIAConfigGuard
-        res1 = obj._browse_objects('inspect_controls')
-        self.assertEqual(res1, 'unavailable')
+        # A hung provider must not suppress the real Win32 ObjectBrowser fallback.
+        self.assertEqual(obj._browse_objects('inspect_controls'), 'reviewed')
         self.assertTrue(guard.is_uia_isolated('hangapp', 'HangWnd'))
+        self.assertIn('Fallback', obj._control_messages[-1])
+        self.assertEqual(obj._browse_objects('object_next'), 'reviewed')
+        self.assertEqual(obj._browse_objects('object_activate'), 'pending')
+        self.assertTrue(any(row[1] == BM_CLICK for row in user32.sent_messages))
 
-        # Second call skips UIA provider_root and succeeds via Win32 fallback
-        res2 = obj._browse_objects('inspect_controls')
-        self.assertEqual(res2, 'reviewed')
+        self.assertEqual(obj._browse_objects('inspect_controls'), 'reviewed')
         self.assertTrue(any(k == 'uia.isolated' for k, _ in obj._traces))
 
         # chooseNVDAObjectOverlayClasses also isolates UIA class for the same target
@@ -351,6 +352,24 @@ class StartupIntegrationTests(unittest.TestCase):
         obj.chooseNVDAObjectOverlayClasses(FakeUIAObject(), cls_list)
         self.assertNotIn(UIAOverlay, cls_list)
         self.assertIn(_FakeWinlatorNativeControl, cls_list)
+
+    def test_inspect_controls_preserves_native_order_and_rejects_stale_activation(self):
+        rows = [
+            dict(hwnd=101, role='STATIC', text='Label', visible=True, enabled=True, controlId=1),
+            dict(hwnd=102, role='BUTTON', text='Action', visible=True, enabled=True, controlId=1),
+        ]
+        obj, ns = self._compile_plugin({'native_inventory': lambda root: {'controls': rows}})
+        self.assertEqual(obj._browse_objects('inspect_controls'), 'reviewed')
+        self.assertIn('Label', obj._control_messages[-1])
+        self.assertEqual(obj._browse_objects('object_next'), 'reviewed')
+        self.assertIn('Action', obj._control_messages[-1])
+        clicks = []
+        ns['USER32'].PostMessageW = lambda hwnd, *args: clicks.append(hwnd) or True
+        self.assertEqual(obj._browse_objects('object_activate'), 'pending')
+        self.assertEqual(clicks, [102])
+        ns['USER32'].GetForegroundWindow = lambda: 200
+        self.assertEqual(obj._browse_objects('object_activate'), 'unavailable')
+        self.assertEqual(clicks, [102])
 
     # 5. FocusSyncCoordinator & SpeechCoordinator integration
     def test_speech_coordinator_and_focus_sync_integration(self):

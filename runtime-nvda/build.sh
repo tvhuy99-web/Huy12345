@@ -89,6 +89,7 @@ x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static -stati
   runtime-nvda/native_edit_hook.c runtime-nvda/native_scintilla_hook.c \
   -o app/app/src/main/assets/nvda/winlator-native-hooks-x64.dll
 i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static -static-libgcc \
+  -Wl,--kill-at \
   runtime-nvda/winlator_native_hooks.c runtime-nvda/native_menu_hook.c \
   runtime-nvda/native_edit_hook.c runtime-nvda/native_scintilla_hook.c \
   -o app/app/src/main/assets/nvda/winlator-native-hooks-x86.dll

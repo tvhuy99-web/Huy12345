@@ -100,7 +100,7 @@ def probe():
                 shutil.copyfile(journal,logs/'tool-diagnostics.json')
                 if not touch:
                     for event in json.loads(journal.read_text()).get('events',[]):
-                        if event['kind'] in ('accessibility.focus.detail','accessibility.focus','key.error','feedback.error'):
+                        if event['kind'].startswith(('accessibility.', 'uia.')) or event['kind'] in ('key.error','feedback.error'):
                             print('DIAGNOSTIC '+json.dumps(event,ensure_ascii=False),flush=True)
             for index, crash in enumerate(prefix.glob('drive_c/users/*/AppData/Roaming/nvda.log')):
                 shutil.copyfile(crash, logs / f'bootstrap-{index}.log')

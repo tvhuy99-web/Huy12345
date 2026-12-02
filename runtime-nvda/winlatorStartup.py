@@ -1259,8 +1259,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._observedExternalKeys = deque(maxlen=128)
         self._objects = []
         self._objectRoot = None
-        ob_cls = globals().get('ObjectBrowser')
-        self._objectBrowser = ob_cls() if ob_cls is not None else None
+        # Create a fresh browser per bounded survey: a timed-out worker must not
+        # mutate the next survey or its selected object.
+        self._objectBrowser = globals().get('ObjectBrowser')
         uia_cls = globals().get('UIAConfigGuard')
         self._uiaGuard = uia_cls() if uia_cls is not None else None
         fsc_cls = globals().get('FocusSyncCoordinator')
@@ -2256,77 +2257,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _browse_objects(self, action):
         root = USER32.GetForegroundWindow()
-        ob = getattr(self, '_objectBrowser', None)
-        abo = globals().get('activate_browsed_object')
-        if ob is not None and root:
-            try:
-                if action in ('inspect_controls', 'object_next', 'object_previous'):
-                    if action == 'inspect_controls' or ob.root_hwnd != int(root) or not ob.items:
-                        pid_val = wintypes.DWORD()
-                        USER32.GetWindowThreadProcessId(root, ctypes.byref(pid_val))
-                        fg_obj = None
-                        try:
-                            fg_obj = api.getForegroundObject()
-                        except Exception:
-                            fg_obj = None
-                        guard = getattr(self, '_uiaGuard', None)
-                        sq = getattr(self, '_safeQuery', None)
-                        id_fn = getattr(self, '_target_identity', None)
-                        proc_name, win_cls = id_fn(fg_obj, hwnd=int(root)) if id_fn is not None else ('', '')
-                        allow_provider = True if guard is None else guard.allow_uia(proc_name, win_cls)
-                        provider_arg = fg_obj if allow_provider else None
-                        if not allow_provider:
-                            self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
-                        if sq is not None:
-                            qres = sq.execute(ob.browse, int(root), int(pid_val.value or 0), provider_root=provider_arg)
-                            if qres.timed_out:
-                                if guard is not None:
-                                    guard.record_failure(proc_name, win_cls, reason=qres.status)
-                                self._trace('accessibility.query.timeout', f'process={proc_name}; class={win_cls}; status={qres.status}')
-                                res = None
-                            elif qres.ok:
-                                if guard is not None and provider_arg is not None:
-                                    guard.record_success(proc_name, win_cls)
-                                res = qres.value
-                            else:
-                                res = None
-                        else:
-                            res = ob.browse(int(root), int(pid_val.value or 0), provider_root=provider_arg)
-                        if res is None or not res.items:
-                            self._control_message('Chưa lấy được thành phần trợ năng trong cửa sổ này.')
-                            return 'unavailable'
-                        self._objectRoot = (int(root), int(pid_val.value or 0))
-                        self._objectIndex = -1
-                    count = len(ob.items)
-                    self._objectIndex = (self._objectIndex + (-1 if action == 'object_previous' else 1)) % count
-                    item = ob.items[self._objectIndex]
-                    label_text = getattr(item, 'label', '') or getattr(item, 'role', '')
-                    disabled_suffix = '. Không khả dụng.' if not getattr(item, 'enabled', True) else ''
-                    self._control_message(f'Thành phần {self._objectIndex+1} trên {count}. {label_text}{disabled_suffix}')
-                    return 'reviewed'
-                if action == 'object_activate' and abo is not None:
-                    if self._objectIndex < 0 or self._objectIndex >= len(ob.items):
-                        self._control_message('Hãy chọn một thành phần trước.')
-                        return 'unavailable'
-                    act_res = abo(ob.items[self._objectIndex], int(root), focus_fn=focus_native_control)
-                    if act_res.get('ok'):
-                        self._feedbackSerial += 1
-                        wx.CallLater(180, self._external_feedback, '', self._feedbackSerial)
-                        return act_res.get('effect', 'pending')
-                    self._control_message(act_res.get('speech') or 'Thành phần không còn khả dụng.')
-                    return 'unavailable'
-            except Exception:
-                pass
         pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(root, ctypes.byref(pid))
         identity = (int(root or 0), pid.value)
         if not root:
             self._control_message('Chưa có cửa sổ hiện tại.'); return 'unavailable'
+        if action == 'object_activate' and self._objectRoot != identity:
+            self._objects = []; self._objectRoot = None; self._objectIndex = -1
+            self._control_message('Cửa sổ đã thay đổi. Hãy chọn lại thành phần.')
+            return 'unavailable'
         if self._objectRoot != identity or action == 'inspect_controls':
             sq = getattr(self, '_safeQuery', None)
             guard = getattr(self, '_uiaGuard', None)
             if sq is not None:
-                inv_res = sq.execute(native_inventory, root)
+                # native_inventory itself has a 150 ms enumeration budget. Allow
+                # time for scheduling overhead without making provider calls unbounded.
+                inv_res = sq.execute(native_inventory, root, timeout=.35)
                 inventory = inv_res.value if inv_res.ok and inv_res.value is not None else {'controls': []}
+                if not inv_res.ok:
+                    self._trace('accessibility.inventory.error', str(inv_res.status))
             else:
                 inventory = native_inventory(root)
             self._trace('accessibility.inventory', json.dumps(inventory, ensure_ascii=False))
@@ -2376,13 +2324,66 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('accessibility.provider', 'api=' + type(foreground).__name__ + '; children=' + str(len(children)) + '; usable=' + str(len(self._objects)))
                 except Exception as error:
                     self._trace('accessibility.provider.error', type(error).__name__)
+            # Preserve the established native inventory order and NVDA provider
+            # entries. Use the richer ObjectBrowser only when they yielded no
+            # controls; it accepts keyword-only pid, not an NVDA object, and
+            # returns a BrowseResult rather than exposing mutable public items.
+            browser_factory = getattr(self, '_objectBrowser', None)
+            if not self._objects and browser_factory is not None:
+                try:
+                    def survey():
+                        return browser_factory().browse(int(root), pid=pid.value, force_refresh=True)
+                    if sq is not None:
+                        result = sq.execute(survey, timeout=.4)
+                        browsed = result.value if result.ok else None
+                        if not result.ok:
+                            self._trace('accessibility.browser.error', str(result.status))
+                    else:
+                        browsed = survey()
+                    if browsed is not None and (browsed.root_hwnd, browsed.pid) == identity:
+                        for item in browsed.items:
+                            if not item.visible:
+                                continue
+                            label = item.role if item.protected else (item.name or item.role)
+                            self._objects.append(dict(browsed=item, label=recover_legacy_text(label),
+                                                      enabled='disabled' not in item.states))
+                        self._trace('accessibility.browser', 'usable=' + str(len(self._objects)))
+                except Exception as error:
+                    self._trace('accessibility.browser.error', type(error).__name__)
+            current_pid = wintypes.DWORD()
+            current_root = USER32.GetForegroundWindow()
+            USER32.GetWindowThreadProcessId(current_root, ctypes.byref(current_pid))
+            if (int(current_root or 0), current_pid.value) != identity:
+                self._objects = []; self._objectRoot = None; self._objectIndex = -1
+                self._control_message('Cửa sổ đã thay đổi. Hãy kiểm tra lại.')
+                return 'unavailable'
             self._objectRoot = identity; self._objectIndex = -1
         if not self._objects:
             self._control_message('Chưa lấy được thành phần trợ năng trong cửa sổ này.'); return 'unavailable'
         if action == 'object_activate':
-            if self._objectIndex < 0:
+            if not 0 <= self._objectIndex < len(self._objects):
                 self._control_message('Hãy chọn một thành phần trước.'); return 'unavailable'
             entry = self._objects[self._objectIndex]
+            browsed = entry.get('browsed')
+            if browsed is not None:
+                activate = globals().get('activate_browsed_object')
+                if activate is None or not entry.get('enabled', True):
+                    self._control_message('Thành phần không còn khả dụng.'); return 'unavailable'
+                try:
+                    outcome = activate(browsed, int(root), user32=USER32,
+                                       focus_fn=lambda hwnd: focus_native_control(hwnd, root))
+                    self._trace('accessibility.activate', 'source=ObjectBrowser; reason=' + outcome.reason)
+                    if not outcome.ok:
+                        self._control_message('Thành phần không còn khả dụng.'); return 'unavailable'
+                    if outcome.reason == 'focused':
+                        self._focus()
+                        return 'focused'
+                    self._feedbackSerial += 1
+                    wx.CallLater(180, self._external_feedback, '', self._feedbackSerial)
+                    return 'pending'
+                except Exception as error:
+                    self._trace('accessibility.activate.error', type(error).__name__)
+                    return 'unavailable'
             row = entry.get('native')
             if row:
                 target = row['hwnd']
@@ -2414,11 +2415,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             wx.CallLater(180, self._external_feedback, '', self._feedbackSerial)
             return 'pending'
         count = len(self._objects)
-        self._objectIndex = (self._objectIndex + (-1 if action == 'object_previous' else 1)) % count
+        if self._objectIndex < 0:
+            self._objectIndex = count - 1 if action == 'object_previous' else 0
+        else:
+            self._objectIndex = (self._objectIndex + (-1 if action == 'object_previous' else 1)) % count
         entry = self._objects[self._objectIndex]
-        self._trace('accessibility.browse', 'index=' + str(self._objectIndex) + '; count=' + str(count) + '; source=' + ('Win32' if 'native' in entry else 'NVDA'))
+        source = 'Win32' if 'native' in entry else ('ObjectBrowser' if 'browsed' in entry else 'NVDA')
+        self._trace('accessibility.browse', 'index=' + str(self._objectIndex) + '; count=' + str(count) + '; source=' + source)
         # This is a review cursor, never pretend it moved the application's keyboard focus.
-        self._control_message('Thành phần ' + str(self._objectIndex+1) + ' trên ' + str(count) + '. ' + entry['label'] + ('. Không khả dụng.' if entry.get('native', {}).get('enabled') is False else ''))
+        self._control_message('Thành phần ' + str(self._objectIndex+1) + ' trên ' + str(count) + '. ' + entry['label'] + ('. Không khả dụng.' if entry.get('native', {}).get('enabled', entry.get('enabled')) is False else ''))
 
         return 'reviewed'
 

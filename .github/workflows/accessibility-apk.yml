@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 150
     env:
       WINLATOR_PREVIEW_KEYSTORE: ${{ github.workspace }}/app/app/accessibility-test.keystore
       WINLATOR_ROBOLECTRIC_SDK_DIR: ${{ github.workspace }}/.ci-robolectric-sdk
@@ -57,40 +57,61 @@ jobs:
           else
             echo 'Runtime source or workflow changed, or cache unavailable; running the full Wine/NVDA tests.'
           fi
-      - name: Install Windows compiler and Wine test environment
+      - name: Restore Wine compiler dependency downloads
         if: steps.tested-runtime.outputs.cache-hit != 'true'
-        timeout-minutes: 40
+        id: wine-packages
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/wine-apt-cache
+          key: wine-apt-v2-${{ runner.os }}-${{ runner.arch }}-noble-${{ github.run_id }}
+          restore-keys: |
+            wine-apt-v2-${{ runner.os }}-${{ runner.arch }}-noble-
+      - name: Download Windows compiler and Wine test dependencies
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
+        timeout-minutes: 65
         shell: bash
         run: |
           set -euo pipefail
           sudo dpkg --add-architecture i386
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          sudo sed -i 's/^Architectures: amd64$/Architectures: amd64 i386/' "$sources"
-          sudo cp "$sources" "$RUNNER_TEMP/ubuntu.sources.original"
-          # The regional EC2 archive previously downloaded packages for ten
-          # minutes before the step timed out. Try the official archive first.
-          sudo sed -E -i 's@https?://[^ /]+\.archive\.ubuntu\.com/ubuntu/?@http://archive.ubuntu.com/ubuntu/@g' "$sources"
-          apt_opts=(-o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
-          # The wine package supplies /usr/bin/wine, wineboot and wineserver wrappers.
+          cache="$RUNNER_TEMP/wine-apt-cache"
+          sudo install -d -m 0755 "$cache"
+          sources="$RUNNER_TEMP/wine-apt.sources.list"
+          apt_opts=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o "Dir::Cache::archives=$cache" -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60)
           packages=(gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-posix wine wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool)
-          # Download before installing so a mirror retry cannot interrupt dpkg.
+          # Use a dedicated source list rather than editing runner-managed files.
+          # apt verifies the signed Ubuntu indexes and package hashes, including
+          # restored .deb files. Keep completed downloads across mirror attempts.
           download_packages() {
-            sudo timeout 180s apt-get "${apt_opts[@]}" update -qq &&
-            sudo timeout 14m env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get "${apt_opts[@]}" install -y --download-only --no-install-recommends "${packages[@]}"
+            local mirror="$1"
+            printf 'deb [arch=amd64,i386] %s noble main universe restricted multiverse\ndeb [arch=amd64,i386] %s noble-updates main universe restricted multiverse\ndeb [arch=amd64,i386] https://security.ubuntu.com/ubuntu/ noble-security main universe restricted multiverse\n' "$mirror" "$mirror" > "$sources"
+            echo "Downloading Wine dependencies from $mirror"
+            sudo timeout 5m apt-get "${apt_opts[@]}" update -qq &&
+            sudo timeout 25m env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get "${apt_opts[@]}" install -y --download-only --no-install-recommends "${packages[@]}"
           }
-          if ! download_packages; then
-            echo '::warning::Archive download failed or timed out; retrying with the runner mirror.'
-            sudo cp "$RUNNER_TEMP/ubuntu.sources.original" "$sources"
-            download_packages
+          if ! download_packages https://archive.ubuntu.com/ubuntu/; then
+            echo '::warning::Primary Ubuntu archive failed; retaining downloaded packages and trying a different mirror.'
+            download_packages https://mirrors.edge.kernel.org/ubuntu/
           fi
+          sudo rm -f "$cache/lock"
+      - name: Cache downloaded Wine dependencies independently of runtime tests
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/wine-apt-cache
+          key: ${{ steps.wine-packages.outputs.cache-primary-key }}
+      - name: Install Windows compiler and Wine test environment
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/wine-apt-cache"
+          sources="$RUNNER_TEMP/wine-apt.sources.list"
+          apt_opts=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o "Dir::Cache::archives=$cache")
+          packages=(gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-posix wine wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool)
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get "${apt_opts[@]}" install -y --no-download --no-install-recommends "${packages[@]}"
-          # Verify the exact commands used by the Wine integration tests.
           for executable in wine wineboot wineserver xvfb-run x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
-            if ! command -v "$executable"; then
-              echo "::error::Required Wine test command missing: $executable"
-              dpkg-query -W wine wine64 wine32:i386 || true
-              exit 1
-            fi
+            command -v "$executable" || { echo "::error::Required Wine test command missing: $executable"; exit 1; }
           done
           wine --version
           wineserver --version
@@ -113,6 +134,16 @@ jobs:
           python3 runtime-nvda/compat.py
           bash runtime-nvda/build.sh
           python3 runtime-nvda/wfm/build.py
+      - name: Verify new runtime DLL load and exports in Wine x86 and x64
+        if: steps.tested-runtime.outputs.cache-hit != 'true'
+        run: xvfb-run -a python3 runtime-nvda/test_runtime_assets.py
+      - name: Upload runtime DLL and Windows API probe evidence
+        if: always() && hashFiles('runtime-nvda/runtime-smoke-results/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-dll-api-evidence
+          path: runtime-nvda/runtime-smoke-results/
+          retention-days: 14
       - name: Verify NVDA initialization and speech audio in Wine
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
@@ -279,6 +310,14 @@ jobs:
               assert not any('winlatorTestGuard' in name or 'test_no_injection_plugin' in name or 'wfm-delayed-test' in name for name in apk.namelist())
               assert b'class SynthDriver' in apk.read('assets/nvda/winlatorAndroid.py')
               assert apk.read('assets/nvda/winlatorStartup.py') == pathlib.Path('runtime-nvda/winlatorStartup.py').read_bytes()
+              # Every tested NVDA runtime asset must be present byte-for-byte,
+              # not just the launcher and ZIP checked above.
+              for row in pathlib.Path('.ci-tested-runtime/sha256.txt').read_text().splitlines():
+                  expected, filename = row.split('  ', 1)
+                  asset = pathlib.Path(filename).relative_to('app/app/src/main/assets').as_posix()
+                  with apk.open('assets/' + asset) as bundled:
+                      assert hashlib.file_digest(bundled, 'sha256').hexdigest() == expected, asset
+              print('Verified all tested runtime asset checksums inside APK')
           assert helper.startswith(b'MZ') and packaged == helper
           print('APK includes the tested Windows helper:', hashlib.sha256(helper).hexdigest())
           PYAPK
