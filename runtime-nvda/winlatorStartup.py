@@ -8,7 +8,6 @@ import json
 import os
 import re
 import secrets
-import sys
 import time
 import threading
 import traceback
@@ -106,8 +105,6 @@ KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 KERNEL32.OpenProcess.restype = wintypes.HANDLE
 KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
 KERNEL32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-KERNEL32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-KERNEL32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 KERNEL32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 KERNEL32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)]*4
 
@@ -226,7 +223,12 @@ def shortcut_target():
         try:
             value = ctypes.create_unicode_buffer(2048)
             size = wintypes.DWORD(len(value))
-            if not KERNEL32.QueryFullProcessImageNameW(handle, 0, value, ctypes.byref(size)):
+            query_image = getattr(KERNEL32, 'QueryFullProcessImageNameW', None)
+            if query_image is None:
+                return ''
+            query_image.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+            query_image.restype = wintypes.BOOL
+            if not query_image(handle, 0, value, ctypes.byref(size)):
                 return ''
             path = value.value
         finally:
@@ -1144,64 +1146,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._diagnosticProtected = None
         self._commandTimer = None
         self._feedbackTimer = None
-        self._prevSysExcepthook = None
-        self._prevThreadExcepthook = None
-        try:
-            fault_candidates = [
-                'D:\\winlator-nvda-fault.log',
-                os.path.join(self._config, 'winlator-nvda-fault.log'),
-            ]
-            for fault_path in fault_candidates:
-                try:
-                    parent_dir = os.path.dirname(fault_path)
-                    if parent_dir and not os.path.isdir(parent_dir):
-                        continue
-                    if os.path.isfile(fault_path) and os.path.getsize(fault_path) > 65536:
-                        os.remove(fault_path)
-                    self._faultFile = open(fault_path, 'a', encoding='utf-8', buffering=1)
-                    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())
-                    self._faultFile.write(f'[{stamp}] [START] pid={os.getpid()} log={fault_path}\n')
-                    self._faultFile.flush()
-                    faulthandler.enable(file=self._faultFile, all_threads=True)
-                    self._install_fault_hooks()
-                    break
-                except OSError:
-                    self._faultFile = None
-        except Exception:
-            self._faultFile = None
         pre_speech.register(self._spoke)
         self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
         self._diagnosticThread.start()
         self._timer = wx.CallLater(2500, self._started)
 
-    def _write_fault_line(self, message):
-        fault_file = getattr(self, '_faultFile', None)
-        if not fault_file:
+    def _enable_fault_log(self):
+        # Do not access shared storage on the NVDA initialization thread.
+        # Keep a bounded private fault log after the bridge has become ready.
+        if self._closed or self._faultFile:
             return
+        fault_path = os.path.join(self._config, 'winlator-nvda-fault.log')
         try:
-            stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())
-            fault_file.write(f'[{stamp}] {message}\n')
-            fault_file.flush()
+            if os.path.isfile(fault_path) and os.path.getsize(fault_path) > 65536:
+                os.remove(fault_path)
+            self._faultFile = open(fault_path, 'a', encoding='utf-8', buffering=1)
+            self._faultFile.write('[START] pid=%d\n' % os.getpid())
+            faulthandler.enable(file=self._faultFile, all_threads=True)
         except Exception:
-            pass
-
-    def _install_fault_hooks(self):
-        prev_sys = sys.excepthook
-        self._prevSysExcepthook = prev_sys
-        def _sys_hook(exc_type, exc_value, exc_tb):
-            self._write_fault_line(f'[UNCAUGHT sys] pid={os.getpid()} {exc_type.__name__}: {exc_value}\n' + ''.join(traceback.format_exception(exc_type, exc_value, exc_tb)).rstrip())
-            if prev_sys:
-                prev_sys(exc_type, exc_value, exc_tb)
-        sys.excepthook = _sys_hook
-        if hasattr(threading, 'excepthook'):
-            prev_thread = threading.excepthook
-            self._prevThreadExcepthook = prev_thread
-            def _thread_hook(args):
-                tname = getattr(args.thread, 'name', 'unknown') if args.thread else 'unknown'
-                self._write_fault_line(f'[UNCAUGHT thread={tname}] pid={os.getpid()} {args.exc_type.__name__}: {args.exc_value}\n' + ''.join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)).rstrip())
-                if prev_thread:
-                    prev_thread(args)
-            threading.excepthook = _thread_hook
+            if self._faultFile:
+                self._faultFile.close()
+            self._faultFile = None
 
     def chooseNVDAObjectOverlayClasses(self, obj, clsList):
         try:
@@ -1362,6 +1327,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._commands()
         self._keyThread = threading.Thread(target=self._key_loop, name='WinlatorKeys', daemon=True)
         self._keyThread.start()
+        wx.CallLater(500, self._enable_fault_log)
 
     def _android_voice(self, required):
         path = os.path.join(self._config, 'winlator-android-voice.json')
@@ -2454,15 +2420,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._feedbackTimer:
             self._feedbackTimer.Stop()
         pre_speech.unregister(self._spoke)
-        if self._prevSysExcepthook is not None:
-            sys.excepthook = self._prevSysExcepthook
-            self._prevSysExcepthook = None
-        if self._prevThreadExcepthook is not None and hasattr(threading, 'excepthook'):
-            threading.excepthook = self._prevThreadExcepthook
-            self._prevThreadExcepthook = None
         if self._faultFile:
             try:
-                self._write_fault_line(f'[STOP] pid={os.getpid()} clean terminate')
+                self._faultFile.write('[STOP] pid=%d\n' % os.getpid())
                 faulthandler.disable()
                 self._faultFile.close()
             except Exception:

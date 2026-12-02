@@ -114,9 +114,33 @@ def probe():
             if log.exists():
                 lines = log.read_text(errors='replace').splitlines()
                 print('\n'.join(lines[-65:]), flush=True)
-            subprocess.run([wine, str(launcher), 'stop', runtime], env=env, stdout=output, stderr=output, timeout=15)
-            subprocess.run(['/usr/lib/wine/wineserver', '-k'], env=env, timeout=15)
-            return ready and initialized and speechDriver and audible and touch
+            subprocess.run([wine, str(launcher), 'stop', runtime], env=env, stdout=output, stderr=output, timeout=15, check=True)
+            production_ready = False
+            try:
+                if ready and initialized and speechDriver and audible and touch:
+                    # Exercise the same start command as Android, not only the
+                    # special logging-enabled probe mode. Require a new session.
+                    state = config / 'winlator-status.json'
+                    previous = data.get('session')
+                    state.unlink(missing_ok=True)
+                    subprocess.run([wine, str(launcher), 'start', runtime], env=env, stdout=output, stderr=output, timeout=15, check=True)
+                    deadline = time.monotonic() + 45
+                    while time.monotonic() < deadline:
+                        try:
+                            current = json.loads(state.read_text())
+                            if current.get('state') == 'ready' and current.get('session') and current['session'] != previous:
+                                production_ready = True
+                                break
+                        except (OSError, ValueError):
+                            pass
+                        time.sleep(.25)
+                    print('Production launcher start ready:', production_ready, flush=True)
+            finally:
+                subprocess.run([wine, str(launcher), 'stop', runtime], env=env, stdout=output, stderr=output, timeout=15)
+                subprocess.run(['/usr/lib/wine/wineserver', '-k'], env=env, timeout=15)
+            result['productionStartReady'] = production_ready
+            (logs / 'result.json').write_text(json.dumps(result, indent=2))
+            return ready and initialized and speechDriver and audible and touch and production_ready
 
 
 if __name__ == '__main__':

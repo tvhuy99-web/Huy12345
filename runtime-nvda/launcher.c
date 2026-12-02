@@ -147,25 +147,16 @@ int main(int argc, char **argv) {
     if(!stopping && !probe) {
         kill_stale_nvda_processes(GetCurrentProcessId());
     }
-    BOOL use_d=has_download_drive();
+    /* Preserve the known working production startup. Only CI probe enables
+       NVDA logging; launcher diagnostics remain independent of the child. */
     const WCHAR *options = stopping ? L"--quit" : probe
         ? L"-r -c C:\\winlator-nvda\\config --log-file=C:\\winlator-nvda\\nvda.log --log-level=10"
-        : (use_d
-            ? L"-r -c C:\\winlator-nvda\\config --log-file=D:\\winlator-nvda.log --log-level=30"
-            : L"-r -c C:\\winlator-nvda\\config --log-file=C:\\winlator-nvda\\nvda.log --log-level=30");
+        : L"-r -c C:\\winlator-nvda\\config --no-logging";
     swprintf(command,1024,L"\"%ls\" %ls",binary,options);
     SECURITY_ATTRIBUTES inherit = {sizeof(SECURITY_ATTRIBUTES),NULL,TRUE};
     HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,OPEN_EXISTING,0,NULL);
-    const WCHAR *stdio_path=probe
-        ? L"C:\\winlator-nvda\\stdio.txt"
-        : (!stopping
-            ? (use_d ? L"D:\\winlator-nvda-stdio.log" : L"C:\\winlator-nvda\\winlator-nvda-stdio.log")
-            : L"NUL");
-    DWORD stdio_disp=(probe || !stopping) ? CREATE_ALWAYS : OPEN_EXISTING;
-    HANDLE output=CreateFileW(stdio_path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,stdio_disp,0,NULL);
-    if(output==INVALID_HANDLE_VALUE && !probe) {
-        output=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,OPEN_EXISTING,0,NULL);
-    }
+    HANDLE output=CreateFileW(probe ? L"C:\\winlator-nvda\\stdio.txt" : L"NUL",
+        GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,probe ? CREATE_ALWAYS:OPEN_EXISTING,0,NULL);
     if(input==INVALID_HANDLE_VALUE || output==INVALID_HANDLE_VALUE) {
         if(!probe) launcher_log("CreateFileW stdio failed err=%lu",(unsigned long)GetLastError());
         if(input!=INVALID_HANDLE_VALUE)CloseHandle(input);
