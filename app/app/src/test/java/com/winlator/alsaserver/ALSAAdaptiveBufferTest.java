@@ -1,0 +1,104 @@
+package com.winlator.alsaserver;
+
+import android.media.AudioFormat;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = {28, 35})
+public class ALSAAdaptiveBufferTest {
+
+    @Test
+    public void singleTransientUnderrunDoesNotInflateBuffer() {
+        ALSAClient.AdaptiveBufferController controller =
+            new ALSAClient.AdaptiveBufferController(512, 2048, 256, 2, 4);
+
+        // Single underrun should not trigger step-up immediately
+        assertFalse(controller.update(1));
+        assertEquals(512, controller.getCurrentFrames());
+        assertEquals(1, controller.getConsecutiveUnderrunCycles());
+
+        // Stable next cycle resets consecutive underrun counter
+        assertFalse(controller.update(1));
+        assertEquals(512, controller.getCurrentFrames());
+        assertEquals(0, controller.getConsecutiveUnderrunCycles());
+    }
+
+    @Test
+    public void consecutiveUnderrunsStepUpSmoothlyAndRespectCeiling() {
+        ALSAClient.AdaptiveBufferController controller =
+            new ALSAClient.AdaptiveBufferController(512, 1024, 256, 2, 4);
+
+        // First step-up after 2 consecutive underrun cycles: 512 -> 768
+        assertFalse(controller.update(1));
+        assertTrue(controller.update(2));
+        assertEquals(768, controller.getCurrentFrames());
+
+        // Second step-up after 2 more consecutive underrun cycles: 768 -> 1024
+        assertFalse(controller.update(3));
+        assertTrue(controller.update(4));
+        assertEquals(1024, controller.getCurrentFrames());
+
+        // Additional underruns cannot exceed maxFrames (1024)
+        assertFalse(controller.update(5));
+        assertFalse(controller.update(6));
+        assertEquals(1024, controller.getCurrentFrames());
+    }
+
+    @Test
+    public void sustainedStabilityHoldsThenStepsDownToFloor() {
+        ALSAClient.AdaptiveBufferController controller =
+            new ALSAClient.AdaptiveBufferController(512, 1024, 256, 2, 3);
+
+        // Step up twice to reach 1024
+        assertFalse(controller.update(1));
+        assertTrue(controller.update(2));
+        assertFalse(controller.update(3));
+        assertTrue(controller.update(4));
+        assertEquals(1024, controller.getCurrentFrames());
+
+        // Hold during the first 2 stable cycles, then step down on the 3rd: 1024 -> 768
+        assertFalse(controller.update(4));
+        assertFalse(controller.update(4));
+        assertEquals(1024, controller.getCurrentFrames());
+        assertTrue(controller.update(4));
+        assertEquals(768, controller.getCurrentFrames());
+
+        // Next 3 stable cycles step down to floor: 768 -> 512
+        assertFalse(controller.update(4));
+        assertFalse(controller.update(4));
+        assertTrue(controller.update(4));
+        assertEquals(512, controller.getCurrentFrames());
+
+        // Further stable cycles stay at floor (512)
+        for (int i = 0; i < 6; i++) {
+            assertFalse(controller.update(4));
+        }
+        assertEquals(512, controller.getCurrentFrames());
+    }
+
+    @Test
+    public void preservesStereoAndMultichannelLayouts() {
+        assertEquals(AudioFormat.CHANNEL_OUT_MONO, ALSAClient.getChannelConfig(1));
+        assertEquals(AudioFormat.CHANNEL_OUT_STEREO, ALSAClient.getChannelConfig(2));
+        assertEquals(AudioFormat.CHANNEL_OUT_QUAD, ALSAClient.getChannelConfig(4));
+        assertEquals(AudioFormat.CHANNEL_OUT_5POINT1, ALSAClient.getChannelConfig(6));
+        assertEquals(AudioFormat.CHANNEL_OUT_7POINT1_SURROUND, ALSAClient.getChannelConfig(8));
+    }
+
+    @Test
+    public void recordsLightweightPlaybackTelemetry() {
+        AudioDiagnosticState.recordPlaybackTelemetry(48000, 2, 3, 1024);
+        assertEquals(48000, AudioDiagnosticState.getLastSampleRate());
+        assertEquals(2, AudioDiagnosticState.getLastChannels());
+        assertEquals(3, AudioDiagnosticState.getLastUnderrunCount());
+        assertEquals(1024, AudioDiagnosticState.getLastBufferFrames());
+    }
+}

@@ -13,8 +13,14 @@ public final class AudioDiagnosticState {
     private static volatile boolean alsaServerStarted = false;
     private static volatile boolean pulseAudioStarted = false;
     private static volatile int pulseAudioPid = -1;
+    private static volatile int pulseAudioPerformanceMode = -1;
     private static volatile String lastPrepare = "none";
     private static volatile String lastWriteError = "none";
+
+    private static volatile int lastSampleRate = 0;
+    private static volatile int lastChannels = 0;
+    private static volatile int lastUnderrunCount = 0;
+    private static volatile int lastBufferFrames = 0;
 
     private static final AtomicLong alsaConnections = new AtomicLong();
     private static final AtomicLong prepareCalls = new AtomicLong();
@@ -47,8 +53,13 @@ public final class AudioDiagnosticState {
     }
 
     public static void recordPulseAudioStarted(int pid) {
+        recordPulseAudioStarted(pid, -1);
+    }
+
+    public static void recordPulseAudioStarted(int pid, int performanceMode) {
         pulseAudioStarted = true;
         pulseAudioPid = pid;
+        pulseAudioPerformanceMode = performanceMode;
     }
 
     public static void recordAlsaConnection() {
@@ -68,8 +79,35 @@ public final class AudioDiagnosticState {
         if (hasNonZero) nonZeroWrites.incrementAndGet();
     }
 
+    public static void recordPlaybackTelemetry(int sampleRate, int channels, int underrunCount, int bufferFrames) {
+        lastSampleRate = sampleRate;
+        lastChannels = channels;
+        lastUnderrunCount = underrunCount;
+        lastBufferFrames = bufferFrames;
+    }
+
     public static void recordWriteError(String error) {
         if (error != null) lastWriteError = error;
+    }
+
+    public static int getLastSampleRate() {
+        return lastSampleRate;
+    }
+
+    public static int getLastChannels() {
+        return lastChannels;
+    }
+
+    public static int getLastUnderrunCount() {
+        return lastUnderrunCount;
+    }
+
+    public static int getLastBufferFrames() {
+        return lastBufferFrames;
+    }
+
+    public static int getPulseAudioPerformanceMode() {
+        return pulseAudioPerformanceMode;
     }
 
     public static String formatSummary() {
@@ -87,8 +125,17 @@ public final class AudioDiagnosticState {
           .append("; write=").append(writeCalls.get())
           .append("(bytes=").append(bytesWritten.get())
           .append(",nonZero=").append(nonZeroWrites.get()).append(')');
+        if (lastSampleRate > 0) {
+            sb.append("; stream=").append(lastSampleRate).append("Hz/")
+              .append(lastChannels).append("ch")
+              .append(",underrun=").append(lastUnderrunCount)
+              .append(",bufFrames=").append(lastBufferFrames);
+        }
         if (pulseAudioStarted) {
             sb.append("; pulsePid=").append(pulseAudioPid);
+            if (pulseAudioPerformanceMode >= 0) {
+                sb.append("; pulsePerf=").append(pulseAudioPerformanceMode);
+            }
         }
         sb.append("\nChi tiết ALSA cuối: ").append(lastPrepare);
         if (!"none".equals(lastWriteError)) {

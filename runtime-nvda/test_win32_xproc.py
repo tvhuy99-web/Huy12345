@@ -275,7 +275,7 @@ class TestRemoteMemoryGuard(unittest.TestCase):
     """Verify minimal rights, 64KB cap, normal free, and leak-on-timeout."""
 
     def setUp(self) -> None:
-        xproc.RemoteMemoryGuard.leaked_on_timeout.clear()
+        xproc.RemoteMemoryGuard.clear_stats()
 
     def test_minimal_permissions_and_free_on_success(self) -> None:
         k32 = _FakeKernel32()
@@ -313,12 +313,51 @@ class TestRemoteMemoryGuard(unittest.TestCase):
         with self.assertRaises(ValueError):
             xproc.RemoteMemoryGuard(999, 0, api=api)
 
+    def test_leaked_on_timeout_is_bounded_and_never_freed(self) -> None:
+        k32 = _FakeKernel32()
+        api = xproc.Win32API(kernel32=k32)
+        total_timeouts = xproc.MAX_LEAKED_ALLOCATIONS + 25
+        for i in range(total_timeouts):
+            with xproc.RemoteMemoryGuard(1000 + (i % 3), 128, api=api) as guard:
+                guard.mark_timed_out()
+
+        self.assertEqual(len(k32.free_calls), 0)
+        self.assertEqual(
+            len(xproc.RemoteMemoryGuard.leaked_on_timeout),
+            xproc.MAX_LEAKED_ALLOCATIONS,
+        )
+        stats = xproc.RemoteMemoryGuard.stats()
+        self.assertEqual(stats["timeout_count"], total_timeouts)
+        self.assertEqual(stats["leaked_count"], total_timeouts)
+        self.assertEqual(stats["leaked_bytes"], total_timeouts * 128)
+        self.assertEqual(stats["retained_leaks"], xproc.MAX_LEAKED_ALLOCATIONS)
+
+    def test_per_pid_stats_tracking(self) -> None:
+        k32 = _FakeKernel32()
+        api = xproc.Win32API(kernel32=k32)
+        with xproc.RemoteMemoryGuard(101, 256, api=api) as g1:
+            g1.mark_timed_out()
+        with xproc.RemoteMemoryGuard(101, 512, api=api) as g2:
+            g2.mark_timed_out()
+        with xproc.RemoteMemoryGuard(202, 128, api=api) as g3:
+            g3.mark_timed_out()
+
+        s101 = xproc.RemoteMemoryGuard.stats(101)
+        self.assertEqual(s101["timeout_count"], 2)
+        self.assertEqual(s101["leaked_count"], 2)
+        self.assertEqual(s101["leaked_bytes"], 768)
+        self.assertFalse(s101["tripped"])
+
+        s202 = xproc.RemoteMemoryGuard.stats(202)
+        self.assertEqual(s202["timeout_count"], 1)
+        self.assertEqual(s202["leaked_bytes"], 128)
+
 
 class TestCrossProcessReader(unittest.TestCase):
     """Verify helper routing on arch mismatch and direct read on arch match."""
 
     def setUp(self) -> None:
-        xproc.RemoteMemoryGuard.leaked_on_timeout.clear()
+        xproc.RemoteMemoryGuard.clear_stats()
 
     def test_routes_to_x86_helper_when_64bit_reads_32bit(self) -> None:
         captured: list[tuple[list[str], dict]] = []
@@ -483,6 +522,114 @@ class TestCrossProcessReader(unittest.TestCase):
         self.assertEqual(payload["hitem"], 0xABC)
         self.assertEqual(payload["pid"], 3232)
         self.assertEqual(payload["max_chars"], 256)
+
+    def test_circuit_breaker_trips_after_3_timeouts_and_blocks_allocations(self) -> None:
+        now = [100.0]
+        k32 = _FakeKernel32()
+        u32 = _FakeUser32(k32, pid=4242, timeout=True)
+        cur_arch = xproc.detect_current_arch()
+        reader = xproc.CrossProcessReader(
+            api=xproc.Win32API(kernel32=k32, user32=u32),
+            max_consecutive_timeouts=3,
+            cooldown_seconds=5.0,
+            clock_fn=lambda: now[0],
+            current_arch_fn=lambda: cur_arch,
+            target_arch_fn=lambda pid: cur_arch,
+        )
+
+        # 3 consecutive timeouts should trip the breaker
+        for _ in range(3):
+            with self.assertRaises(TimeoutError):
+                reader.read_listview_item_text(0x300, item=0)
+
+        self.assertEqual(len(k32.alloc_calls), 3)
+        self.assertEqual(len(u32.send_calls), 3)
+        stats = reader.stats()
+        self.assertEqual(stats["timeout_count"], 3)
+        self.assertEqual(stats["leaked_count"], 3)
+        self.assertEqual(stats["tripped_pids"], [4242])
+        self.assertIn(4242, xproc.RemoteMemoryGuard.stats()["tripped_pids"])
+
+        # 4th call during cooldown must fail fast without allocating or sending
+        now[0] = 102.0
+        with self.assertRaises(TimeoutError) as ctx:
+            reader.read_listview_item_text(0x300, item=0)
+        self.assertIn("Circuit breaker open", str(ctx.exception))
+        self.assertEqual(len(k32.alloc_calls), 3)
+        self.assertEqual(len(u32.send_calls), 3)
+        self.assertEqual(reader.stats()["leaked_count"], 3)
+
+        # Different pid remains unaffected
+        u32_other = _FakeUser32(k32, pid=5555, timeout=False)
+        u32_other.text_to_write = "Other PID"
+        reader._api = xproc.Win32API(kernel32=k32, user32=u32_other)
+        self.assertEqual(reader.read_listview_item_text(0x301, item=0, pid=5555), "Other PID")
+
+    def test_circuit_breaker_recovers_after_cooldown_and_resets_on_success(self) -> None:
+        now = [10.0]
+        k32 = _FakeKernel32()
+        u32 = _FakeUser32(k32, pid=4242, timeout=True)
+        cur_arch = xproc.detect_current_arch()
+        reader = xproc.CrossProcessReader(
+            api=xproc.Win32API(kernel32=k32, user32=u32),
+            max_consecutive_timeouts=3,
+            cooldown_seconds=5.0,
+            clock_fn=lambda: now[0],
+            current_arch_fn=lambda: cur_arch,
+            target_arch_fn=lambda pid: cur_arch,
+        )
+
+        # 2 timeouts -> success resets consecutive counter
+        for _ in range(2):
+            with self.assertRaises(TimeoutError):
+                reader.read_listview_item_text(0x300, item=0)
+        u32.timeout = False
+        u32.text_to_write = "Recovered"
+        self.assertEqual(reader.read_listview_item_text(0x300, item=0), "Recovered")
+        self.assertEqual(reader.stats()["by_pid"][4242]["consecutive_timeouts"], 0)
+        self.assertEqual(reader.stats()["tripped_pids"], [])
+
+        # Now 3 timeouts trip the breaker
+        u32.timeout = True
+        for _ in range(3):
+            with self.assertRaises(TimeoutError):
+                reader.read_listview_item_text(0x300, item=0)
+        self.assertEqual(reader.stats()["tripped_pids"], [4242])
+
+        # Advance past cooldown -> target responds -> circuit closes
+        now[0] = 15.1
+        u32.timeout = False
+        u32.text_to_write = "Healthy Again"
+        self.assertEqual(reader.read_listview_item_text(0x300, item=0), "Healthy Again")
+        stats = reader.stats()
+        self.assertEqual(stats["tripped_pids"], [])
+        self.assertEqual(stats["by_pid"][4242]["consecutive_timeouts"], 0)
+        self.assertFalse(stats["by_pid"][4242]["circuit_open"])
+
+    def test_reset_circuit_breaker_manual(self) -> None:
+        now = [50.0]
+        k32 = _FakeKernel32()
+        u32 = _FakeUser32(k32, pid=4242, timeout=True)
+        cur_arch = xproc.detect_current_arch()
+        reader = xproc.CrossProcessReader(
+            api=xproc.Win32API(kernel32=k32, user32=u32),
+            max_consecutive_timeouts=2,
+            cooldown_seconds=10.0,
+            clock_fn=lambda: now[0],
+            current_arch_fn=lambda: cur_arch,
+            target_arch_fn=lambda pid: cur_arch,
+        )
+        for _ in range(2):
+            with self.assertRaises(TimeoutError):
+                reader.read_listview_item_text(0x300, item=0, pid=1111)
+            with self.assertRaises(TimeoutError):
+                reader.read_listview_item_text(0x300, item=0, pid=2222)
+
+        self.assertEqual(reader.stats()["tripped_pids"], [1111, 2222])
+        reader.reset_circuit_breaker(pid=1111)
+        self.assertEqual(reader.stats()["tripped_pids"], [2222])
+        reader.reset_circuit_breaker()
+        self.assertEqual(reader.stats()["tripped_pids"], [])
 
 
 if __name__ == "__main__":

@@ -357,5 +357,94 @@ class ScreenReadingUtilitiesTests(unittest.TestCase):
         self.assertTrue(r_pw_say.protected)
 
 
+
+class ExecuteNavigatorActionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ct = _make_control_types()
+        self.ti_mod = _make_text_infos()
+        self.ui_msgs: list[str] = []
+        self.ui = types.SimpleNamespace(message=lambda m: self.ui_msgs.append(m))
+
+    def test_execute_ok_true_and_ok_false_from_navigator_result(self) -> None:
+        first_btn = _MockObj("Quay lại", _MockRole.BUTTON)
+        next_btn = _MockObj("Tiếp tục", _MockRole.BUTTON)
+        first_btn.next = next_btn
+        next_btn.previous = first_btn
+
+        api = _MockAPI(nav_obj=first_btn)
+
+        # ok=True case
+        res_ok = nav.execute_navigator_action(
+            "nav_next",
+            api_mod=api,
+            control_types=self.ct,
+            ui_mod=self.ui,
+        )
+        self.assertIs(res_ok["ok"], True)
+        self.assertEqual(res_ok["effect"], "nav_next")
+        self.assertIn("Tiếp tục", res_ok["speech"])
+        self.assertIs(res_ok["protected"], False)
+        self.assertEqual(self.ui_msgs, [])
+
+        # ok=False case: move back to first_btn, then nav_previous hits boundary
+        api.setNavigatorObject(first_btn)
+        res_fail = nav.execute_navigator_action(
+            "nav_previous",
+            api_mod=api,
+            control_types=self.ct,
+            ui_mod=self.ui,
+        )
+        self.assertIs(res_fail["ok"], False)
+        self.assertEqual(res_fail["effect"], "unavailable")
+        self.assertEqual(res_fail["speech"], "Không có đối tượng trước đó.")
+        self.assertIs(res_fail["protected"], False)
+
+    def test_execute_protected_true_never_leaks_sensitive_value(self) -> None:
+        pw_edit = _MockObj(
+            "Mật khẩu",
+            _MockRole.EDITABLETEXT,
+            value="TOP_SECRET_PW",
+            states={_MockState.PROTECTED, _MockState.FOCUSED},
+            text_data={"line": "TOP_SECRET_PW"},
+        )
+        api = _MockAPI(nav_obj=pw_edit, focus_obj=pw_edit)
+
+        res_nav = nav.execute_navigator_action(
+            "nav_current",
+            api_mod=api,
+            control_types=self.ct,
+            ui_mod=self.ui,
+        )
+        self.assertIs(res_nav["ok"], True)
+        self.assertIs(res_nav["protected"], True)
+        self.assertEqual(res_nav["effect"], "nav_current")
+        self.assertIn("Mật khẩu", res_nav["speech"])
+        self.assertNotIn("TOP_SECRET_PW", res_nav["speech"])
+
+        res_read = nav.execute_navigator_action(
+            "read_current_line",
+            api_mod=api,
+            text_infos_mod=self.ti_mod,
+            control_types=self.ct,
+            ui_mod=self.ui,
+        )
+        self.assertIs(res_read["ok"], False)
+        self.assertIs(res_read["protected"], True)
+        self.assertEqual(res_read["effect"], "unavailable")
+        self.assertNotIn("TOP_SECRET_PW", res_read["speech"])
+
+    def test_execute_unsupported_action(self) -> None:
+        res = nav.execute_navigator_action("non_existent_action")
+        self.assertEqual(
+            res,
+            {
+                "ok": False,
+                "effect": "unsupported",
+                "speech": "",
+                "protected": False,
+            },
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

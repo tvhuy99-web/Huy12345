@@ -167,6 +167,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         drawerLayout = findViewById(R.id.DrawerLayout);
         drawerLayout.setOnApplyWindowInsetsListener((view, windowInsets) -> windowInsets.replaceSystemWindowInsets(0, 0, 0, 0));
         drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+        drawerLayout.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+            @Override
+            public void onDrawerOpened(android.view.View drawerView) {
+                releaseAllInputSourcesSafely();
+            }
+
+            @Override
+            public void onDrawerClosed(android.view.View drawerView) {
+                releaseAllInputSourcesSafely();
+            }
+        });
 
         NavigationView navigationView = findViewById(R.id.NavigationView);
         ProcessHelper.removeAllDebugCallbacks();
@@ -344,7 +355,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         com.winlator.accessibility.NvdaDiagnosticLog.record("android.window.focus","focused="+hasFocus);
-        if (!hasFocus && nvdaTouch != null) nvdaTouch.cancelTouchInput();
+        if (!hasFocus) {
+            if (nvdaTouch != null) nvdaTouch.cancelTouchInput();
+            releaseAllInputSourcesSafely();
+        }
 
         if (hasFocus) {
             if (capturePointerOnExternalMouse && (nvdaTouch == null || !nvdaTouch.isEnabled())
@@ -376,8 +390,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (nvdaTouch != null) nvdaTouch.setActive(true, guestAccessibilityManager.isTouchExplorationEnabled());
     }
 
+    private void releaseAllInputSourcesSafely() {
+        if (xServer != null && xServer.keyboard != null) xServer.keyboard.releasePhysicalKeys();
+        if (nvdaController != null) nvdaController.cancelKeys();
+    }
+
     @Override
     public void onPause() {
+        releaseAllInputSourcesSafely();
         if (nvdaTouch != null) nvdaTouch.setActive(false, true);
         if (guestAccessibility != null) guestAccessibility.setActive(false);
         if (nvdaController != null) nvdaController.setActive(false);

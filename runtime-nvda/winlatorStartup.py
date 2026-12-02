@@ -2,6 +2,7 @@
 """Local, session-bound touch commands. Bounded diagnostic telemetry is collected locally; explicit exports are initiated on Android."""
 import ctypes
 import faulthandler
+import importlib
 from ctypes import wintypes
 from collections import deque
 import json
@@ -14,34 +15,57 @@ _WINLATOR_PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 for _winlator_mod_dir in (os.path.normpath(os.path.join(_WINLATOR_PLUGIN_DIR, '..', 'lib')), _WINLATOR_PLUGIN_DIR):
     if os.path.isdir(_winlator_mod_dir) and _winlator_mod_dir not in sys.path:
         sys.path.insert(0, _winlator_mod_dir)
-try:
-    from winlator_safe_query import Win32ControlInfo, QueryCache, SafeQueryExecutor, FocusToken
-    from win32_xproc import CrossProcessReader
-    from win32_listview import read_listview_focus, format_listview_speech
-    from win32_treeview import read_treeview_focus, format_treeview_speech
-    from win32_common_controls import classify_control_family, read_common_control, format_common_control_speech
-    from win32_labels import enrich_control_info
-    from win32_menu import read_active_menu, format_menu_speech, navigate_menu
-    from win32_dialogs import read_dialog_snapshot, format_dialog_speech, WizardPageTracker
-    from nvda_object_browser import ObjectBrowser, activate_browsed_object
-    from nvda_navigator import execute_navigator_action, NAV_AND_READING_ACTIONS
-    from nvda_native_overlay import WinlatorNativeOverlay, should_apply_overlay, UIAConfigGuard, BrowseModeNavigator
-    from nvda_focus_speech import FocusSyncCoordinator, SpeechCoordinator
-    from winlator_shell import StartMenuController, DesktopController, detect_native_start_menu, detect_native_desktop
-except ImportError:
-    Win32ControlInfo = QueryCache = SafeQueryExecutor = FocusToken = None
-    CrossProcessReader = None
-    read_listview_focus = format_listview_speech = None
-    read_treeview_focus = format_treeview_speech = None
-    classify_control_family = read_common_control = format_common_control_speech = None
-    enrich_control_info = None
-    read_active_menu = format_menu_speech = navigate_menu = None
-    read_dialog_snapshot = format_dialog_speech = WizardPageTracker = None
-    ObjectBrowser = activate_browsed_object = None
-    execute_navigator_action = NAV_AND_READING_ACTIONS = None
-    WinlatorNativeOverlay = should_apply_overlay = UIAConfigGuard = BrowseModeNavigator = None
-    FocusSyncCoordinator = SpeechCoordinator = None
-    StartMenuController = DesktopController = detect_native_start_menu = detect_native_desktop = None
+
+_MODULE_AVAILABILITY = {}
+
+
+def _import_optional(module_name, names):
+    """Import an optional module in isolation so one missing module never disables others."""
+    try:
+        module = importlib.import_module(module_name)
+        values = tuple(getattr(module, name) for name in names)
+        _MODULE_AVAILABILITY[module_name] = {'available': True, 'error': None}
+        return values
+    except Exception as error:
+        _MODULE_AVAILABILITY[module_name] = {'available': False, 'error': type(error).__name__}
+        return (None,) * len(names)
+
+
+Win32ControlInfo, QueryCache, SafeQueryExecutor, FocusToken = _import_optional(
+    'winlator_safe_query', ('Win32ControlInfo', 'QueryCache', 'SafeQueryExecutor', 'FocusToken')
+)
+CrossProcessReader, = _import_optional('win32_xproc', ('CrossProcessReader',))
+read_listview_focus, format_listview_speech = _import_optional(
+    'win32_listview', ('read_listview_focus', 'format_listview_speech')
+)
+read_treeview_focus, format_treeview_speech = _import_optional(
+    'win32_treeview', ('read_treeview_focus', 'format_treeview_speech')
+)
+classify_control_family, read_common_control, format_common_control_speech = _import_optional(
+    'win32_common_controls', ('classify_control_family', 'read_common_control', 'format_common_control_speech')
+)
+enrich_control_info, = _import_optional('win32_labels', ('enrich_control_info',))
+read_active_menu, format_menu_speech, navigate_menu = _import_optional(
+    'win32_menu', ('read_active_menu', 'format_menu_speech', 'navigate_menu')
+)
+read_dialog_snapshot, format_dialog_speech, WizardPageTracker = _import_optional(
+    'win32_dialogs', ('read_dialog_snapshot', 'format_dialog_speech', 'WizardPageTracker')
+)
+ObjectBrowser, activate_browsed_object = _import_optional(
+    'nvda_object_browser', ('ObjectBrowser', 'activate_browsed_object')
+)
+execute_navigator_action, NAV_AND_READING_ACTIONS = _import_optional(
+    'nvda_navigator', ('execute_navigator_action', 'NAV_AND_READING_ACTIONS')
+)
+WinlatorNativeOverlay, should_apply_overlay, UIAConfigGuard, BrowseModeNavigator = _import_optional(
+    'nvda_native_overlay', ('WinlatorNativeOverlay', 'should_apply_overlay', 'UIAConfigGuard', 'BrowseModeNavigator')
+)
+FocusSyncCoordinator, SpeechCoordinator = _import_optional(
+    'nvda_focus_speech', ('FocusSyncCoordinator', 'SpeechCoordinator')
+)
+StartMenuController, DesktopController, detect_native_start_menu, detect_native_desktop = _import_optional(
+    'winlator_shell', ('StartMenuController', 'DesktopController', 'detect_native_start_menu', 'detect_native_desktop')
+)
 import threading
 import traceback
 import api
@@ -776,14 +800,14 @@ def native_focus_text(edit_action=None):
     root = USER32.GetAncestor(info.focus, 2)
     root_kind = ctypes.create_unicode_buffer(256)
     USER32.GetClassNameW(root, root_kind, len(root_kind))
-    if root_kind.value == 'WFM-MainWnd' and kind in ('syslistview32', 'systreeview32', 'wfm-mainwnd'):
+    if root_kind.value == 'WFM-MainWnd' and kind in ('syslistview32', 'systreeview32', 'listview', 'treeview', 'wfm-mainwnd'):
         marker = USER32.GetDlgItem(root, 0x7e02)
         value = ctypes.create_unicode_buffer(1025)
         if marker:
             USER32.GetWindowTextW(marker, value, len(value))
         if value.value not in ('WFM-NVDA-2', 'WFM-NVDA-3'):
             return 'Trình quản lý tệp chưa có bản sửa bàn phím. Hãy đóng rồi mở lại môi trường sau khi cập nhật APK.'
-        label = USER32.GetDlgItem(root, 0x7e03 if kind == 'systreeview32' else 0x7e01)
+        label = USER32.GetDlgItem(root, 0x7e03 if kind in ('systreeview32', 'treeview') else 0x7e01)
         USER32.GetWindowTextW(label, value, len(value))
         return value.value or 'Danh sách tệp đang cập nhật.'
     style = USER32.GetWindowLongW(info.focus, -16)
@@ -1293,16 +1317,66 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._faultFile.close()
             self._faultFile = None
 
+    def _target_identity(self, obj=None, hwnd=0):
+        proc_name = ''
+        win_cls = ''
+        if obj is not None:
+            app_mod = getattr(obj, 'appModule', None)
+            proc_name = str(getattr(app_mod, 'appName', '') or '')
+            win_cls = str(getattr(obj, 'windowClassName', '') or '')
+            if not hwnd:
+                hwnd = int(getattr(obj, 'windowHandle', 0) or 0)
+        if hwnd and not win_cls:
+            try:
+                buf = ctypes.create_unicode_buffer(256)
+                USER32.GetClassNameW(hwnd, buf, len(buf))
+                win_cls = buf.value or ''
+            except Exception:
+                pass
+        if hwnd and not proc_name:
+            try:
+                pid = wintypes.DWORD()
+                USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value:
+                    proc_name = f'pid:{pid.value}'
+            except Exception:
+                pass
+        return (proc_name, win_cls)
+
     def chooseNVDAObjectOverlayClasses(self, obj, clsList):
         try:
+            guard = getattr(self, '_uiaGuard', None)
+            is_uia = 'UIA' in type(obj).__name__ or any('UIA' in getattr(c, '__name__', '') for c in clsList)
+            if guard is not None and is_uia:
+                id_fn = getattr(self, '_target_identity', None)
+                proc_name, win_cls = id_fn(obj) if id_fn is not None else ('', '')
+                if not guard.allow_uia(proc_name, win_cls):
+                    clsList[:] = [c for c in clsList if 'UIA' not in getattr(c, '__name__', '')]
+                    if WinlatorNativeControl not in clsList:
+                        clsList.insert(0, WinlatorNativeControl)
+                    self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
+                    return
             # ContentGenericClient declares a literal UNKNOWN role, even when the initial
             # IAccessible object's Window fallback already reports a native button role.
             unknown = obj.role == controlTypes.Role.UNKNOWN or any(cls.__dict__.get('role') == controlTypes.Role.UNKNOWN for cls in clsList)
             if unknown and getattr(obj, 'IAccessibleChildID', 0) == 0:
-                role = native_role(obj.windowHandle)
+                hwnd = getattr(obj, 'windowHandle', 0)
+                sq = getattr(self, '_safeQuery', None)
+                if sq is not None:
+                    qres = sq.execute(native_role, hwnd)
+                    if qres.timed_out:
+                        if guard is not None and is_uia:
+                            id_fn = getattr(self, '_target_identity', None)
+                            proc_name, win_cls = id_fn(obj, hwnd) if id_fn is not None else ('', '')
+                            guard.record_failure(proc_name, win_cls, reason=qres.status)
+                        role = None
+                    else:
+                        role = qres.value if qres.ok else None
+                else:
+                    role = native_role(hwnd)
                 if role:
                     clsList.insert(0, WinlatorNativeControl)
-                    self._trace('role.repair', 'api=' + type(obj).__name__ + '; hwnd=' + str(int(obj.windowHandle or 0)) + '; role=' + role + '; replacing=' + ','.join(cls.__name__ for cls in clsList[1:]))
+                    self._trace('role.repair', 'api=' + type(obj).__name__ + '; hwnd=' + str(int(hwnd or 0)) + '; role=' + role + '; replacing=' + ','.join(cls.__name__ for cls in clsList[1:]))
         except Exception as error:
             self._trace('role.error', type(error).__name__)
 
@@ -1384,17 +1458,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         except Exception:
             self._diagnosticProtected = None
         fs = getattr(self, '_focusSync', None)
-        if fs is not None:
+        sc = getattr(self, '_speechCoord', None)
+        if fs is not None or sc is not None:
             try:
                 fg = USER32.GetForegroundWindow()
                 fg_pid = wintypes.DWORD()
                 if fg:
                     USER32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))
-                fs.record_gain_focus(
-                    int(fg or 0),
-                    int(getattr(obj, 'windowHandle', 0) or 0),
-                    int(fg_pid.value or 0),
-                )
+                foc_hwnd = int(getattr(obj, 'windowHandle', 0) or 0)
+                if fs is not None:
+                    fs.record_gain_focus(int(fg or 0), foc_hwnd, int(fg_pid.value or 0))
+                if sc is not None:
+                    sc.set_active_context(foc_hwnd, int(fg_pid.value or 0))
             except Exception:
                 pass
         self._trace_context('NVDA gainFocus', obj)
@@ -1496,13 +1571,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 raise
             return False
 
-    def _sync_focus(self):
+    def _sync_focus(self, force=False):
         try:
+            fs = getattr(self, '_focusSync', None)
+            root, pid, focus_hwnd = native_focus_identity()
+            if fs is not None and not force:
+                fs.observe_win32_state(root, focus_hwnd, pid)
+                if not fs.needs_sync(root, focus_hwnd, current_foreground_hwnd=root):
+                    return False
             current = api.getDesktopObject().objectWithFocus()
             if current and current != api.getFocusObject():
                 eventHandler.executeEvent('gainFocus', current)
+                if fs is not None:
+                    fs.record_proactive_sync(root, focus_hwnd, pid)
+                return True
         except Exception:
             pass
+        return False
 
     def _focus(self, edit_action=None):
         try:
@@ -1897,7 +1982,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 else:
                     self._unchangedFocus = None; self._unchangedCount = 0
                     if text:
-                        self._announce_feedback(text)
+                        sc = getattr(self, '_speechCoord', None)
+                        should_speak = True
+                        if sc is not None:
+                            _root, _pid, _focus = native_focus_identity()
+                            should_speak = sc.should_speak_supplement(
+                                text,
+                                int(_focus or 0),
+                                natural_start,
+                                owner_pid=int(_pid or 0),
+                                current_focus_hwnd=int(_focus or 0),
+                                current_pid=int(_pid or 0),
+                            )
+                        if should_speak:
+                            self._announce_feedback(text)
+                        else:
+                            self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=speech-coordinator')
                     else:
                         self._bridgeSpeech += 1
                         try: self._focus(edit_action)
@@ -1916,13 +2016,28 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
             # Let normal NVDA speech finish. Fill in missing Wine focus/selection events only.
             text = native_focus_text()
+            sc = getattr(self, '_speechCoord', None)
             if direct and text:
                 if effect == 'boundary':
                     prefix = 'Đã ở đầu danh sách. ' if request['action'] in ('up', 'home', 'page_up') else 'Không có mục tiếp theo theo hướng này. '
                     text = prefix + text
                 speech.cancelSpeech(); ui.message(text)
-            elif text and (self._lastSpeech <= started or text.split('.')[0] not in self._speechText):
-                speech.cancelSpeech(); ui.message(text)
+            elif text:
+                should_speak = True
+                if sc is not None:
+                    _root, _pid, _focus = native_focus_identity()
+                    should_speak = sc.should_speak_supplement(
+                        text,
+                        int(_focus or 0),
+                        started,
+                        owner_pid=int(_pid or 0),
+                        current_focus_hwnd=int(_focus or 0),
+                        current_pid=int(_pid or 0),
+                    )
+                elif not (self._lastSpeech <= started or text.split('.')[0] not in self._speechText):
+                    should_speak = False
+                if should_speak:
+                    speech.cancelSpeech(); ui.message(text)
             elif self._lastSpeech <= started:
                 self._focus()
             self._trace('feedback.observed', 'trigger=' + request['id'] + '; source=native-focus; elapsedMs='
@@ -2154,8 +2269,30 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                             fg_obj = api.getForegroundObject()
                         except Exception:
                             fg_obj = None
-                        res = ob.browse(int(root), int(pid_val.value or 0), provider_root=fg_obj)
-                        if not res.items:
+                        guard = getattr(self, '_uiaGuard', None)
+                        sq = getattr(self, '_safeQuery', None)
+                        id_fn = getattr(self, '_target_identity', None)
+                        proc_name, win_cls = id_fn(fg_obj, hwnd=int(root)) if id_fn is not None else ('', '')
+                        allow_provider = True if guard is None else guard.allow_uia(proc_name, win_cls)
+                        provider_arg = fg_obj if allow_provider else None
+                        if not allow_provider:
+                            self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
+                        if sq is not None:
+                            qres = sq.execute(ob.browse, int(root), int(pid_val.value or 0), provider_root=provider_arg)
+                            if qres.timed_out:
+                                if guard is not None:
+                                    guard.record_failure(proc_name, win_cls, reason=qres.status)
+                                self._trace('accessibility.query.timeout', f'process={proc_name}; class={win_cls}; status={qres.status}')
+                                res = None
+                            elif qres.ok:
+                                if guard is not None and provider_arg is not None:
+                                    guard.record_success(proc_name, win_cls)
+                                res = qres.value
+                            else:
+                                res = None
+                        else:
+                            res = ob.browse(int(root), int(pid_val.value or 0), provider_root=provider_arg)
+                        if res is None or not res.items:
                             self._control_message('Chưa lấy được thành phần trợ năng trong cửa sổ này.')
                             return 'unavailable'
                         self._objectRoot = (int(root), int(pid_val.value or 0))
@@ -2185,7 +2322,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not root:
             self._control_message('Chưa có cửa sổ hiện tại.'); return 'unavailable'
         if self._objectRoot != identity or action == 'inspect_controls':
-            inventory = native_inventory(root)
+            sq = getattr(self, '_safeQuery', None)
+            guard = getattr(self, '_uiaGuard', None)
+            if sq is not None:
+                inv_res = sq.execute(native_inventory, root)
+                inventory = inv_res.value if inv_res.ok and inv_res.value is not None else {'controls': []}
+            else:
+                inventory = native_inventory(root)
             self._trace('accessibility.inventory', json.dumps(inventory, ensure_ascii=False))
             self._objects = [dict(native=row, label=recover_legacy_text(row['text']) or getattr(controlTypes.Role, row['role'], controlTypes.Role.UNKNOWN).displayString)
                              for row in inventory['controls'] if row['visible'] and row['role'] != 'UNKNOWN']
@@ -2198,7 +2341,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     if provider_hwnd and USER32.GetAncestor(provider_hwnd, 2) != root:
                         self._trace('accessibility.provider.stale', 'Provider belongs to another window; ignoring its children')
                         foreground = None
-                    children = foreground.children if foreground else []
+                    id_fn = getattr(self, '_target_identity', None)
+                    proc_name, win_cls = id_fn(foreground, hwnd=int(root)) if id_fn is not None else ('', '')
+                    if guard is not None and not guard.allow_uia(proc_name, win_cls):
+                        self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
+                        children = []
+                    elif foreground and sq is not None:
+                        qres = sq.execute(lambda fg: list(fg.children[:64]), foreground)
+                        if qres.timed_out:
+                            if guard is not None:
+                                guard.record_failure(proc_name, win_cls, reason=qres.status)
+                            self._trace('accessibility.query.timeout', f'process={proc_name}; class={win_cls}; status={qres.status}')
+                            children = []
+                        elif qres.ok and qres.value is not None:
+                            if guard is not None:
+                                guard.record_success(proc_name, win_cls)
+                            children = qres.value
+                        else:
+                            children = []
+                    else:
+                        children = foreground.children if foreground else []
                     native_handles = {entry['native']['hwnd'] for entry in self._objects}
                     for obj in children[:64]:
                         if len(self._objects) >= 96 or time.monotonic()-started > .2:
@@ -2291,10 +2453,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             parts = action.split('_')
             direction = 'previous' if parts[-1] in ('prev', 'previous') else 'next'
             elem = 'form_field' if len(parts) > 1 and parts[1] == 'form' else (parts[1] if len(parts) > 1 else 'heading')
-            res = self._browseNav.navigate(elem, direction=direction)
-            if res.get('speech'):
-                self._control_message(res['speech'])
-            self._reply(request, bool(res.get('ok')), res.get('effect', 'ok' if res.get('ok') else 'unavailable'))
+            try:
+                focus_obj = api.getFocusObject()
+            except Exception:
+                focus_obj = None
+            res = self._browseNav.navigate(focus_obj, elem, direction=direction)
+            msg = getattr(res, 'message', '')
+            if msg:
+                self._control_message(msg)
+            ok = bool(res.ok)
+            effect = getattr(res, 'effect', None) or ('ok' if ok else 'unavailable')
+            self._reply(request, ok, effect)
             return
         if action in ('inspect_controls', 'object_next', 'object_previous', 'object_activate'):
             effect = self._browse_objects(action)

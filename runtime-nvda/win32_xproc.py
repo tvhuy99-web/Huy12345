@@ -16,6 +16,7 @@ Provides:
 """
 from __future__ import annotations
 
+from collections import deque
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -24,6 +25,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 from typing import Any, Callable, ClassVar
 
 
@@ -48,6 +51,9 @@ PAGE_READWRITE = 0x04
 
 # Maximum remote allocation size (64 KB)
 MAX_REMOTE_ALLOC_SIZE = 65536
+
+# Maximum number of leaked allocation records retained on timeout
+MAX_LEAKED_ALLOCATIONS = 256
 
 # Machine architecture constants (winnt.h)
 IMAGE_FILE_MACHINE_UNKNOWN = 0x0000
@@ -406,7 +412,68 @@ class RemoteMemoryGuard:
       process while it may still be using the buffer.
     """
 
-    leaked_on_timeout: ClassVar[list[LeakedAllocation]] = []
+    leaked_on_timeout: ClassVar[deque[LeakedAllocation]] = deque(
+        maxlen=MAX_LEAKED_ALLOCATIONS
+    )
+    _stats_lock: ClassVar[threading.Lock] = threading.Lock()
+    _pid_stats: ClassVar[dict[int, dict[str, int]]] = {}
+    tripped_pids: ClassVar[set[int]] = set()
+
+    @classmethod
+    def _record_timeout_leak(cls, pid: int, address: int, size: int) -> None:
+        with cls._stats_lock:
+            cls.leaked_on_timeout.append(
+                LeakedAllocation(pid=pid, address=address, size=size)
+            )
+            entry = cls._pid_stats.setdefault(
+                pid, {"timeout_count": 0, "leaked_count": 0, "leaked_bytes": 0}
+            )
+            entry["timeout_count"] += 1
+            entry["leaked_count"] += 1
+            entry["leaked_bytes"] += size
+
+    @classmethod
+    def mark_pid_tripped(cls, pid: int) -> None:
+        with cls._stats_lock:
+            cls.tripped_pids.add(pid)
+
+    @classmethod
+    def clear_pid_tripped(cls, pid: int | None = None) -> None:
+        with cls._stats_lock:
+            if pid is None:
+                cls.tripped_pids.clear()
+            else:
+                cls.tripped_pids.discard(pid)
+
+    @classmethod
+    def stats(cls, pid: int | None = None) -> dict[str, Any]:
+        with cls._stats_lock:
+            if pid is not None:
+                entry = cls._pid_stats.get(
+                    pid, {"timeout_count": 0, "leaked_count": 0, "leaked_bytes": 0}
+                )
+                return {
+                    "pid": pid,
+                    "timeout_count": entry["timeout_count"],
+                    "leaked_count": entry["leaked_count"],
+                    "leaked_bytes": entry["leaked_bytes"],
+                    "tripped": pid in cls.tripped_pids,
+                }
+            return {
+                "timeout_count": sum(s["timeout_count"] for s in cls._pid_stats.values()),
+                "leaked_count": sum(s["leaked_count"] for s in cls._pid_stats.values()),
+                "leaked_bytes": sum(s["leaked_bytes"] for s in cls._pid_stats.values()),
+                "retained_leaks": len(cls.leaked_on_timeout),
+                "tripped_pids": sorted(cls.tripped_pids),
+                "by_pid": {p: dict(s) for p, s in cls._pid_stats.items()},
+            }
+
+    @classmethod
+    def clear_stats(cls) -> None:
+        with cls._stats_lock:
+            cls.leaked_on_timeout.clear()
+            cls._pid_stats.clear()
+            cls.tripped_pids.clear()
 
     def __init__(
         self,
@@ -459,12 +526,10 @@ class RemoteMemoryGuard:
         try:
             if self.address and self.h_process:
                 if self.timed_out:
-                    self.__class__.leaked_on_timeout.append(
-                        LeakedAllocation(
-                            pid=self.pid,
-                            address=self.address,
-                            size=self.size,
-                        )
+                    self.__class__._record_timeout_leak(
+                        self.pid,
+                        self.address,
+                        self.size,
                     )
                 else:
                     k32.VirtualFreeEx(self.h_process, self.address, 0, MEM_RELEASE)
@@ -531,6 +596,16 @@ def _decode_utf16_z(raw: bytes) -> str:
     return text if nul == -1 else text[:nul]
 
 
+@dataclass
+class _CircuitState:
+    consecutive_timeouts: int = 0
+    open_until: float = 0.0
+    timeout_count: int = 0
+    leaked_count: int = 0
+    leaked_bytes: int = 0
+    trip_count: int = 0
+
+
 class CrossProcessReader:
     """Reads Win32 common-control data safely across 32-bit and 64-bit processes."""
 
@@ -540,10 +615,17 @@ class CrossProcessReader:
         api: Win32API | None = None,
         helper_dir: Path | str | None = None,
         timeout_ms: int = 2000,
+        max_consecutive_timeouts: int = 3,
+        cooldown_seconds: float = 5.0,
+        clock_fn: Callable[[], float] | None = None,
         subprocess_runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
         current_arch_fn: Callable[[], str] | None = None,
         target_arch_fn: Callable[[int], str] | None = None,
     ) -> None:
+        if max_consecutive_timeouts < 1:
+            raise ValueError("max_consecutive_timeouts must be >= 1")
+        if cooldown_seconds < 0.0:
+            raise ValueError("cooldown_seconds must be >= 0.0")
         self._api = api or _DEFAULT_API
         if helper_dir:
             self.helper_dir = Path(helper_dir)
@@ -551,11 +633,99 @@ class CrossProcessReader:
             shim_dir = Path(r"C:\winlator-nvda\shim")
             self.helper_dir = shim_dir if (os.name == "nt" and shim_dir.is_dir()) else Path(__file__).resolve().parent
         self.timeout_ms = timeout_ms
+        self.max_consecutive_timeouts = max_consecutive_timeouts
+        self.cooldown_seconds = cooldown_seconds
+        self._clock_fn = clock_fn or time.monotonic
+        self._circuit_lock = threading.Lock()
+        self._circuits: dict[int, _CircuitState] = {}
         self._run_subprocess = subprocess_runner or subprocess.run
         self._current_arch_fn = current_arch_fn or detect_current_arch
         self._target_arch_fn = target_arch_fn or (
             lambda pid: detect_process_arch(pid, api=self._api)
         )
+
+    def _ensure_circuit_closed(self, pid: int) -> None:
+        with self._circuit_lock:
+            state = self._circuits.get(pid)
+            if state is None or state.open_until <= 0.0:
+                return
+            now = self._clock_fn()
+            if now < state.open_until:
+                remaining = state.open_until - now
+                raise TimeoutError(
+                    f"Circuit breaker open for pid={pid} ({remaining:.2f}s remaining)"
+                )
+            # Cooldown expired: allow a half-open probe
+            state.open_until = 0.0
+            RemoteMemoryGuard.clear_pid_tripped(pid)
+
+    def _record_timeout(self, pid: int, *, leaked_bytes: int = 0) -> None:
+        with self._circuit_lock:
+            state = self._circuits.setdefault(pid, _CircuitState())
+            state.consecutive_timeouts += 1
+            state.timeout_count += 1
+            if leaked_bytes > 0:
+                state.leaked_count += 1
+                state.leaked_bytes += leaked_bytes
+            if state.consecutive_timeouts >= self.max_consecutive_timeouts:
+                state.open_until = self._clock_fn() + self.cooldown_seconds
+                state.trip_count += 1
+                RemoteMemoryGuard.mark_pid_tripped(pid)
+
+    def _record_success(self, pid: int) -> None:
+        with self._circuit_lock:
+            state = self._circuits.get(pid)
+            if state is not None:
+                state.consecutive_timeouts = 0
+                state.open_until = 0.0
+                RemoteMemoryGuard.clear_pid_tripped(pid)
+
+    def reset_circuit_breaker(self, pid: int | None = None) -> None:
+        """Reset circuit breaker state for a specific pid or all pids."""
+        with self._circuit_lock:
+            if pid is None:
+                for p, state in self._circuits.items():
+                    state.consecutive_timeouts = 0
+                    state.open_until = 0.0
+                    RemoteMemoryGuard.clear_pid_tripped(p)
+            else:
+                state = self._circuits.get(pid)
+                if state is not None:
+                    state.consecutive_timeouts = 0
+                    state.open_until = 0.0
+                RemoteMemoryGuard.clear_pid_tripped(pid)
+
+    def stats(self) -> dict[str, Any]:
+        """Return per-pid and aggregate timeout, leak, and circuit breaker stats."""
+        now = self._clock_fn()
+        with self._circuit_lock:
+            tripped_pids: list[int] = []
+            by_pid: dict[int, dict[str, Any]] = {}
+            total_timeouts = 0
+            total_leaked_count = 0
+            total_leaked_bytes = 0
+            for p, state in self._circuits.items():
+                is_open = state.open_until > 0.0 and now < state.open_until
+                if is_open:
+                    tripped_pids.append(p)
+                total_timeouts += state.timeout_count
+                total_leaked_count += state.leaked_count
+                total_leaked_bytes += state.leaked_bytes
+                by_pid[p] = {
+                    "timeout_count": state.timeout_count,
+                    "leaked_count": state.leaked_count,
+                    "leaked_bytes": state.leaked_bytes,
+                    "consecutive_timeouts": state.consecutive_timeouts,
+                    "circuit_open": is_open,
+                    "trip_count": state.trip_count,
+                }
+            return {
+                "timeout_count": total_timeouts,
+                "leaked_count": total_leaked_count,
+                "leaked_bytes": total_leaked_bytes,
+                "tripped_pids": sorted(tripped_pids),
+                "by_pid": by_pid,
+            }
 
     def get_window_pid(self, hwnd: int) -> int:
         pid = wintypes.DWORD(0)
@@ -588,7 +758,12 @@ class CrossProcessReader:
         else:
             kwargs["creationflags"] = CREATE_NO_WINDOW
 
-        proc = self._run_subprocess([str(helper)], **kwargs)
+        try:
+            proc = self._run_subprocess([str(helper)], **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(
+                f"Helper {helper.name} timed out after {kwargs['timeout']}s"
+            ) from exc
         if proc.returncode != 0:
             raise RuntimeError(
                 f"Helper {helper.name} failed (rc={proc.returncode}): {proc.stderr.strip()}"
@@ -624,93 +799,123 @@ class CrossProcessReader:
         self, hwnd: int, item: int, subitem: int = 0, max_chars: int = 512, pid: int | None = None
     ) -> str:
         target_pid = pid if pid is not None else self.get_window_pid(hwnd)
+        self._ensure_circuit_closed(target_pid)
         current_arch = self._current_arch_fn()
         target_arch = self._target_arch_fn(target_pid)
 
         if current_arch != target_arch:
-            resp = self._invoke_helper(
-                target_arch,
-                {
-                    "op": "listview_item_text",
-                    "hwnd": hwnd,
-                    "pid": target_pid,
-                    "item": item,
-                    "subitem": subitem,
-                    "max_chars": max_chars,
-                    "timeout_ms": self.timeout_ms,
-                },
-            )
+            try:
+                resp = self._invoke_helper(
+                    target_arch,
+                    {
+                        "op": "listview_item_text",
+                        "hwnd": hwnd,
+                        "pid": target_pid,
+                        "item": item,
+                        "subitem": subitem,
+                        "max_chars": max_chars,
+                        "timeout_ms": self.timeout_ms,
+                    },
+                )
+            except TimeoutError:
+                self._record_timeout(target_pid, leaked_bytes=0)
+                raise
+            self._record_success(target_pid)
             return str(resp.get("text", ""))
 
         struct_cls = LVITEMW_64 if current_arch == "x64" else LVITEMW_32
         struct_size = ctypes.sizeof(struct_cls)
         text_bytes = max_chars * 2
-        with RemoteMemoryGuard(target_pid, struct_size + text_bytes, api=self._api) as guard:
-            lv = struct_cls()
-            lv.mask = LVIF_TEXT
-            lv.iItem = item
-            lv.iSubItem = subitem
-            lv.pszText = guard.address + struct_size
-            lv.cchTextMax = max_chars
-            guard.write(bytes(lv), offset=0)
-            self._send_message_timeout(hwnd, LVM_GETITEMTEXTW, item, guard.address, guard)
-            raw_text = guard.read(text_bytes, offset=struct_size)
-            return _decode_utf16_z(raw_text)
+        alloc_size = struct_size + text_bytes
+        try:
+            with RemoteMemoryGuard(target_pid, alloc_size, api=self._api) as guard:
+                lv = struct_cls()
+                lv.mask = LVIF_TEXT
+                lv.iItem = item
+                lv.iSubItem = subitem
+                lv.pszText = guard.address + struct_size
+                lv.cchTextMax = max_chars
+                guard.write(bytes(lv), offset=0)
+                self._send_message_timeout(hwnd, LVM_GETITEMTEXTW, item, guard.address, guard)
+                raw_text = guard.read(text_bytes, offset=struct_size)
+                self._record_success(target_pid)
+                return _decode_utf16_z(raw_text)
+        except TimeoutError:
+            self._record_timeout(target_pid, leaked_bytes=alloc_size)
+            raise
 
     def read_treeview_item_text(
         self, hwnd: int, hitem: int, max_chars: int = 512, pid: int | None = None
     ) -> str:
         target_pid = pid if pid is not None else self.get_window_pid(hwnd)
+        self._ensure_circuit_closed(target_pid)
         current_arch = self._current_arch_fn()
         target_arch = self._target_arch_fn(target_pid)
 
         if current_arch != target_arch:
-            resp = self._invoke_helper(
-                target_arch,
-                {
-                    "op": "treeview_item_text",
-                    "hwnd": hwnd,
-                    "pid": target_pid,
-                    "hitem": hitem,
-                    "max_chars": max_chars,
-                    "timeout_ms": self.timeout_ms,
-                },
-            )
+            try:
+                resp = self._invoke_helper(
+                    target_arch,
+                    {
+                        "op": "treeview_item_text",
+                        "hwnd": hwnd,
+                        "pid": target_pid,
+                        "hitem": hitem,
+                        "max_chars": max_chars,
+                        "timeout_ms": self.timeout_ms,
+                    },
+                )
+            except TimeoutError:
+                self._record_timeout(target_pid, leaked_bytes=0)
+                raise
+            self._record_success(target_pid)
             return str(resp.get("text", ""))
 
         struct_cls = TVITEMW_64 if current_arch == "x64" else TVITEMW_32
         struct_size = ctypes.sizeof(struct_cls)
         text_bytes = max_chars * 2
-        with RemoteMemoryGuard(target_pid, struct_size + text_bytes, api=self._api) as guard:
-            tv = struct_cls()
-            tv.mask = TVIF_TEXT | TVIF_HANDLE
-            tv.hItem = hitem
-            tv.pszText = guard.address + struct_size
-            tv.cchTextMax = max_chars
-            guard.write(bytes(tv), offset=0)
-            self._send_message_timeout(hwnd, TVM_GETITEMW, 0, guard.address, guard)
-            raw_text = guard.read(text_bytes, offset=struct_size)
-            return _decode_utf16_z(raw_text)
+        alloc_size = struct_size + text_bytes
+        try:
+            with RemoteMemoryGuard(target_pid, alloc_size, api=self._api) as guard:
+                tv = struct_cls()
+                tv.mask = TVIF_TEXT | TVIF_HANDLE
+                tv.hItem = hitem
+                tv.pszText = guard.address + struct_size
+                tv.cchTextMax = max_chars
+                guard.write(bytes(tv), offset=0)
+                self._send_message_timeout(hwnd, TVM_GETITEMW, 0, guard.address, guard)
+                raw_text = guard.read(text_bytes, offset=struct_size)
+                self._record_success(target_pid)
+                return _decode_utf16_z(raw_text)
+        except TimeoutError:
+            self._record_timeout(target_pid, leaked_bytes=alloc_size)
+            raise
 
     def read_treeview_item_info(
         self, hwnd: int, hitem: int, max_chars: int = 512, pid: int | None = None
     ) -> dict[str, Any]:
         target_pid = pid if pid is not None else self.get_window_pid(hwnd)
+        self._ensure_circuit_closed(target_pid)
         current_arch = self._current_arch_fn()
         target_arch = self._target_arch_fn(target_pid)
 
         if current_arch != target_arch:
-            resp = self._invoke_helper(
-                target_arch,
-                {
-                    "op": "treeview_item_info",
-                    "hwnd": hwnd,
-                    "pid": target_pid,
-                    "hitem": hitem,
-                    "max_chars": max_chars,
-                    "timeout_ms": self.timeout_ms,
-                },
-            )
+            try:
+                resp = self._invoke_helper(
+                    target_arch,
+                    {
+                        "op": "treeview_item_info",
+                        "hwnd": hwnd,
+                        "pid": target_pid,
+                        "hitem": hitem,
+                        "max_chars": max_chars,
+                        "timeout_ms": self.timeout_ms,
+                    },
+                )
+            except TimeoutError:
+                self._record_timeout(target_pid, leaked_bytes=0)
+                raise
+            self._record_success(target_pid)
             return {
                 "text": str(resp.get("text", "")),
                 "state": int(resp.get("state", 0)),
@@ -720,122 +925,164 @@ class CrossProcessReader:
         struct_cls = TVITEMW_64 if current_arch == "x64" else TVITEMW_32
         struct_size = ctypes.sizeof(struct_cls)
         text_bytes = max_chars * 2
-        with RemoteMemoryGuard(target_pid, struct_size + text_bytes, api=self._api) as guard:
-            tv = struct_cls()
-            tv.mask = TVIF_TEXT | TVIF_STATE | TVIF_CHILDREN | TVIF_HANDLE
-            tv.hItem = hitem
-            tv.stateMask = 0xFFFF
-            tv.pszText = guard.address + struct_size
-            tv.cchTextMax = max_chars
-            guard.write(bytes(tv), offset=0)
-            self._send_message_timeout(hwnd, TVM_GETITEMW, 0, guard.address, guard)
-            raw_tv = guard.read(struct_size, offset=0)
-            out_tv = struct_cls.from_buffer_copy(raw_tv)
-            raw_text = guard.read(text_bytes, offset=struct_size)
-            return {
-                "text": _decode_utf16_z(raw_text),
-                "state": int(out_tv.state),
-                "children": int(out_tv.cChildren),
-            }
+        alloc_size = struct_size + text_bytes
+        try:
+            with RemoteMemoryGuard(target_pid, alloc_size, api=self._api) as guard:
+                tv = struct_cls()
+                tv.mask = TVIF_TEXT | TVIF_STATE | TVIF_CHILDREN | TVIF_HANDLE
+                tv.hItem = hitem
+                tv.stateMask = 0xFFFF
+                tv.pszText = guard.address + struct_size
+                tv.cchTextMax = max_chars
+                guard.write(bytes(tv), offset=0)
+                self._send_message_timeout(hwnd, TVM_GETITEMW, 0, guard.address, guard)
+                raw_tv = guard.read(struct_size, offset=0)
+                out_tv = struct_cls.from_buffer_copy(raw_tv)
+                raw_text = guard.read(text_bytes, offset=struct_size)
+                self._record_success(target_pid)
+                return {
+                    "text": _decode_utf16_z(raw_text),
+                    "state": int(out_tv.state),
+                    "children": int(out_tv.cChildren),
+                }
+        except TimeoutError:
+            self._record_timeout(target_pid, leaked_bytes=alloc_size)
+            raise
 
     def read_tabcontrol_item_text(
         self, hwnd: int, index: int, max_chars: int = 512, pid: int | None = None
     ) -> str:
         target_pid = pid if pid is not None else self.get_window_pid(hwnd)
+        self._ensure_circuit_closed(target_pid)
         current_arch = self._current_arch_fn()
         target_arch = self._target_arch_fn(target_pid)
 
         if current_arch != target_arch:
-            resp = self._invoke_helper(
-                target_arch,
-                {
-                    "op": "tabcontrol_item_text",
-                    "hwnd": hwnd,
-                    "pid": target_pid,
-                    "index": index,
-                    "max_chars": max_chars,
-                    "timeout_ms": self.timeout_ms,
-                },
-            )
+            try:
+                resp = self._invoke_helper(
+                    target_arch,
+                    {
+                        "op": "tabcontrol_item_text",
+                        "hwnd": hwnd,
+                        "pid": target_pid,
+                        "index": index,
+                        "max_chars": max_chars,
+                        "timeout_ms": self.timeout_ms,
+                    },
+                )
+            except TimeoutError:
+                self._record_timeout(target_pid, leaked_bytes=0)
+                raise
+            self._record_success(target_pid)
             return str(resp.get("text", ""))
 
         struct_cls = TCITEMW_64 if current_arch == "x64" else TCITEMW_32
         struct_size = ctypes.sizeof(struct_cls)
         text_bytes = max_chars * 2
-        with RemoteMemoryGuard(target_pid, struct_size + text_bytes, api=self._api) as guard:
-            tc = struct_cls()
-            tc.mask = TCIF_TEXT
-            tc.pszText = guard.address + struct_size
-            tc.cchTextMax = max_chars
-            guard.write(bytes(tc), offset=0)
-            self._send_message_timeout(hwnd, TCM_GETITEMW, index, guard.address, guard)
-            raw_text = guard.read(text_bytes, offset=struct_size)
-            return _decode_utf16_z(raw_text)
+        alloc_size = struct_size + text_bytes
+        try:
+            with RemoteMemoryGuard(target_pid, alloc_size, api=self._api) as guard:
+                tc = struct_cls()
+                tc.mask = TCIF_TEXT
+                tc.pszText = guard.address + struct_size
+                tc.cchTextMax = max_chars
+                guard.write(bytes(tc), offset=0)
+                self._send_message_timeout(hwnd, TCM_GETITEMW, index, guard.address, guard)
+                raw_text = guard.read(text_bytes, offset=struct_size)
+                self._record_success(target_pid)
+                return _decode_utf16_z(raw_text)
+        except TimeoutError:
+            self._record_timeout(target_pid, leaked_bytes=alloc_size)
+            raise
 
     def read_header_item_text(
         self, hwnd: int, index: int, max_chars: int = 512, pid: int | None = None
     ) -> str:
         target_pid = pid if pid is not None else self.get_window_pid(hwnd)
+        self._ensure_circuit_closed(target_pid)
         current_arch = self._current_arch_fn()
         target_arch = self._target_arch_fn(target_pid)
 
         if current_arch != target_arch:
-            resp = self._invoke_helper(
-                target_arch,
-                {
-                    "op": "header_item_text",
-                    "hwnd": hwnd,
-                    "pid": target_pid,
-                    "index": index,
-                    "max_chars": max_chars,
-                    "timeout_ms": self.timeout_ms,
-                },
-            )
+            try:
+                resp = self._invoke_helper(
+                    target_arch,
+                    {
+                        "op": "header_item_text",
+                        "hwnd": hwnd,
+                        "pid": target_pid,
+                        "index": index,
+                        "max_chars": max_chars,
+                        "timeout_ms": self.timeout_ms,
+                    },
+                )
+            except TimeoutError:
+                self._record_timeout(target_pid, leaked_bytes=0)
+                raise
+            self._record_success(target_pid)
             return str(resp.get("text", ""))
 
         struct_cls = HDITEMW_64 if current_arch == "x64" else HDITEMW_32
         struct_size = ctypes.sizeof(struct_cls)
         text_bytes = max_chars * 2
-        with RemoteMemoryGuard(target_pid, struct_size + text_bytes, api=self._api) as guard:
-            hd = struct_cls()
-            hd.mask = HDI_TEXT
-            hd.pszText = guard.address + struct_size
-            hd.cchTextMax = max_chars
-            guard.write(bytes(hd), offset=0)
-            self._send_message_timeout(hwnd, HDM_GETITEMW, index, guard.address, guard)
-            raw_text = guard.read(text_bytes, offset=struct_size)
-            return _decode_utf16_z(raw_text)
+        alloc_size = struct_size + text_bytes
+        try:
+            with RemoteMemoryGuard(target_pid, alloc_size, api=self._api) as guard:
+                hd = struct_cls()
+                hd.mask = HDI_TEXT
+                hd.pszText = guard.address + struct_size
+                hd.cchTextMax = max_chars
+                guard.write(bytes(hd), offset=0)
+                self._send_message_timeout(hwnd, HDM_GETITEMW, index, guard.address, guard)
+                raw_text = guard.read(text_bytes, offset=struct_size)
+                self._record_success(target_pid)
+                return _decode_utf16_z(raw_text)
+        except TimeoutError:
+            self._record_timeout(target_pid, leaked_bytes=alloc_size)
+            raise
 
     def read_toolbar_button_text(
         self, hwnd: int, index: int, max_chars: int = 512, pid: int | None = None
     ) -> str:
         target_pid = pid if pid is not None else self.get_window_pid(hwnd)
+        self._ensure_circuit_closed(target_pid)
         current_arch = self._current_arch_fn()
         target_arch = self._target_arch_fn(target_pid)
 
         if current_arch != target_arch:
-            resp = self._invoke_helper(
-                target_arch,
-                {
-                    "op": "toolbar_button_text",
-                    "hwnd": hwnd,
-                    "pid": target_pid,
-                    "index": index,
-                    "max_chars": max_chars,
-                    "timeout_ms": self.timeout_ms,
-                },
-            )
+            try:
+                resp = self._invoke_helper(
+                    target_arch,
+                    {
+                        "op": "toolbar_button_text",
+                        "hwnd": hwnd,
+                        "pid": target_pid,
+                        "index": index,
+                        "max_chars": max_chars,
+                        "timeout_ms": self.timeout_ms,
+                    },
+                )
+            except TimeoutError:
+                self._record_timeout(target_pid, leaked_bytes=0)
+                raise
+            self._record_success(target_pid)
             return str(resp.get("text", ""))
 
         struct_cls = TBBUTTON_64 if current_arch == "x64" else TBBUTTON_32
         struct_size = ctypes.sizeof(struct_cls)
         text_bytes = max_chars * 2
-        with RemoteMemoryGuard(target_pid, struct_size + text_bytes, api=self._api) as guard:
-            self._send_message_timeout(hwnd, TB_GETBUTTON, index, guard.address, guard)
-            btn_raw = guard.read(struct_size, offset=0)
-            btn = struct_cls.from_buffer_copy(btn_raw)
-            self._send_message_timeout(
-                hwnd, TB_GETBUTTONTEXTW, btn.idCommand, guard.address + struct_size, guard
-            )
-            raw_text = guard.read(text_bytes, offset=struct_size)
-            return _decode_utf16_z(raw_text)
+        alloc_size = struct_size + text_bytes
+        try:
+            with RemoteMemoryGuard(target_pid, alloc_size, api=self._api) as guard:
+                self._send_message_timeout(hwnd, TB_GETBUTTON, index, guard.address, guard)
+                btn_raw = guard.read(struct_size, offset=0)
+                btn = struct_cls.from_buffer_copy(btn_raw)
+                self._send_message_timeout(
+                    hwnd, TB_GETBUTTONTEXTW, btn.idCommand, guard.address + struct_size, guard
+                )
+                raw_text = guard.read(text_bytes, offset=struct_size)
+                self._record_success(target_pid)
+                return _decode_utf16_z(raw_text)
+        except TimeoutError:
+            self._record_timeout(target_pid, leaked_bytes=alloc_size)
+            raise

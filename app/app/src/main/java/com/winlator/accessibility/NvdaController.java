@@ -79,7 +79,7 @@ public final class NvdaController implements AutoCloseable {
                 if(com.winlator.xserver.Keyboard.isModifier(key.id)||key.name().matches("KEY_F(?:[1-9]|1[0-2])"))
                     NvdaDiagnosticLog.record("keys.mapping","key="+key.name()+"; code="+Byte.toUnsignedInt(key.id)+"; symbol="+activity.getXServer().keyboard.getKeysyms(Byte.toUnsignedInt(key.id),1)[0]);
                 if(!activity.getXServer().injectVerifiedKeyPress(key))throw new IllegalStateException("No X keyboard target");}
-            public void release(com.winlator.xserver.XKeycode key) {activity.getXServer().injectKeyRelease(key);}
+            public void release(com.winlator.xserver.XKeycode key) {if(!activity.getXServer().keyboard.isPhysicalKeyPressed(key.id))activity.getXServer().injectKeyRelease(key);}
         });
         base = new File(activity.getContainer().getRootDir(),".wine/drive_c/winlator-nvda");
         state = new File(base,"config/winlator-status.json");
@@ -112,6 +112,7 @@ public final class NvdaController implements AutoCloseable {
     }
     public static boolean autoStart(SharedPreferences preferences) { return preferences.getBoolean(AUTO_START,true); }
     public void onWineReady() { if (autoStart(preferences)) start(); }
+    public void cancelKeys() { keySender.cancel(); }
     public void setActive(boolean active) {
         this.active=active;NvdaDiagnosticLog.record("runtime.active","active="+active);
         // Establish grace before the speech host invokes changed(), so resume cannot flash an error.
@@ -238,6 +239,9 @@ public final class NvdaController implements AutoCloseable {
         // Winlator Wine compatibility & DLL redirect shims (AppInit_DLLs)
         copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
         copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
+        // SAPI 5 COM bridge shims (x86 + x64; deployed to shim/ only without overwriting system32/sapi.dll)
+        copyAssetStatic(context, "nvda/winlator-sapi-x86.dll", new File(shimBase, "x86/winlator-sapi.dll"));
+        copyAssetStatic(context, "nvda/winlator-sapi-x64.dll", new File(shimBase, "x64/winlator-sapi.dll"));
         // Cross-process 32/64-bit Win32 control reader helpers
         copyAssetStatic(context, "nvda/winlator-xproc-x86.exe", new File(shimBase, "winlator-xproc-x86.exe"));
         copyAssetStatic(context, "nvda/winlator-xproc-x64.exe", new File(shimBase, "winlator-xproc-x64.exe"));

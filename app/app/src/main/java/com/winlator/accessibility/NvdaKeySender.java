@@ -28,10 +28,13 @@ public final class NvdaKeySender {
                 };
                 // Restore established dwell for applications polling input state.
                 handler.postDelayed(release,40);
-            }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);releaseOwned();busy=false;if(request==generation)failed.run();next();}
+            }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);release=null;releaseOwned();busy=false;if(request==generation)failed.run();next();}
         });next();return true;
     }
-    private void press(XKeycode key) {NvdaDiagnosticLog.record("keys.press", "key="+traceKey(key));if(!sink.pressed(key)) {owned.add(key);sink.press(key);}}
+    private void press(XKeycode key) {
+        NvdaDiagnosticLog.record("keys.press", "key="+traceKey(key));
+        if(!sink.pressed(key) && !owned.contains(key)) {owned.add(key);sink.press(key);}
+    }
     private void next() {if(!busy && !waiting.isEmpty()) {busy=true;waiting.remove().run();}}
     private boolean releaseOwned() {
         boolean success=true;
@@ -40,6 +43,8 @@ public final class NvdaKeySender {
         }catch(Exception e) {success=false;NvdaDiagnosticLog.error("keys.release.failed",e);}
         owned.clear();return success;
     }
+    public boolean isKeyOwned(XKeycode key) {return owned.contains(key);}
+    public int getOwnedKeyCount() {return owned.size();}
     private static String traceKey(XKeycode key) {
         switch(key) {
             case KEY_CTRL_L:case KEY_CTRL_R:return "control";

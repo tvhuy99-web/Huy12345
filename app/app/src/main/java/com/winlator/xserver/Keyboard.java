@@ -18,7 +18,45 @@ public class Keyboard {
     public final int[] keysyms = new int[KEYS_COUNT * KEYSYMS_PER_KEYCODE];
     private final Bitmask modifiersMask = new Bitmask();
     private final XKeycode[] keycodeMap = createKeycodeMap();
+    public static final long DUPLICATE_KEY_DOWN_THRESHOLD_MS = 8L;
+
+    public static final class KeyRepeatFilter {
+        private final long thresholdMs;
+        private final long[] lastKeyDownTimeMs;
+
+        public KeyRepeatFilter(int maxKeyCodes) {
+            this(maxKeyCodes, DUPLICATE_KEY_DOWN_THRESHOLD_MS);
+        }
+
+        public KeyRepeatFilter(int maxKeyCodes, long thresholdMs) {
+            this.thresholdMs = Math.max(0L, thresholdMs);
+            this.lastKeyDownTimeMs = new long[Math.max(1, maxKeyCodes)];
+            reset();
+        }
+
+        public void reset() {
+            java.util.Arrays.fill(lastKeyDownTimeMs, -1L);
+        }
+
+        public boolean shouldFilterKeyDown(int keyCode, int repeatCount, long eventTimeMs) {
+            if (keyCode < 0 || keyCode >= lastKeyDownTimeMs.length) return false;
+            if (repeatCount > 0) {
+                lastKeyDownTimeMs[keyCode] = eventTimeMs;
+                return false;
+            }
+            long prevTime = lastKeyDownTimeMs[keyCode];
+            if (prevTime >= 0 && eventTimeMs >= prevTime && (eventTimeMs - prevTime) <= thresholdMs) {
+                return true;
+            }
+            lastKeyDownTimeMs[keyCode] = eventTimeMs;
+            return false;
+        }
+    }
+
     private final ArraySet<Byte> pressedKeys = new ArraySet<>();
+    private final ArraySet<Byte> physicalPressedKeys = new ArraySet<>();
+    private final KeyRepeatFilter keyRepeatFilter = new KeyRepeatFilter(keycodeMap.length);
+    private boolean synthesizedPhysicalShift = false;
     private final ArrayList<OnKeyboardListener> onKeyboardListeners = new ArrayList<>();
     private final XServer xServer;
 
@@ -62,6 +100,42 @@ public class Keyboard {
     }
 
     public boolean isKeyPressed(byte keycode) { return pressedKeys.contains(keycode); }
+
+    public boolean isPhysicalKeyPressed(byte keycode) { return physicalPressedKeys.contains(keycode); }
+
+    public int releasePhysicalKeys() {
+        keyRepeatFilter.reset();
+        int released = 0;
+        if (xServer != null) {
+            try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.INPUT_DEVICE)) {
+                released = releasePhysicalKeysLocked();
+            }
+        }
+        else {
+            released = releasePhysicalKeysLocked();
+        }
+        return released;
+    }
+
+    private int releasePhysicalKeysLocked() {
+        int released = 0;
+        if (synthesizedPhysicalShift) {
+            synthesizedPhysicalShift = false;
+            if (!physicalPressedKeys.contains(XKeycode.KEY_SHIFT_L.id)) {
+                setKeyRelease(XKeycode.KEY_SHIFT_L.id);
+                released++;
+            }
+        }
+        if (!physicalPressedKeys.isEmpty()) {
+            Byte[] toRelease = physicalPressedKeys.toArray(new Byte[0]);
+            physicalPressedKeys.clear();
+            for (Byte keycode : toRelease) {
+                setKeyRelease(keycode);
+                released++;
+            }
+        }
+        return released;
+    }
 
     public void setKeyPress(byte keycode, int keysym) {
         if (isModifierSticky(keycode)) {
@@ -122,12 +196,23 @@ public class Keyboard {
             if (xKeycode == null) return false;
 
             if (action == KeyEvent.ACTION_DOWN) {
+                if (keyRepeatFilter.shouldFilterKeyDown(keyCode, event.getRepeatCount(), event.getEventTime())) {
+                    return true;
+                }
+                physicalPressedKeys.add(xKeycode.id);
                 boolean shiftPressed = event.isShiftPressed() || keyCode == KeyEvent.KEYCODE_AT || keyCode == KeyEvent.KEYCODE_STAR || keyCode == KeyEvent.KEYCODE_POUND || keyCode == KeyEvent.KEYCODE_PLUS;
-                if (shiftPressed) xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+                if (shiftPressed && xKeycode != XKeycode.KEY_SHIFT_L && xKeycode != XKeycode.KEY_SHIFT_R && !isKeyPressed(XKeycode.KEY_SHIFT_L.id)) {
+                    synthesizedPhysicalShift = true;
+                    xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+                }
                 xServer.injectKeyPress(xKeycode, xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0);
             }
             else if (action == KeyEvent.ACTION_UP) {
-                xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
+                physicalPressedKeys.remove(xKeycode.id);
+                if (synthesizedPhysicalShift && !physicalPressedKeys.contains(XKeycode.KEY_SHIFT_L.id)) {
+                    synthesizedPhysicalShift = false;
+                    xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
+                }
                 xServer.injectKeyRelease(xKeycode);
             }
         }

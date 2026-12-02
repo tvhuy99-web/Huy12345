@@ -16,6 +16,154 @@ import java.util.concurrent.*;
 
 /** Local authenticated NVDA synthesizer endpoint. Speech requests and playback outcomes are included in the explicit diagnostic history. */
 public final class NvdaAndroidSpeech implements AutoCloseable {
+    static final class GameSpeechQueue {
+        static final int DEFAULT_MAX_PENDING = 24;
+        static final int DEFAULT_MAX_CHUNK_LENGTH = 4000;
+
+        interface Output {
+            boolean speak(String id, String text, long seq, long epoch);
+            void stop();
+        }
+
+        static final class Entry {
+            final String id;
+            final String text;
+            final long seq;
+            final long epoch;
+
+            Entry(String id, String text, long seq, long epoch) {
+                this.id = id;
+                this.text = text;
+                this.seq = seq;
+                this.epoch = epoch;
+            }
+        }
+
+        private final int maxPending;
+        private final Output output;
+        private final ArrayDeque<Entry> pending = new ArrayDeque<>();
+        private long gameSpeechEpoch = 0;
+        private long serial = 0;
+        private boolean cancelPending = false;
+        private boolean drainScheduled = false;
+
+        GameSpeechQueue(Output output) {
+            this(DEFAULT_MAX_PENDING, output);
+        }
+
+        GameSpeechQueue(int maxPending, Output output) {
+            if (maxPending < 1) throw new IllegalArgumentException("maxPending must be >= 1");
+            if (output == null) throw new IllegalArgumentException("output must not be null");
+            this.maxPending = maxPending;
+            this.output = output;
+        }
+
+        static List<String> chunkText(String text, int maxChunkLength) {
+            List<String> chunks = new ArrayList<>();
+            if (text == null || text.isEmpty() || maxChunkLength < 2) {
+                return chunks;
+            }
+            for (int at = 0; at < text.length(); ) {
+                int end = Math.min(text.length(), at + maxChunkLength);
+                if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
+                    end--;
+                }
+                if (end <= at) {
+                    end = Math.min(text.length(), at + 2);
+                }
+                chunks.add(text.substring(at, end));
+                at = end;
+            }
+            return chunks;
+        }
+
+        synchronized boolean enqueue(String text, long seq, boolean interrupt, int maxChunkLength) {
+            if (text == null || text.isEmpty()) return false;
+            int effectiveMax = Math.max(2, Math.min(DEFAULT_MAX_CHUNK_LENGTH, maxChunkLength));
+            List<String> chunks = chunkText(text, effectiveMax);
+            if (chunks.isEmpty()) return false;
+
+            if (interrupt) {
+                pending.clear();
+            }
+
+            int overflow = pending.size() + chunks.size() - maxPending;
+            while (overflow > 0 && !pending.isEmpty()) {
+                pending.pollFirst();
+                overflow--;
+            }
+
+            int startIdx = Math.max(0, chunks.size() - maxPending);
+            for (int i = startIdx; i < chunks.size(); i++) {
+                String id = "game-" + (++serial);
+                pending.addLast(new Entry(id, chunks.get(i), seq, gameSpeechEpoch));
+            }
+
+            boolean shouldSchedule = !drainScheduled;
+            drainScheduled = true;
+            return shouldSchedule;
+        }
+
+        synchronized boolean cancel() {
+            gameSpeechEpoch++;
+            pending.clear();
+            cancelPending = true;
+            boolean shouldSchedule = !drainScheduled;
+            drainScheduled = true;
+            return shouldSchedule;
+        }
+
+        synchronized void reset() {
+            gameSpeechEpoch++;
+            pending.clear();
+            cancelPending = false;
+            drainScheduled = false;
+        }
+
+        void drain() {
+            while (true) {
+                boolean doStop = false;
+                Entry next = null;
+                synchronized (this) {
+                    if (cancelPending) {
+                        cancelPending = false;
+                        doStop = true;
+                    } else if (!pending.isEmpty()) {
+                        next = pending.pollFirst();
+                    } else {
+                        drainScheduled = false;
+                        return;
+                    }
+                }
+                if (doStop) {
+                    output.stop();
+                } else if (next != null && next.epoch == getEpoch()) {
+                    output.speak(next.id, next.text, next.seq, next.epoch);
+                }
+            }
+        }
+
+        synchronized long getEpoch() {
+            return gameSpeechEpoch;
+        }
+
+        synchronized int getPendingCount() {
+            return pending.size();
+        }
+
+        synchronized boolean isCancelPending() {
+            return cancelPending;
+        }
+
+        synchronized boolean isDrainScheduled() {
+            return drainScheduled;
+        }
+
+        synchronized List<Entry> snapshotPending() {
+            return new ArrayList<>(pending);
+        }
+    }
+
     private final Context context;
     private final SharedPreferences preferences;
     private final Runnable changed;
@@ -41,8 +189,26 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private String activeEngine = "";
     private Locale primaryLocale = new Locale("vi", "VN");
     private Voice voice;
-    private long gameSerial;
     private final NvdaSpeechQueue speech;
+    private final GameSpeechQueue gameSpeech = new GameSpeechQueue(new GameSpeechQueue.Output() {
+        @Override
+        public void stop() {
+            if (closed || tts == null) return;
+            NvdaDiagnosticLog.record("tts.game.stop", "Stop direct game speech; epoch=" + gameSpeech.getEpoch());
+            tts.stop();
+        }
+
+        @Override
+        public boolean speak(String id, String text, long seq, long epoch) {
+            if (!ready || !active || closed || tts == null) return false;
+            tts.setSpeechRate((float) Math.pow(2, (getSavedRate() - 50) / 25.0));
+            tts.setPitch((float) Math.pow(2, (getSavedPitch() - 50) / 50.0));
+            Bundle parameters = new Bundle();
+            parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getSavedVolume() / 100f);
+            NvdaDiagnosticLog.record("tts.game.queue", "id=" + id + "; seq=" + seq + "; epoch=" + epoch + "; characters=" + text.length());
+            return tts.speak(text, TextToSpeech.QUEUE_ADD, parameters, id) == TextToSpeech.SUCCESS;
+        }
+    });
 
     public NvdaAndroidSpeech(Context context,SharedPreferences preferences,Runnable changed) throws IOException {
         this.context=context;this.preferences=preferences;this.changed=changed;
@@ -111,27 +277,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         });
         tts = !requested.isEmpty() ? new TextToSpeech(context, listener, requested) : new TextToSpeech(context, listener);
     }
-    private void directSpeak(String text) {
-        if(!ready || !active || closed || tts==null || text==null || text.isEmpty())return;
-        int maxText=Math.min(4000,TextToSpeech.getMaxSpeechInputLength());
-        if(maxText<2)return;
-        tts.setSpeechRate((float)Math.pow(2,(getSavedRate()-50)/25.0));
-        tts.setPitch((float)Math.pow(2,(getSavedPitch()-50)/50.0));
-        Bundle parameters=new Bundle();parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,getSavedVolume()/100f);
-        for(int at=0;at<text.length();) {
-            int end=Math.min(text.length(),at+maxText);
-            if(end<text.length() && Character.isHighSurrogate(text.charAt(end-1)))end--;
-            String chunk=text.substring(at,end);
-            String id="game-"+(++gameSerial);
-            NvdaDiagnosticLog.record("tts.game.queue","id="+id+"; characters="+chunk.length());
-            tts.speak(chunk,TextToSpeech.QUEUE_ADD,parameters,id);
-            at=end;
+    private void drainGameSpeech() {
+        if (!closed) {
+            gameSpeech.drain();
         }
-    }
-    private void directCancel() {
-        if(closed || tts==null)return;
-        NvdaDiagnosticLog.record("tts.game.stop","Stop direct game speech");
-        tts.stop();
     }
     private void chooseVoice() {
         String langTag = preferences.getString(PREF_LANGUAGE, "vi-VN");
@@ -235,10 +384,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     public void setActive(boolean value) {
         active=value;NvdaDiagnosticLog.record("tts.lifecycle",value?"resuming":"suspended intentionally");
-        if(!value) {speech.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;}
+        if(!value) {speech.reset();gameSpeech.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;}
         changed.run();
     }
-    public void stop() {speech.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;changed.run();}
+    public void stop() {speech.reset();gameSpeech.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;changed.run();}
     public void announce(String text) {
         if (closed || !ready || tts == null || text == null || text.trim().isEmpty()) return;
         try {
@@ -258,9 +407,18 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 if(type.equals("ping")) {client.send(new JSONObject().put("type","pong"));continue;}
                 if(type.equals("direct_speak")) {
                     final String text=message.optString("text","");
-                    if(!text.isEmpty() && text.length()<=16000)main.post(()->directSpeak(text));
+                    if(!text.isEmpty() && text.length()<=16000) {
+                        final long seq=message.optLong("seq",-1L);
+                        final boolean interrupt=message.optBoolean("interrupt",false);
+                        final int maxText=Math.min(GameSpeechQueue.DEFAULT_MAX_CHUNK_LENGTH,TextToSpeech.getMaxSpeechInputLength());
+                        if(gameSpeech.enqueue(text,seq,interrupt,maxText)) {
+                            main.post(this::drainGameSpeech);
+                        }
+                    }
                 } else if(type.equals("direct_cancel")) {
-                    main.post(this::directCancel);
+                    if(gameSpeech.cancel()) {
+                        main.post(this::drainGameSpeech);
+                    }
                 }
             }
         } catch(Exception e) {if(!closed)NvdaDiagnosticLog.error("tts.game.connection",e);}
@@ -332,7 +490,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     @Override public void close() {
         if(closed)return;closed=true;initialized.countDown();
         try {server.close();}catch(IOException ignored) { }
-        if(peer!=null)peer.close();speech.reset();network.shutdownNow();gameClients.shutdownNow();events.shutdownNow();
+        if(peer!=null)peer.close();speech.reset();gameSpeech.reset();network.shutdownNow();gameClients.shutdownNow();events.shutdownNow();
         if(tts!=null)tts.shutdown();
     }
 }

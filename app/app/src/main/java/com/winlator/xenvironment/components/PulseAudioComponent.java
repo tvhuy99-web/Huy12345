@@ -28,7 +28,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
         synchronized (lock) {
             stop();
             pid = execPulseAudio();
-            com.winlator.alsaserver.AudioDiagnosticState.recordPulseAudioStarted(pid);
+            com.winlator.alsaserver.AudioDiagnosticState.recordPulseAudioStarted(pid, performanceMode);
         }
     }
 
@@ -55,7 +55,12 @@ public class PulseAudioComponent extends EnvironmentComponent {
     }
 
     public void setPerformanceMode(int performanceMode) {
-        this.performanceMode = (byte)performanceMode;
+        if (performanceMode < 0 || performanceMode > 2) {
+            this.performanceMode = AudioDriverConfigDialog.DEFAULT_PERFORMANCE_MODE;
+        }
+        else {
+            this.performanceMode = (byte)performanceMode;
+        }
     }
 
     private int execPulseAudio() {

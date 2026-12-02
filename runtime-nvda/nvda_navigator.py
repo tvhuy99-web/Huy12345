@@ -860,12 +860,38 @@ def execute_navigator_action(action: str, **kwargs: Any) -> dict[str, Any]:
     }
     fn = dispatch_map.get(action)
     if fn is None:
-        return {"ok": False, "effect": "unsupported", "speech": ""}
+        return {"ok": False, "effect": "unsupported", "speech": "", "protected": False}
     res = fn(speak=False, **kwargs)
-    if isinstance(res, dict):
+    if isinstance(res, NavigatorResult):
+        ok = bool(res.ok)
+        protected = bool(res.protected)
+        effect = str(res.effect or ("ok" if ok else "unavailable"))
+        speech = str(res.message or "")
+        if protected and res.obj is not None:
+            try:
+                raw_val = getattr(res.obj, "value", None)
+                val_str = str(raw_val).strip() if raw_val not in (None, "") else ""
+                if val_str and (speech == val_str or (len(val_str) >= 4 and val_str in speech)):
+                    speech = "Nội dung được bảo vệ."
+            except Exception:
+                pass
         return {
-            "ok": bool(res.get("ok")),
-            "effect": str(res.get("effect", "ok" if res.get("ok") else "unavailable")),
-            "speech": str(res.get("speech") or res.get("message") or ""),
+            "ok": ok,
+            "effect": effect,
+            "speech": speech,
+            "protected": protected,
         }
-    return {"ok": bool(res), "effect": "ok" if res else "unavailable", "speech": ""}
+    if isinstance(res, dict):
+        ok = bool(res.get("ok"))
+        return {
+            "ok": ok,
+            "effect": str(res.get("effect") or ("ok" if ok else "unavailable")),
+            "speech": str(res.get("speech") or res.get("message") or ""),
+            "protected": bool(res.get("protected", False)),
+        }
+    return {
+        "ok": bool(res),
+        "effect": "ok" if res else "unavailable",
+        "speech": "",
+        "protected": False,
+    }

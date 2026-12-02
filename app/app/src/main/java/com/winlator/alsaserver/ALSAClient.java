@@ -25,6 +25,124 @@ public class ALSAClient {
             this.byteCount = (byte)byteCount;
         }
     }
+
+    /**
+     * Pure-Java adaptive buffer controller with hysteresis to prevent audio underruns
+     * without abrupt buffer jumps or premature latency reduction.
+     */
+    public static final class AdaptiveBufferController {
+        public static final int DEFAULT_UP_HYSTERESIS_CYCLES = 2;
+        public static final int DEFAULT_DOWN_HYSTERESIS_CYCLES = 64;
+
+        private final int minFrames;
+        private final int maxFrames;
+        private final int stepFrames;
+        private final int upHysteresisCycles;
+        private final int downHysteresisCycles;
+
+        private int currentFrames;
+        private int previousUnderrunCount;
+        private int consecutiveUnderrunCycles;
+        private int stableCycles;
+
+        public AdaptiveBufferController(int minFrames, int maxFrames, int stepFrames) {
+            this(minFrames, maxFrames, stepFrames, DEFAULT_UP_HYSTERESIS_CYCLES, DEFAULT_DOWN_HYSTERESIS_CYCLES);
+        }
+
+        public AdaptiveBufferController(int minFrames, int maxFrames, int stepFrames, int upHysteresisCycles, int downHysteresisCycles) {
+            this.minFrames = Math.max(1, minFrames);
+            this.maxFrames = Math.max(this.minFrames, maxFrames);
+            this.stepFrames = Math.max(1, stepFrames);
+            this.upHysteresisCycles = Math.max(1, upHysteresisCycles);
+            this.downHysteresisCycles = Math.max(1, downHysteresisCycles);
+            this.currentFrames = this.minFrames;
+            this.previousUnderrunCount = 0;
+            this.consecutiveUnderrunCycles = 0;
+            this.stableCycles = 0;
+        }
+
+        public void reset(int initialUnderrunCount) {
+            this.previousUnderrunCount = Math.max(0, initialUnderrunCount);
+            this.consecutiveUnderrunCycles = 0;
+            this.stableCycles = 0;
+            this.currentFrames = this.minFrames;
+        }
+
+        /**
+         * Evaluates the latest underrun counter and returns true if the target buffer size
+         * in frames changed (either stepped up on consecutive underruns or stepped down after
+         * sustained stability).
+         */
+        public boolean update(int underrunCount) {
+            int sanitizedUnderrun = Math.max(0, underrunCount);
+            if (sanitizedUnderrun > previousUnderrunCount) {
+                previousUnderrunCount = sanitizedUnderrun;
+                stableCycles = 0;
+                consecutiveUnderrunCycles++;
+                if (consecutiveUnderrunCycles >= upHysteresisCycles) {
+                    consecutiveUnderrunCycles = 0;
+                    int nextFrames = Math.min(currentFrames + stepFrames, maxFrames);
+                    if (nextFrames > currentFrames) {
+                        currentFrames = nextFrames;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            if (sanitizedUnderrun < previousUnderrunCount) {
+                previousUnderrunCount = sanitizedUnderrun;
+            }
+            consecutiveUnderrunCycles = 0;
+
+            if (currentFrames > minFrames) {
+                stableCycles++;
+                if (stableCycles >= downHysteresisCycles) {
+                    stableCycles = 0;
+                    int nextFrames = Math.max(currentFrames - stepFrames, minFrames);
+                    if (nextFrames < currentFrames) {
+                        currentFrames = nextFrames;
+                        return true;
+                    }
+                }
+            }
+            else {
+                stableCycles = 0;
+            }
+            return false;
+        }
+
+        public void syncAppliedFrames(int appliedFrames) {
+            if (appliedFrames > 0) {
+                this.currentFrames = Math.max(minFrames, Math.min(appliedFrames, maxFrames));
+            }
+        }
+
+        public int getCurrentFrames() {
+            return currentFrames;
+        }
+
+        public int getMinFrames() {
+            return minFrames;
+        }
+
+        public int getMaxFrames() {
+            return maxFrames;
+        }
+
+        public int getStepFrames() {
+            return stepFrames;
+        }
+
+        public int getConsecutiveUnderrunCycles() {
+            return consecutiveUnderrunCycles;
+        }
+
+        public int getStableCycles() {
+            return stableCycles;
+        }
+    }
+
     private DataType dataType = DataType.U8;
     private AudioTrack audioTrack = null;
     private byte channels = 2;
@@ -32,8 +150,9 @@ public class ALSAClient {
     private int position;
     private int bufferSize;
     private byte frameBytes;
-    private short previousUnderrunCount = 0;
+    private int lastUnderrunCount = 0;
     private int bufferCapacity;
+    private AdaptiveBufferController adaptiveBufferController;
     private ByteBuffer sharedBuffer;
     private ByteBuffer auxBuffer;
     protected final Options options;
@@ -70,6 +189,7 @@ public class ALSAClient {
     }
 
     public void release() {
+        adaptiveBufferController = null;
         if (sharedBuffer != null) {
             SysVSharedMemory.unmapSHMSegment(sharedBuffer, sharedBuffer.capacity());
             sharedBuffer = null;
@@ -99,12 +219,23 @@ public class ALSAClient {
     }
 
     public static int getChannelConfig(int channels) {
-        return channels <= 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
+        switch (channels) {
+            case 4:
+                return AudioFormat.CHANNEL_OUT_QUAD;
+            case 6:
+                return AudioFormat.CHANNEL_OUT_5POINT1;
+            case 8:
+                return AudioFormat.CHANNEL_OUT_7POINT1_SURROUND;
+            case 2:
+                return AudioFormat.CHANNEL_OUT_STEREO;
+            default:
+                return channels <= 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
+        }
     }
 
     public void prepare() {
         position = 0;
-        previousUnderrunCount = 0;
+        lastUnderrunCount = 0;
         frameBytes = (byte)(channels * dataType.byteCount);
         release();
 
@@ -160,9 +291,20 @@ public class ALSAClient {
         }
 
         bufferCapacity = audioTrack.getBufferCapacityInFrames();
+        int initialTrackFrames = audioTrack.getBufferSizeInFrames();
+        if (initialTrackFrames <= 0) {
+            initialTrackFrames = Math.max(1, trackBufferBytes / frameBytes);
+        }
+        int minTargetFrames = Math.max(1, Math.min(initialTrackFrames, Math.max(initialTrackFrames, bufferCapacity)));
+        int maxCapacityFrames = Math.max(minTargetFrames, bufferCapacity);
+        adaptiveBufferController = new AdaptiveBufferController(minTargetFrames, maxCapacityFrames, Math.max(1, (int)framesPerBuffer));
+        adaptiveBufferController.reset(audioTrack.getUnderrunCount());
+        lastUnderrunCount = audioTrack.getUnderrunCount();
+
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
-        String details = "rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes + "; perf=" + usedPerformanceMode + "; usage=" + usedUsage + "; playState=" + audioTrack.getPlayState();
+        AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, adaptiveBufferController.getCurrentFrames());
+        String details = "rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes + "; capFrames=" + bufferCapacity + "; perf=" + usedPerformanceMode + "; usage=" + usedUsage + "; playState=" + audioTrack.getPlayState();
         AudioDiagnosticState.recordPrepareResult(true, details);
         com.winlator.accessibility.NvdaDiagnosticLog.record("audio.alsa.prepare", details);
     }
@@ -256,7 +398,7 @@ public class ALSAClient {
                         break;
                     }
                     totalWritten += bytesWritten;
-                    increaseBufferSizeIfUnderrunOccurs();
+                    adaptBufferSizeIfNeeded();
                 }
                 catch (Exception e) {
                     AudioDiagnosticState.recordWriteError("exc:" + e.getClass().getSimpleName());
@@ -266,17 +408,28 @@ public class ALSAClient {
             while (data.position() != data.limit());
 
             AudioDiagnosticState.recordWrite(totalWritten, nonZero);
+            int reportedFrames = adaptiveBufferController != null ? adaptiveBufferController.getCurrentFrames() : bufferSize;
+            AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, reportedFrames);
             position += data.position();
             data.rewind();
         }
     }
 
-    private void increaseBufferSizeIfUnderrunOccurs() {
+    private void adaptBufferSizeIfNeeded() {
         int underrunCount = audioTrack.getUnderrunCount();
-        if (underrunCount > previousUnderrunCount && bufferSize < bufferCapacity) {
-            previousUnderrunCount = (short)underrunCount;
-            bufferSize = Math.min(bufferSize + framesPerBuffer, bufferCapacity);
-            audioTrack.setBufferSizeInFrames(bufferSize);
+        lastUnderrunCount = underrunCount;
+        if (adaptiveBufferController == null) return;
+
+        if (adaptiveBufferController.update(underrunCount)) {
+            int targetFrames = adaptiveBufferController.getCurrentFrames();
+            int appliedFrames = audioTrack.setBufferSizeInFrames(targetFrames);
+            if (appliedFrames > 0) {
+                adaptiveBufferController.syncAppliedFrames(appliedFrames);
+                bufferSize = appliedFrames;
+            }
+            else {
+                bufferSize = targetFrames;
+            }
         }
     }
 

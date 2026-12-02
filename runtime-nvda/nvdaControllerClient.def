@@ -5,3 +5,5 @@ EXPORTS
     nvdaController_brailleMessage
     nvdaController_speakSsml
     nvdaController_getProcessId
+    nvdaController_setOnSsmlMarkReachedCallback
+    nvdaController_isSpeaking
