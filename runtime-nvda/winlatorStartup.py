@@ -206,7 +206,7 @@ def shortcut_target():
     if not root:
         return ''
     if wfm_root():
-        if _message(root, 0x8000 + 0x4e, 20, 2, timeout=500) != 1:
+        if _message(root, 0x8000 + 0x4e, 21, 2, timeout=500) != 1:
             return ''
         marker = USER32.GetDlgItem(root, 0x7e07)
         value = ctypes.create_unicode_buffer(2048)
