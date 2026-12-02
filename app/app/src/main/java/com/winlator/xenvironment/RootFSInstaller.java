@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.winlator.MainActivity;
 import com.winlator.R;
 import com.winlator.SettingsFragment;
+import com.winlator.accessibility.NvdaDiagnosticLog;
 import com.winlator.container.Container;
 import com.winlator.container.ContainerManager;
 import com.winlator.core.AppUtils;
@@ -53,28 +54,43 @@ public abstract class RootFSInstaller {
 
         final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
         dialog.show(R.string.installing_system_files);
-        Executors.newSingleThreadExecutor().execute(() -> {
-            clearRootDir(rootDir);
-            final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
-            AtomicLong totalSizeRef = new AtomicLong();
+        NvdaDiagnosticLog.record("startup.rootfs.install", "Starting private system extraction");
+        java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor();
+        worker.execute(() -> {
+            try {
+                clearRootDir(rootDir);
+                final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
+                AtomicLong totalSizeRef = new AtomicLong();
 
-            boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
-                if (size > 0) {
-                    long totalSize = totalSizeRef.addAndGet(size);
-                    final int progress = (int)(((float)totalSize / contentLength) * 100);
-                    activity.runOnUiThread(() -> dialog.setProgress(progress));
+                boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
+                    if (size > 0 && contentLength > 0) {
+                        long totalSize = totalSizeRef.addAndGet(size);
+                        final int progress = (int)(((float)totalSize / contentLength) * 100);
+                        activity.runOnUiThread(() -> dialog.setProgress(progress));
+                    }
+                    return file;
+                });
+
+                if (success) {
+                    rootFS.createRFSVersionFile(LATEST_VERSION);
+                    resetContainerRFSVersions(activity);
+                    NvdaDiagnosticLog.record("startup.rootfs.install", "System extraction completed");
                 }
-                return file;
-            });
-
-            if (success) {
-                rootFS.createRFSVersionFile(LATEST_VERSION);
-                resetContainerRFSVersions(activity);
+                else {
+                    NvdaDiagnosticLog.record("startup.rootfs.install", "System extraction failed");
+                    AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+                }
             }
-            else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
-
-            dialog.closeOnUiThread();
+            catch (RuntimeException | LinkageError error) {
+                NvdaDiagnosticLog.error("startup.rootfs.error", error);
+                android.util.Log.e("WinlatorStartup", "System extraction failed", error);
+                AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+            }
+            finally {
+                dialog.closeOnUiThread();
+            }
         });
+        worker.shutdown();
     }
 
     public static void installIfNeeded(final MainActivity activity) {
