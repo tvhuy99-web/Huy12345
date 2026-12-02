@@ -37,7 +37,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
         MENUS.put("reading",new String[]{"focus","window","read_all","inspect_controls","object_next","object_previous","object_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","start_menu","close_window"});
-        MENUS.put("tools",new String[]{"help","toggle_display","export_diagnostics","restart","disable"});
+        MENUS.put("tools",new String[]{"help","toggle_display","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
     }
     private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",
         "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ",
@@ -98,6 +98,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         switch(action) {
             case "navigation":return "Điều hướng";case "editing":return "Chỉnh sửa";case "keys":return "Phím";
             case "reading":return "Đọc màn hình";case "windows_group":return "Cửa sổ";case "tools":return "Công cụ";
+            case "machine_probe":return "Kiểm tra mã máy Windows";
+            case "machine_probe_copy":return "Sao chép báo cáo kiểm tra mã máy";
             case "disable":return "Tắt cử chỉ";case "close":return "Trở lại Windows";
             default:return NvdaGestureBindings.actionLabel(action);
         }
@@ -280,6 +282,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
             case "gesture_diagnostics":copyDiagnostics();return;
             case "export_diagnostics":exportDiagnostics();return;
+            case "machine_probe":normal(false);announce("Đang kiểm tra thông tin Windows.",manual);activity.getMachineProbe().start(text->announce(text,manual));return;
+            case "machine_probe_copy":announce(activity.getMachineProbe().copy(),manual);return;
             case "copy_last": {
                 int ticket=voiceGeneration;
                 nvda.copyRecentSpeech(ok->{if(!ok&&(manual||(isEnabled()&&ticket==voiceGeneration)))announce(activity.getString(R.string.nvda_no_recent_speech),manual);});

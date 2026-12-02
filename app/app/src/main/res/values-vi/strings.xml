@@ -373,4 +373,5 @@
     <string name="credit_vkd3d"><![CDATA[VKD3D (<a href="https://gitlab.winehq.org/wine/vkd3d">gitlab.winehq.org/wine/vkd3d</a>)]]></string>
     <string name="credit_cnc_ddraw"><![CDATA[CNC DDraw (<a href="https://github.com/FunkyFr3sh/cnc-ddraw">github.com/FunkyFr3sh/cnc-ddraw</a>)]]></string>
     <string name="permission_trigger_channel_name">Yêu cầu quyền truy cập</string>
+    <string name="machine_probe_title">Kiểm tra mã máy Windows</string>
 </resources>

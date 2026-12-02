@@ -136,6 +136,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private ClipboardManager clipboardManager;
     private SharedPreferences preferences;
     private final WinHandler winHandler = new WinHandler(this);
+    private com.winlator.accessibility.MachineProbe machineProbe;
     private float globalCursorSpeed = 1.0f;
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
@@ -396,6 +397,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        if (machineProbe != null) machineProbe.close();
         if (nvdaTouch != null) nvdaTouch.close();
         if (nvdaController != null) nvdaController.close();
         if (guestAccessibility != null) guestAccessibility.close();
@@ -428,6 +430,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             case R.id.menu_item_nvda:
                 drawerLayout.closeDrawers();
                 if (nvdaController != null) nvdaController.show();
+                break;
+            case R.id.menu_item_machine_probe:
+                drawerLayout.closeDrawers();
+                getMachineProbe().show();
                 break;
             case R.id.menu_item_guest_accessibility:
                 drawerLayout.closeDrawers();
@@ -1180,6 +1186,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     public XServer getXServer() {
         return xServer;
+    }
+
+    public com.winlator.accessibility.MachineProbe getMachineProbe() {
+        if (machineProbe == null) machineProbe = new com.winlator.accessibility.MachineProbe(this);
+        return machineProbe;
     }
 
     public WinHandler getWinHandler() {

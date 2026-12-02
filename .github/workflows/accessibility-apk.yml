@@ -47,6 +47,7 @@ jobs:
           path: |
             app/app/src/main/assets/nvda/
             app/app/src/main/assets/accessibility/winlator-a11y.exe
+            app/app/src/main/assets/accessibility/machine-probe.exe
             .ci-tested-runtime/sha256.txt
           key: tested-runtime-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu24-py313-${{ hashFiles('runtime-accessibility/**', 'runtime-nvda/**', 'app/app/src/main/assets/nvda/**', 'app/app/src/main/assets/accessibility/**', '.github/workflows/accessibility-apk.yml') }}
       - name: Explain runtime cache decision
@@ -89,7 +90,9 @@ jobs:
           x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -mwindows -static -static-libgcc runtime-nvda/touch-fixture.c -lcomctl32 -lcomdlg32 -o runtime-nvda/touch-fixture.exe
       - name: Exercise real Windows controls under Wine
         if: steps.tested-runtime.outputs.cache-hit != 'true'
-        run: xvfb-run -a python3 runtime-accessibility/test_wine.py
+        run: |
+          xvfb-run -a python3 runtime-accessibility/test_wine.py
+          xvfb-run -a python3 runtime-accessibility/test_machine_probe.py
       - name: Prepare bundled NVDA and compile its launcher
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
@@ -134,7 +137,7 @@ jobs:
         run: |
           mkdir -p .ci-tested-runtime
           find app/app/src/main/assets/nvda -type f -print0 | sort -z | xargs -0 sha256sum > .ci-tested-runtime/sha256.txt
-          sha256sum app/app/src/main/assets/accessibility/winlator-a11y.exe >> .ci-tested-runtime/sha256.txt
+          sha256sum app/app/src/main/assets/accessibility/winlator-a11y.exe app/app/src/main/assets/accessibility/machine-probe.exe >> .ci-tested-runtime/sha256.txt
       - name: Validate runtime files against tested checksums
         run: |
           test -s .ci-tested-runtime/sha256.txt
@@ -149,6 +152,7 @@ jobs:
           path: |
             app/app/src/main/assets/nvda/
             app/app/src/main/assets/accessibility/winlator-a11y.exe
+            app/app/src/main/assets/accessibility/machine-probe.exe
             .ci-tested-runtime/sha256.txt
           key: ${{ steps.tested-runtime.outputs.cache-primary-key }}
       - name: Upload Wine and NVDA diagnostics on failure
@@ -242,6 +246,8 @@ jobs:
           helper = pathlib.Path('app/app/src/main/assets/accessibility/winlator-a11y.exe').read_bytes()
           with zipfile.ZipFile('app/app/build/outputs/apk/release/app-release.apk') as apk:
               packaged = apk.read('assets/accessibility/winlator-a11y.exe')
+              probe = apk.read('assets/accessibility/machine-probe.exe')
+              assert probe.startswith(b'MZ') and probe == pathlib.Path('app/app/src/main/assets/accessibility/machine-probe.exe').read_bytes()
               for name in ('rootfs.tzst', 'container_pattern.tzst', 'rootfs_patches.tzst'):
                   source = pathlib.Path('app/app/src/main/assets') / name
                   assert source.stat().st_size > 0, name
