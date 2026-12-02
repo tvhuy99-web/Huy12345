@@ -412,7 +412,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onBackPressed() {
         if (nvdaTouch != null && nvdaTouch.isEnabled()) {
-            if (!nvdaTouch.closeAssignedOverlay()) nvdaTouch.openMenu();
+            if (!nvdaTouch.closeEditOverlay()&&!nvdaTouch.closeAssignedOverlay()) nvdaTouch.openMenu();
             return;
         }
         if (environment != null) {
@@ -803,6 +803,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public boolean isGuestTouchExplorationEnabled() {
         return guestAccessibilityManager!=null&&guestAccessibilityManager.isTouchExplorationEnabled();
     }
+    public boolean isNvdaEditGestureAvailable() {return nvdaTouch!=null&&nvdaTouch.isEnabled();}
+    public boolean showEditChoice(long root,long hwnd,long pid,boolean password) {
+        return nvdaTouch!=null&&nvdaTouch.showEditChoice(root,hwnd,pid,password);
+    }
     public boolean showAutoTextInput(long root,long hwnd,long pid,boolean password) {
         return nvdaTouch!=null&&nvdaTouch.showAutoTextInput(root,hwnd,pid,password);
     }
@@ -986,7 +990,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (nvdaTouch != null && nvdaTouch.dispatchAssignedEscape(event)) return true;
+        if (nvdaTouch != null && (nvdaTouch.dispatchEditKey(event)||nvdaTouch.dispatchAssignedEscape(event))) return true;
         return (!inputControlsView.onKeyEvent(event) && !winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event)) ||
                (!ExternalController.isGameController(event.getDevice()) && super.dispatchKeyEvent(event));
     }

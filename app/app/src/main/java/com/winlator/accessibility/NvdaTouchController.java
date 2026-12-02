@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Raw touch while Android touch exploration is off. Profiles never alter overlay controls. */
 public final class NvdaTouchController implements AutoCloseable, NvdaGestureActionDialog.Executor {
-    private enum Mode { NORMAL, MENU, KEYBOARD, FUNCTIONS, DIGITS, EXIT, ASSIGNED }
+    private enum Mode { NORMAL, MENU, KEYBOARD, FUNCTIONS, DIGITS, EXIT, ASSIGNED, EDIT_CHOICE, EDIT_NUMBER }
     private final XServerDisplayActivity activity;private final NvdaController nvda;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Surface surface;private final NvdaGestureRecognizer gestures;
@@ -22,6 +22,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private TextToSpeech rescueVoice;private boolean closed,active=true,enabled,rescueReady;
     private Mode mode=Mode.NORMAL;
     private NvdaGestureActionDialog manualActions,autoEditor;
+    private NvdaEditPromptState.Target editTarget;
+    private int editNumber;
+    private boolean editSending;
+    private final Set<Integer> editKeysDown=new HashSet<>();
     private android.app.AlertDialog shortcutNameDialog;
     private boolean shortcutPending;
     private int selection,group,character,voiceGeneration;
@@ -71,7 +75,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(next==enabled)return;
         if(next)closeManualActions();
         NvdaDiagnosticLog.record("touch.mode","enabled="+next+"; exploration="+exploration+"; active="+active);
-        enabled=next;touchInput.cancel();mode=Mode.NORMAL;menuStack.clear();modifiers.clear();surface.setVisibility(next?View.VISIBLE:View.GONE);
+        enabled=next;resetEditOverlay();touchInput.cancel();mode=Mode.NORMAL;menuStack.clear();modifiers.clear();surface.setVisibility(next?View.VISIBLE:View.GONE);
         if(next) {surface.releasePointerCapture();announce(activity.getString(R.string.nvda_touch_started));}
         else {voiceGeneration++;pendingRescue=null;rescueVoice.stop();}
     }
@@ -164,6 +168,82 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         performManual(action,presentation);
     }
     public void showManualActions() {NvdaDiagnosticLog.record("ui.manual","Mở Thao tác cử chỉ");closeManualActions();manualActions=new NvdaGestureActionDialog(activity,this);manualActions.show();}
+    public boolean showEditChoice(long root,long hwnd,long pid,boolean password) {
+        if(!isEnabled()||!activity.hasWindowFocus()||activity.isFinishing()||mode!=Mode.NORMAL
+                ||(manualActions!=null&&manualActions.isShowing())||shortcutPending
+                ||(shortcutNameDialog!=null&&shortcutNameDialog.isShowing()))return false;
+        touchInput.cancel();modifiers.clear();
+        editTarget=new NvdaEditPromptState.Target(root,hwnd,pid,password);
+        editNumber=0;editSending=false;selection=0;mode=Mode.EDIT_CHOICE;
+        NvdaDiagnosticLog.record("ui.edit.choice","hwnd="+hwnd);
+        surface.invalidate();announce("Chọn phương thức nhập liệu. "+editLabel());
+        return true;
+    }
+    private boolean editOverlayActive() {return mode==Mode.EDIT_CHOICE||mode==Mode.EDIT_NUMBER;}
+    private String editLabel() {return selection==0?"Nhập thủ công":"Nhập số nhanh";}
+    private void resetEditOverlay() {
+        if(editOverlayActive()) {touchInput.cancel();normal(false);}
+        editTarget=null;editSending=false;
+    }
+    public boolean closeEditOverlay() {
+        if(!editOverlayActive())return false;
+        if(editSending)return true;
+        touchInput.cancel();
+        if(mode==Mode.EDIT_NUMBER) {
+            mode=Mode.EDIT_CHOICE;selection=1;surface.invalidate();announce(editLabel());
+        }else {
+            nvda.cancelEditChoice(editTarget);resetEditOverlay();announce("Đã hủy nhập liệu.");
+        }
+        return true;
+    }
+    private void editControl(String key) {
+        if(!editOverlayActive()||editSending)return;
+        if("escape".equals(key)) {closeEditOverlay();return;}
+        if(mode==Mode.EDIT_CHOICE) {
+            if(Arrays.asList("up","down","left","right").contains(key)) {
+                selection=1-selection;surface.invalidate();announce(editLabel());
+            }else if("enter".equals(key)) {
+                if(selection==0) {
+                    NvdaEditPromptState.Target target=editTarget;resetEditOverlay();
+                    if(!nvda.chooseManualEdit(target))announce("Ô nhập liệu đã thay đổi.");
+                }else {mode=Mode.EDIT_NUMBER;editNumber=0;surface.invalidate();announce("0");}
+            }else if("tap".equals(key))announce(editLabel());
+            return;
+        }
+        if("enter".equals(key)) {
+            final NvdaEditPromptState.Target target=editTarget;
+            editSending=true;
+            nvda.sendQuickEdit(target,editNumber,ok->{
+                if(!target.equals(editTarget)||mode!=Mode.EDIT_NUMBER)return;
+                editSending=false;
+                if(ok)resetEditOverlay();
+                else announce("Chưa xác nhận gửi số. Kiểm tra ô nhập liệu.");
+            });
+            return;
+        }
+        editNumber=NvdaQuickNumber.adjust(editNumber,key);
+        if(Arrays.asList("up","down","left","right","tap").contains(key)) {
+            surface.invalidate();announce(Integer.toString(editNumber));
+        }
+    }
+    public boolean dispatchEditKey(KeyEvent event) {
+        int code=event.getKeyCode();
+        if(event.getAction()==KeyEvent.ACTION_UP&&editKeysDown.remove(code))return true;
+        if(event.getAction()!=KeyEvent.ACTION_DOWN||!editOverlayActive()||!isEnabled())return false;
+        if(code==KeyEvent.KEYCODE_VOLUME_UP||code==KeyEvent.KEYCODE_VOLUME_DOWN||code==KeyEvent.KEYCODE_POWER||code==KeyEvent.KEYCODE_BACK)return false;
+        editKeysDown.add(code);
+        switch(code) {
+            case KeyEvent.KEYCODE_DPAD_UP:editControl("up");break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:editControl("down");break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:editControl("left");break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:editControl("right");break;
+            case KeyEvent.KEYCODE_ENTER:case KeyEvent.KEYCODE_NUMPAD_ENTER:case KeyEvent.KEYCODE_DPAD_CENTER:
+                if(event.getRepeatCount()==0)editControl("enter");break;
+            case KeyEvent.KEYCODE_ESCAPE:if(event.getRepeatCount()==0)editControl("escape");break;
+            default:break;
+        }
+        return true;
+    }
     public boolean showAutoTextInput(long root,long hwnd,long pid,boolean password) {
         if(closed||!active||activity.isFinishing()||!activity.hasWindowFocus()
                 ||!activity.isGuestTouchExplorationEnabled()||isEnabled()
@@ -183,6 +263,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         }
     }
     public void closeAutoTextInput() {
+        resetEditOverlay();
         if(autoEditor!=null) {autoEditor.close();autoEditor=null;}
     }
     private void closeManualActions() {closeAutoTextInput();if(manualActions!=null)manualActions.close();manualActions=null;}
@@ -417,6 +498,12 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     private String selectedKey() {return mode==Mode.FUNCTIONS?"F"+(selection+1):String.valueOf(selection);}
     private void overlay(int fingers,String kind) {
+        if(editOverlayActive()) {
+            syncBindings();
+            if(assignedExitGesture(bindings,fingers,kind))editControl("escape");
+            else if(fingers==1)editControl(kind.equals("double")?"enter":kind);
+            return;
+        }
         if(fingers==3&&kind.equals("tap")) {openMenu("chạm ba ngón trong bảng");return;}
         boolean escape=fingers==3&&kind.equals("left");
         if(escape) {
@@ -483,7 +570,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         @Override protected void onDraw(Canvas canvas) {
             if(mode==Mode.NORMAL)return;
             canvas.drawColor(0xED101820);paint.setColor(Color.WHITE);paint.setTextSize(20*getResources().getDisplayMetrics().scaledDensity);
-            String title=mode==Mode.EXIT?activity.getString(R.string.nvda_exit_environment):mode==Mode.KEYBOARD?
+            String title=mode==Mode.EDIT_CHOICE?editLabel():mode==Mode.EDIT_NUMBER?Integer.toString(editNumber):mode==Mode.EXIT?activity.getString(R.string.nvda_exit_environment):mode==Mode.KEYBOARD?
                 activity.getString(groupNames[group])+": "+ALPHABETS[group].charAt(character):mode==Mode.MENU?actionLabel(menuItems()[selection]):mode==Mode.ASSIGNED?assignedItem():selectedKey();
             canvas.drawText(title,24,getHeight()/2f,paint);
         }
