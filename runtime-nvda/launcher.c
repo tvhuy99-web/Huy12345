@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,44 @@
 
 static HANDLE diagnosis;
 static const WCHAR *pid_path=L"C:\\winlator-nvda\\nvda.pid";
+
+static BOOL has_download_drive(void) {
+    DWORD attrs=GetFileAttributesW(L"D:\\");
+    return attrs!=INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)!=0;
+}
+
+static void launcher_log(const char *fmt, ...) {
+    const WCHAR *log_path=has_download_drive()
+        ? L"D:\\winlator-nvda-launcher.log"
+        : L"C:\\winlator-nvda\\winlator-nvda-launcher.log";
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    DWORD creation=OPEN_ALWAYS;
+    if(GetFileAttributesExW(log_path,GetFileExInfoStandard,&info) &&
+       (info.nFileSizeHigh>0 || info.nFileSizeLow>65536)) {
+        creation=CREATE_ALWAYS;
+    }
+    HANDLE file=CreateFileW(log_path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,creation,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return;
+    SetFilePointer(file,0,NULL,FILE_END);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char msg[768];
+    va_list args;
+    va_start(args,fmt);
+    vsnprintf(msg,sizeof(msg),fmt,args);
+    va_end(args);
+    char line[1024];
+    int len=snprintf(line,sizeof(line),"[%04u-%02u-%02u %02u:%02u:%02u.%03u] [launcher pid=%lu] %s\r\n",
+        (unsigned)st.wYear,(unsigned)st.wMonth,(unsigned)st.wDay,
+        (unsigned)st.wHour,(unsigned)st.wMinute,(unsigned)st.wSecond,(unsigned)st.wMilliseconds,
+        (unsigned long)GetCurrentProcessId(),msg);
+    if(len>0) {
+        DWORD written=0;
+        WriteFile(file,line,(DWORD)len,&written,NULL);
+    }
+    CloseHandle(file);
+}
+
 static void save_pid(DWORD pid) {
     HANDLE file=CreateFileW(pid_path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_ALWAYS,0,NULL);
     if(file==INVALID_HANDLE_VALUE)return;
@@ -35,9 +74,13 @@ static HANDLE owned_process(const WCHAR *binary) {
 }
 static void kill_stale_nvda_processes(DWORD skip_pid) {
     HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
-    if(snap==INVALID_HANDLE_VALUE)return;
+    if(snap==INVALID_HANDLE_VALUE) {
+        launcher_log("kill_stale: CreateToolhelp32Snapshot failed err=%lu",(unsigned long)GetLastError());
+        return;
+    }
     PROCESSENTRY32W entry;
     entry.dwSize=sizeof(entry);
+    int killed=0;
     if(Process32FirstW(snap,&entry)) {
         do {
             if(entry.th32ProcessID==0 || entry.th32ProcessID==skip_pid)continue;
@@ -45,14 +88,19 @@ static void kill_stale_nvda_processes(DWORD skip_pid) {
                lstrcmpiW(entry.szExeFile,L"nvdaHelperRemoteLoader.exe")==0) {
                 HANDLE proc=OpenProcess(PROCESS_TERMINATE|SYNCHRONIZE,FALSE,entry.th32ProcessID);
                 if(proc) {
-                    TerminateProcess(proc,0);
-                    WaitForSingleObject(proc,1500);
+                    BOOL term_ok=TerminateProcess(proc,0);
+                    DWORD wait_rc=WaitForSingleObject(proc,1500);
+                    launcher_log("kill_stale: pid=%lu term_ok=%d wait=%lu",(unsigned long)entry.th32ProcessID,(int)term_ok,(unsigned long)wait_rc);
                     CloseHandle(proc);
+                    killed++;
+                } else {
+                    launcher_log("kill_stale: OpenProcess pid=%lu failed err=%lu",(unsigned long)entry.th32ProcessID,(unsigned long)GetLastError());
                 }
             }
         } while(Process32NextW(snap,&entry));
     }
     CloseHandle(snap);
+    if(killed==0) launcher_log("kill_stale: no stale nvda processes found");
 }
 static BOOL CALLBACK inspect_window(HWND window, LPARAM child) {
     if (!IsWindowVisible(window)) return TRUE;
@@ -76,6 +124,8 @@ int main(int argc, char **argv) {
     if (argc != 3 || (strcmp(argv[1],"start") && strcmp(argv[1],"stop") && strcmp(argv[1],"probe"))) return 2;
     const char *directory = argv[2];
     if (strncmp(directory,"runtime-",8) || strlen(directory)>80 || strspn(directory,"runtime-0123456789.abcdef")!=strlen(directory)) return 2;
+    BOOL probe=!strcmp(argv[1],"probe");
+    if(!probe) launcher_log("invoke action=%s dir=%s d_drive=%d",argv[1],directory,(int)has_download_drive());
     WCHAR wide[100];
     if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,directory,-1,wide,100)) return 2;
     WCHAR binary[256], command[1024];
@@ -83,27 +133,41 @@ int main(int argc, char **argv) {
     BOOL stopping=!strcmp(argv[1],"stop");
     HANDLE owned=stopping ? owned_process(binary):NULL;
     if(stopping && !owned) {
+        launcher_log("stop: no owned process from pid file; sweeping stale processes");
         kill_stale_nvda_processes(GetCurrentProcessId());
         DeleteFileW(pid_path);
         return 0;
     }
     if(stopping && GetFileAttributesW(L"C:\\winlator-nvda\\config\\winlator-status.json")==INVALID_FILE_ATTRIBUTES) {
+        launcher_log("stop: status.json missing; force terminating owned process");
         TerminateProcess(owned,0);WaitForSingleObject(owned,1500);CloseHandle(owned);
         kill_stale_nvda_processes(GetCurrentProcessId());
         DeleteFileW(pid_path);return 0;
     }
-    if(!stopping) {
+    if(!stopping && !probe) {
         kill_stale_nvda_processes(GetCurrentProcessId());
     }
-    const WCHAR *options = stopping ? L"--quit" : !strcmp(argv[1],"probe")
+    BOOL use_d=has_download_drive();
+    const WCHAR *options = stopping ? L"--quit" : probe
         ? L"-r -c C:\\winlator-nvda\\config --log-file=C:\\winlator-nvda\\nvda.log --log-level=10"
-        : L"-r -c C:\\winlator-nvda\\config --no-logging";
+        : (use_d
+            ? L"-r -c C:\\winlator-nvda\\config --log-file=D:\\winlator-nvda.log --log-level=30"
+            : L"-r -c C:\\winlator-nvda\\config --log-file=C:\\winlator-nvda\\nvda.log --log-level=30");
     swprintf(command,1024,L"\"%ls\" %ls",binary,options);
     SECURITY_ATTRIBUTES inherit = {sizeof(SECURITY_ATTRIBUTES),NULL,TRUE};
     HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,OPEN_EXISTING,0,NULL);
-    BOOL probe=!strcmp(argv[1],"probe");
-    HANDLE output=CreateFileW(probe ? L"C:\\winlator-nvda\\stdio.txt" : L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,probe ? CREATE_ALWAYS:OPEN_EXISTING,0,NULL);
+    const WCHAR *stdio_path=probe
+        ? L"C:\\winlator-nvda\\stdio.txt"
+        : (!stopping
+            ? (use_d ? L"D:\\winlator-nvda-stdio.log" : L"C:\\winlator-nvda\\winlator-nvda-stdio.log")
+            : L"NUL");
+    DWORD stdio_disp=(probe || !stopping) ? CREATE_ALWAYS : OPEN_EXISTING;
+    HANDLE output=CreateFileW(stdio_path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,stdio_disp,0,NULL);
+    if(output==INVALID_HANDLE_VALUE && !probe) {
+        output=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,OPEN_EXISTING,0,NULL);
+    }
     if(input==INVALID_HANDLE_VALUE || output==INVALID_HANDLE_VALUE) {
+        if(!probe) launcher_log("CreateFileW stdio failed err=%lu",(unsigned long)GetLastError());
         if(input!=INVALID_HANDLE_VALUE)CloseHandle(input);
         if(output!=INVALID_HANDLE_VALUE)CloseHandle(output);
         return 3;
@@ -112,21 +176,38 @@ int main(int argc, char **argv) {
     ZeroMemory(&startup,sizeof(startup));startup.cb=sizeof(startup);
     startup.dwFlags=STARTF_USESTDHANDLES;startup.hStdInput=input;startup.hStdOutput=output;startup.hStdError=output;
     BOOL ok=CreateProcessW(binary,command,NULL,NULL,TRUE,0,NULL,NULL,&startup,&process);
+    DWORD create_err=ok ? 0 : GetLastError();
     CloseHandle(input);CloseHandle(output);
     if(!ok) {
+        if(!probe) launcher_log("CreateProcessW FAILED err=%lu",(unsigned long)create_err);
         if(owned){TerminateProcess(owned,0);CloseHandle(owned);DeleteFileW(pid_path);}
         return 4;
     }
     CloseHandle(process.hThread);
     DWORD result=0;
     if(stopping) {
-        if(WaitForSingleObject(owned,2500)!=WAIT_OBJECT_0)TerminateProcess(owned,0);
+        DWORD w1=WaitForSingleObject(owned,2500);
+        if(w1!=WAIT_OBJECT_0)TerminateProcess(owned,0);
         CloseHandle(owned);
-        if(WaitForSingleObject(process.hProcess,1000)!=WAIT_OBJECT_0)TerminateProcess(process.hProcess,0);
+        DWORD w2=WaitForSingleObject(process.hProcess,1000);
+        if(w2!=WAIT_OBJECT_0)TerminateProcess(process.hProcess,0);
+        launcher_log("stop: quit_helper_pid=%lu wait_owned=%lu wait_quit=%lu",(unsigned long)process.dwProcessId,(unsigned long)w1,(unsigned long)w2);
         kill_stale_nvda_processes(GetCurrentProcessId());
         DeleteFileW(pid_path);
-    } else save_pid(process.dwProcessId);
-    if(!strcmp(argv[1],"probe")) {
+    } else {
+        save_pid(process.dwProcessId);
+        if(!probe) {
+            DWORD early=WaitForSingleObject(process.hProcess,500);
+            if(early==WAIT_OBJECT_0) {
+                DWORD code=0;
+                GetExitCodeProcess(process.hProcess,&code);
+                launcher_log("start: child_pid=%lu EXITED EARLY code=0x%08lx",(unsigned long)process.dwProcessId,(unsigned long)code);
+            } else {
+                launcher_log("start: child_pid=%lu running after 500ms",(unsigned long)process.dwProcessId);
+            }
+        }
+    }
+    if(probe) {
         if(WaitForSingleObject(process.hProcess,90000)==WAIT_OBJECT_0)GetExitCodeProcess(process.hProcess,&result);
     }
     CloseHandle(process.hProcess);return (int)result;
