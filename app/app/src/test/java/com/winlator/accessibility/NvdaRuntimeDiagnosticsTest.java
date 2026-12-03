@@ -35,6 +35,26 @@ public class NvdaRuntimeDiagnosticsTest {
         reader.collect(config);assertFalse(log.snapshot("").contains("LAUNCHER_EVENT"));
         assertFalse(log.snapshot("").contains("STALE_EVENT"));
     }
+    @Test public void requiresCurrentHeartbeatAcknowledgementAndRevokesOnClose() throws Exception {
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        java.io.File config=java.nio.file.Files.createTempDirectory("diag-ack").toFile();
+        reader.publish(config);
+        String old=log.epoch();
+        log.setEnabled(false);reader.publish(config);
+        String current=log.epoch();
+        java.io.File heartbeat=new java.io.File(config,"winlator-key-status.json");
+        JSONObject state=new JSONObject().put("heartbeat",System.currentTimeMillis()/1000).put("session",SESSION)
+            .put("diagnosticEpoch",old).put("diagnosticEnabled",true);
+        java.nio.file.Files.write(heartbeat.toPath(),state.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertFalse(reader.acknowledged(config,SESSION,current,false));
+        state.put("diagnosticEpoch",current).put("diagnosticEnabled",false);
+        java.nio.file.Files.write(heartbeat.toPath(),state.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(reader.acknowledged(config,SESSION,current,false));
+        assertFalse(reader.acknowledged(config,SESSION,current,true));
+        log.setEnabled(true);reader.publish(config);reader.revoke(config);
+        String policy=new String(java.nio.file.Files.readAllBytes(new java.io.File(config,NvdaRuntimeDiagnostics.CONTROL).toPath()),java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(policy.startsWith("off "));assertTrue(log.enabled());
+    }
     @Test public void importsOnceAndRejectsAnotherNvdaSession() throws Exception {
         NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
         reader.accept(document(SESSION,1,2),SESSION);reader.accept(document(SESSION,1,2),SESSION);

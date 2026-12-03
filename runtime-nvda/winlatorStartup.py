@@ -693,13 +693,16 @@ def native_edit_text(hwnd, action=None):
     line_length = _message(hwnd, 0xc1, base)  # EM_LINELENGTH: scalar character index.
     if line_length < 0:
         return 'Chưa đọc được dòng hiện tại.'
-    # Read only the prefix required to cover the current line. The extra
-    # code unit is for WM_GETTEXT's terminator. Bound allocation independently
-    # of a length reported by the target application.
-    capacity = min(65537, base + min(line_length, 1024) + 1)
+    # Wine's cross-process WM_GETTEXT marshalling must not truncate a live
+    # Edit document. Reserve the complete bounded text plus terminator, then
+    # expose only the requested line. Refuse oversized/changed documents.
+    total = _message(hwnd, 0xe)
+    if total < 0 or total > 65536 or base > total:
+        return 'Chưa đọc được dòng hiện tại.'
+    capacity = total + 1
     value = ctypes.create_unicode_buffer(capacity)
     copied = _message(hwnd, 0xd, capacity, ctypes.addressof(value))
-    if copied < 0 or copied >= capacity:
+    if copied < 0 or copied >= capacity or copied != total:
         return 'Chưa đọc được dòng hiện tại.'
     if copied < base:
         return 'Chưa đọc được dòng hiện tại.'
@@ -1333,11 +1336,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._diagnosticContext = None
         self._diagnosticEnabled = False
         self._diagnosticEpoch = ''
+        self._diagnosticPolicyAck = (False, '')
         self._diagnosticProtected = None
         self._commandTimer = None
         self._feedbackTimer = None
         pre_speech.register(self._spoke)
-        self._refresh_diagnostic_policy()
         self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
         self._diagnosticThread.start()
         self._nativeHookReceiver = None
@@ -1382,6 +1385,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._diagnosticEnabled = enabled and not self._closed
             if self._diagnosticEnabled:
                 self._enable_fault_log()
+            self._diagnosticPolicyAck = (self._diagnosticEnabled, epoch)
 
     def _enable_fault_log(self):
         if self._closed or self._faultFile or not self._diagnosticEnabled:
@@ -1512,14 +1516,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                            focus=describe(info.focus, not self._protected_focus()),
                            active=int(info.active or 0), menu=int(info.menuOwner or 0))
             if obj is not None:
-                try:
-                    states = obj.states
-                    protected = controlTypes.State.PROTECTED in states
-                    editable = obj.role == controlTypes.Role.EDITABLETEXT
-                    context['nvda'] = dict(api=type(obj).__name__, windowHandle=int(getattr(obj, 'windowHandle', 0) or 0), childId=getattr(obj, 'IAccessibleChildID', None), role=getattr(obj.role, 'name', str(obj.role)), states=sorted(getattr(state, 'name', str(state)) for state in states),
-                                           name='[hidden]' if protected or editable else (obj.name or '')[:512])
-                except Exception as error:
-                    context['nvdaError'] = type(error).__name__
+                # Diagnostics must never fetch live COM properties (name,
+                # role or states) from a foreign provider merely to log them.
+                context['nvda'] = dict(api=type(obj).__name__,
+                    protected=self._diagnosticProtected)
             if windows:
                 if context['window']['kind'] == '#32770':
                     context['dialog'] = native_window_snapshot()
@@ -1572,7 +1572,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._diagnosticDirty = True
 
     def _diagnostic_loop(self):
-        while not self._diagnosticStop.wait(.2 if self._diagnosticEnabled else .5):
+        while not self._diagnosticStop.is_set():
             try:
                 self._refresh_diagnostic_policy()
                 if self._diagnosticEnabled:
@@ -1580,6 +1580,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             except Exception:
                 # Diagnostic disk I/O must never stop key or speech processing.
                 pass
+            self._diagnosticStop.wait(.2 if self._diagnosticEnabled else .5)
 
     def _spoke(self, speechSequence, **kwargs):
         if not self._protected_focus() and isinstance(speechSequence, list):
@@ -2855,8 +2856,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._check_pending_key()
                 if time.monotonic()-last >= 1:
                     self._clean_key_cancellations()
+                    diag_enabled, diag_epoch = getattr(self, '_diagnosticPolicyAck', (False, ''))
                     self._write('winlator-key-status.json', dict(version=1, state='ready', session=self._session,
-                        heartbeat=int(time.time()), commandProtocol=1, keyProtocol=1))
+                        heartbeat=int(time.time()), commandProtocol=1, keyProtocol=1,
+                        diagnosticEnabled=diag_enabled, diagnosticEpoch=diag_epoch))
                     last = time.monotonic()
                 request = self._read_request('winlator-key-command.json')
                 request['_keyChannel'] = True

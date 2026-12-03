@@ -22,6 +22,7 @@ public final class NvdaDiagnosticLog {
         if(enabled!=value){enabled=value;epoch=newEpoch();speechQueued.clear();}
     }
     public synchronized void resetSession(boolean value){clear();enabled=value;}
+    public synchronized void rotateEpoch(){epoch=newEpoch();speechQueued.clear();}
     synchronized boolean appendIfCurrent(String expected,String category,String details){
         if(!enabled||!epoch.equals(expected))return false;
         append(category,details);return true;

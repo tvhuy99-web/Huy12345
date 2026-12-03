@@ -109,6 +109,7 @@
     <string name="tool_diagnostics_clear">Clear logs</string>
     <string name="tool_diagnostics_export">Export logs</string>
     <string name="tool_diagnostics_cleared">Logs cleared</string>
+    <string name="tool_diagnostics_policy_failed">Could not confirm NVDA logging state</string>
     <string name="nvda_close_short">Close</string>
     <string name="nvda_auto_edit_dialog">Auto-open input dialog on text fields</string>
     <string name="nvda_gesture_send_enter">Send &amp; Enter</string>

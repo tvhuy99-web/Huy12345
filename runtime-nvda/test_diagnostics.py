@@ -347,8 +347,9 @@ class DiagnosticTests(unittest.TestCase):
             if msg==0xc9:return 1
             if msg==0xbb:return 10
             if msg==0xc1:return 6
+            if msg==0xe:return len('FIRST123\r\nSECOND\r\nTHIRD')
             if msg==0xd:
-                self.assertEqual(wparam,17)
+                self.assertEqual(wparam,len('FIRST123\r\nSECOND\r\nTHIRD')+1)
                 raw='FIRST123\r\nSECOND\r\nTHIRD'.encode('utf-16-le')[:(wparam-1)*2]
                 ctypes.memmove(lparam,raw+b'\0\0',len(raw)+2)
                 return len(raw)//2

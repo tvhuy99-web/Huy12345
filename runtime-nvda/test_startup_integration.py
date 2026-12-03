@@ -79,6 +79,8 @@ class NativeEditMarshallingTests(unittest.TestCase):
                 return line_base
             if code == 0xc1:
                 return line_length
+            if code == 0xe:
+                return len(raw.encode('utf-16-le'))//2
             if code == 0xb0:
                 self.assertEqual((wp, lp), (0, 0))
                 return selection
@@ -99,7 +101,12 @@ class NativeEditMarshallingTests(unittest.TestCase):
     def test_line_only_bounded_wm_gettext(self):
         result, calls = self.run_edit('down')
         self.assertEqual(result, 'SECOND_LINE')
-        self.assertEqual(next(wp for code, wp, _ in calls if code == 0xd), 24)
+        self.assertEqual(next(wp for code, wp, _ in calls if code == 0xd), len('FIRST_LINE\r\nSECOND_LINE\r\nTHIRD_LINE')+1)
+
+    def test_large_edit_refuses_pointer_query(self):
+        result,calls=self.run_edit('down',raw='x'*65537,line_base=0,line_length=65537)
+        self.assertIn('Chưa đọc',result)
+        self.assertFalse(any(code==0xd for code,_,_ in calls))
 
     def test_caret_and_selection_use_scalar_messages(self):
         self.assertEqual(self.run_edit('right')[0], 'S')

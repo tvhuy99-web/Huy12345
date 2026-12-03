@@ -93,6 +93,7 @@ public final class NvdaController implements AutoCloseable {
         }));
         try {androidSpeech=new NvdaAndroidSpeech(activity,preferences,this::updateVoiceView);}
         catch(Exception e) {NvdaDiagnosticLog.error("speech.init.failed",e);}
+        NvdaDiagnosticLog.shared().rotateEpoch();
         updateDiagnosticCollection();
     }
     NvdaController(android.content.Context context, File baseDir, SharedPreferences preferences, Executor worker) {
@@ -111,29 +112,68 @@ public final class NvdaController implements AutoCloseable {
         this.channel = new NvdaCommandChannel(new File(base, "config"));
         this.feedback = new NvdaFeedbackScheduler(main, (id, finished) -> finished.run());
     }
-    private void updateDiagnosticCollection() {
+    private boolean updateDiagnosticCollection() {
         if(diagnosticTask!=null){diagnosticTask.cancel(false);diagnosticTask=null;}
-        if(diagnosticWorker==null||closed)return;
+        if(diagnosticWorker==null||closed)return false;
         File config=new File(base,"config");
         try {runtimeDiagnostics.publish(config);}
-        catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);}
+        catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);return false;}
         if(NvdaDiagnosticLog.isEnabled())diagnosticTask=diagnosticWorker.scheduleWithFixedDelay(
             ()->{if(!closed)runtimeDiagnostics.collect(config);},0,300,TimeUnit.MILLISECONDS);
+        return true;
     }
-    public void setDiagnosticsEnabled(boolean enabled) {
+    private void saveDiagnosticPreference() {
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
+            .putBoolean(NvdaDiagnosticLog.PREF_ENABLED,NvdaDiagnosticLog.isEnabled()).apply();
+    }
+    /** Guest acknowledgement rides the existing key heartbeat; never claim
+     * successful disable while a live guest has not acknowledged the policy.
+     * No recurring Android diagnostic polling remains after OFF. */
+    private void confirmDiagnosticPolicy(boolean published,java.util.function.Consumer<Boolean> result) {
+        if(!published){result.accept(false);return;}
+        if(!ready||activeSessionId.isEmpty()){result.accept(true);return;}
+        final String expected=NvdaDiagnosticLog.currentEpoch(), session=activeSessionId;
+        final boolean enabled=NvdaDiagnosticLog.isEnabled();
+        final File config=new File(base,"config");
+        final long deadline=android.os.SystemClock.elapsedRealtime()+4500;
+        Runnable check=new Runnable(){
+            public void run(){
+                if(closed||!expected.equals(NvdaDiagnosticLog.currentEpoch())){
+                    main.post(()->result.accept(false));return;
+                }
+                if(runtimeDiagnostics.acknowledged(config,session,expected,enabled)){
+                    main.post(()->result.accept(true));return;
+                }
+                if(android.os.SystemClock.elapsedRealtime()>=deadline){
+                    main.post(()->result.accept(false));return;
+                }
+                try{diagnosticWorker.schedule(this,150,TimeUnit.MILLISECONDS);}
+                catch(RejectedExecutionException e){main.post(()->result.accept(false));}
+            }
+        };
+        try {diagnosticWorker.execute(check);}
+        catch(RejectedExecutionException e){result.accept(false);}
+    }
+    public void setDiagnosticsEnabled(boolean enabled,java.util.function.Consumer<Boolean> result) {
         if(!enabled&&NvdaDiagnosticLog.isEnabled())collectDiagnostics();
         NvdaDiagnosticLog.shared().setEnabled(enabled);
         if(androidSpeech!=null)androidSpeech.clearDiagnosticTiming();
-        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
-            .putBoolean(NvdaDiagnosticLog.PREF_ENABLED,enabled).apply();
-        updateDiagnosticCollection();
+        boolean published=updateDiagnosticCollection();
+        if(!published&&enabled){
+            // A failed enable never leaves Android recording alone while the
+            // guest is disabled. Revert to OFF and surface the failure.
+            NvdaDiagnosticLog.shared().setEnabled(false);
+            updateDiagnosticCollection();
+        }
+        saveDiagnosticPreference();
+        confirmDiagnosticPolicy(published,result);
     }
-    public void clearDiagnostics() {
+    public void clearDiagnostics(java.util.function.Consumer<Boolean> result) {
         NvdaDiagnosticLog.shared().clear();
         if(androidSpeech!=null)androidSpeech.clearDiagnosticTiming();
         com.winlator.alsaserver.AudioDiagnosticState.reset();
         NvdaGestureDiagnostics.deleteReport(context);
-        updateDiagnosticCollection();
+        confirmDiagnosticPolicy(updateDiagnosticCollection(),result);
     }
     public void collectDiagnostics() {
         if(NvdaDiagnosticLog.isEnabled())runtimeDiagnostics.collect(new File(base,"config"));
@@ -184,7 +224,10 @@ public final class NvdaController implements AutoCloseable {
                 File config = new File(base,"config");
                 File plugin = new File(config,"addons/winlatorStartup/globalPlugins");
                 if (!plugin.isDirectory() && !plugin.mkdirs()) throw new IOException("Cannot prepare NVDA configuration");
-                try {runtimeDiagnostics.publish(config);}catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);}
+                synchronized(runtimeDiagnostics) {
+                    if(closed||session!=generation)return;
+                    try {runtimeDiagnostics.publish(config);}catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);}
+                }
                 copyAsset("nvda/config-template.ini",new File(config,"nvda.ini"),true);
                 copyAsset("nvda/addon-manifest.ini",new File(plugin.getParentFile(),"manifest.ini"),false);
                 copyAsset("nvda/winlatorStartup.py",new File(plugin,"winlatorStartup.py"),false);
@@ -733,8 +776,10 @@ public final class NvdaController implements AutoCloseable {
     }
     @Override public void close() {
         NvdaDiagnosticLog.record("runtime.close","Closing runtime bridge");collectDiagnostics();
+        closed=true;
         if(diagnosticTask!=null)diagnosticTask.cancel(false);
-        closed=true;inputEpoch++;feedback.cancel();keyCommands.shutdownNow();if(diagnosticWorker!=null)diagnosticWorker.shutdownNow();keySender.cancel();generation++;main.removeCallbacksAndMessages(null);if(worker instanceof ExecutorService)((ExecutorService)worker).shutdownNow();commands.shutdownNow();
+        try {runtimeDiagnostics.revoke(new File(base,"config"));}catch(IOException error){NvdaDiagnosticLog.error("diagnostic.revoke",error);}
+        inputEpoch++;feedback.cancel();keyCommands.shutdownNow();if(diagnosticWorker!=null)diagnosticWorker.shutdownNow();keySender.cancel();generation++;main.removeCallbacksAndMessages(null);if(worker instanceof ExecutorService)((ExecutorService)worker).shutdownNow();commands.shutdownNow();
         if(androidSpeech!=null)androidSpeech.close();
         if(dialog!=null && dialog.isShowing())dialog.dismiss();
     }

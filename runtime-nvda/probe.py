@@ -37,14 +37,14 @@ def exercise_diagnostic_switch(config, logs):
     if journal.exists():
         shutil.copyfile(journal,logs/'tool-diagnostics-before-switch.json')
     publish('off '+'b'*32)
-    wait_for(lambda:not journal.exists())
+    wait_for(lambda:not journal.exists() and json.loads((config/'winlator-key-status.json').read_text())['diagnosticEpoch']=='b'*32 and not json.loads((config/'winlator-key-status.json').read_text())['diagnosticEnabled'])
     start = json.loads((config/'winlator-key-status.json').read_text())['heartbeat']
     wait_for(lambda:json.loads((config/'winlator-key-status.json').read_text())['heartbeat']>start)
     time.sleep(.7)
     assert not journal.exists(), 'Journal was recreated while logging was disabled'
     assert not (config/('winlator-fault-'+'b'*32+'.log')).exists()
     publish('on '+'c'*32)
-    wait_for(lambda:json.loads(journal.read_text())['epoch']=='c'*32)
+    wait_for(lambda:json.loads(journal.read_text())['epoch']=='c'*32 and json.loads((config/'winlator-key-status.json').read_text())['diagnosticEpoch']=='c'*32 and json.loads((config/'winlator-key-status.json').read_text())['diagnosticEnabled'])
     print('PASS: disabling diagnostics stops guest journal writes while key heartbeat stays live; enabling starts a fresh epoch',flush=True)
 
 
@@ -126,8 +126,8 @@ def probe():
                     print('NVDA native hook integration failed: ' + str(error), flush=True)
                     traceback.print_exc()
                 try:
-                    exercise(wine, env, prefix, log, output)
                     exercise_diagnostic_switch(config, logs)
+                    exercise(wine, env, prefix, log, output)
                     touch = True
                 except Exception as error:
                     print('NVDA touch integration failed: ' + str(error), flush=True)

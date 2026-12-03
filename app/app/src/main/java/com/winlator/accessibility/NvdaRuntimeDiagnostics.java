@@ -18,23 +18,43 @@ public final class NvdaRuntimeDiagnostics {
      */
     public synchronized void publish(File config) throws IOException {
         if(!config.isDirectory()&&!config.mkdirs())throw new IOException("Cannot prepare diagnostic control");
-        File target=new File(config,CONTROL), temp=new File(config,CONTROL+".tmp");
         String current=log.epoch();
+        writePolicy(config,current,log.enabled());
+        cleanObsolete(config,current);
+        if(!log.enabled())new File(config,"winlator-diagnostics.json").delete();
+    }
+    public synchronized void revoke(File config) throws IOException {
+        if(config.isDirectory())writePolicy(config,log.epoch(),false);
+    }
+    private static void writePolicy(File config,String current,boolean enabled) throws IOException {
+        File target=new File(config,CONTROL), temp=new File(config,CONTROL+".tmp");
         try {
             try(FileOutputStream out=new FileOutputStream(temp)){
-                out.write(((log.enabled()?"on ":"off ")+current+"\n").getBytes(StandardCharsets.US_ASCII));
+                out.write(((enabled?"on ":"off ")+current+"\n").getBytes(StandardCharsets.US_ASCII));
             }
             Files.move(temp.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
         }catch(IOException error){
             // Fail closed if the old policy cannot be atomically replaced.
             target.delete();temp.delete();throw error;
         }
+    }
+    private static void cleanObsolete(File config,String current) {
         File[] obsolete=config.listFiles((dir,name)->(
             name.matches("winlator-(launcher|fault)-[a-f0-9]{32}\\.log")&&!name.endsWith(current+".log"))
             ||name.equals("winlator-nvda-fault.log"));
         if(obsolete!=null)for(File file:obsolete)file.delete();
         new File(config.getParentFile(),"winlator-nvda-launcher.log").delete();
-        if(!log.enabled())new File(config,"winlator-diagnostics.json").delete();
+    }
+    public synchronized boolean acknowledged(File config,String session,String expected,boolean enabled) {
+        try {
+            JSONObject state=read(new File(config,"winlator-key-status.json"));
+            long age=System.currentTimeMillis()/1000-state.getLong("heartbeat");
+            boolean ok=age>=-5&&age<=15&&session.equals(state.optString("session"))
+                &&expected.equals(state.optString("diagnosticEpoch"))&&state.has("diagnosticEnabled")
+                &&state.getBoolean("diagnosticEnabled")==enabled;
+            if(ok)cleanObsolete(config,expected);
+            return ok;
+        }catch(Exception ignored){return false;}
     }
     private void beginEpoch(String current) {
         if(!current.equals(epoch)){epoch=current;session="";last=launcherOffset=faultOffset=0;}

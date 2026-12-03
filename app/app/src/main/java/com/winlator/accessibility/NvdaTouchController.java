@@ -563,10 +563,28 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         View previousFocus=AccessibilitySupport.captureFocus(activity);
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(activity)
             .setTitle(R.string.nvda_export_log).setView(box).create();
-        enabled.setOnCheckedChangeListener((v,checked)->nvda.setDiagnosticsEnabled(checked));
-        clear.setOnClickListener(v->{nvda.clearDiagnostics();menuSources.clear();lastMultiGesture=lastMultiAction="chưa có";
+        java.util.function.Consumer<Boolean> controlsAvailable=available->{
+            enabled.setEnabled(available);clear.setEnabled(available);export.setEnabled(available);
+        };
+        java.util.function.Consumer<Boolean> policyResult=ok->{
+            if(!dialog.isShowing())return;
+            enabled.setChecked(NvdaDiagnosticLog.isEnabled());
+            controlsAvailable.accept(true);
+            if(!ok)android.widget.Toast.makeText(activity,R.string.tool_diagnostics_policy_failed,android.widget.Toast.LENGTH_LONG).show();
+        };
+        enabled.setOnCheckedChangeListener((v,checked)->{
+            if(checked==NvdaDiagnosticLog.isEnabled()&&enabled.isEnabled())return;
+            if(!enabled.isEnabled())return;
+            controlsAvailable.accept(false);
+            nvda.setDiagnosticsEnabled(checked,policyResult);
+        });
+        clear.setOnClickListener(v->{controlsAvailable.accept(false);
+            menuSources.clear();lastMultiGesture=lastMultiAction="chưa có";
             touchInput.clearDiagnostics();windowTouch.clearDiagnostics();gestures.clearDiagnostics();
-            android.widget.Toast.makeText(activity,R.string.tool_diagnostics_cleared,android.widget.Toast.LENGTH_SHORT).show();});
+            nvda.clearDiagnostics(ok->{policyResult.accept(ok);
+                if(ok&&dialog.isShowing())android.widget.Toast.makeText(activity,R.string.tool_diagnostics_cleared,android.widget.Toast.LENGTH_SHORT).show();
+            });
+        });
         export.setOnClickListener(v->{
             nvda.collectDiagnostics();
             String details=NvdaDiagnosticLog.isEnabled()?diagnosticDetails():"";
