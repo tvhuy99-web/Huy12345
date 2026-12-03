@@ -111,7 +111,36 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait):
         command('close_window');wait(lambda:fixture.poll() is not None)
         print('PASS: explicit native close command closes the actual Windows fixture; no process termination',flush=True)
         (base/'touch-fixture.json').unlink(missing_ok=True)
-        fixture=subprocess.Popen([wine,str(Path(__file__).with_name('touch-fixture.exe')),'editor','confirm'],env=env,stdout=output,stderr=output)
+        import shutil
+        fix_env=dict(env)
+        if shutil.which('gcc'):
+            bt_c='/tmp/abort_bt.c'; bt_so='/tmp/abort_bt.so'
+            Path(bt_c).write_text(r"""#define _GNU_SOURCE
+#include <execinfo.h>
+#include <signal.h>
+#include <dlfcn.h>
+#include <stdio.h>
+#include <unistd.h>
+static void on_abort(int sig){
+    void *buf[64]; int n=backtrace(buf,64);
+    fprintf(stderr,"=== ABORT BACKTRACE (%d frames) ===\n",n);
+    for(int i=0;i<n;i++){
+        Dl_info info;
+        if(dladdr(buf[i],&info))
+            fprintf(stderr,"#%d %p %s(%s+0x%lx) [base %p]\n",i,buf[i],info.dli_fname?info.dli_fname:"?",info.dli_sname?info.dli_sname:"?",(unsigned long)((char*)buf[i]-(char*)(info.dli_saddr?info.dli_saddr:info.dli_fbase)),info.dli_fbase);
+        else
+            fprintf(stderr,"#%d %p\n",i,buf[i]);
+    }
+    fflush(stderr);
+    signal(sig,SIG_DFL); raise(sig);
+}
+__attribute__((constructor)) static void init(void){
+    struct sigaction sa={0}; sa.sa_handler=on_abort; sigaction(SIGABRT,&sa,NULL);
+}
+""")
+            subprocess.run(['gcc','-shared','-fPIC',bt_c,'-ldl','-o',bt_so],check=True)
+            fix_env['LD_PRELOAD']=bt_so
+        fixture=subprocess.Popen([wine,str(Path(__file__).with_name('touch-fixture.exe')),'editor','confirm'],env=fix_env,stdout=output,stderr=output)
         wait(lambda:snapshot()['focus']==103)
         windows=subprocess.check_output(['xdotool','search','--onlyvisible','--name','^NVDA touch navigation test$'],env=env,text=True).splitlines()
         subprocess.run(['xdotool','windowfocus','--sync',windows[-1]],env=env,stdout=output,stderr=output,timeout=5,check=True)
