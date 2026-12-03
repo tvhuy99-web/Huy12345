@@ -11,6 +11,12 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28)
 public class NvdaSpeechFrameTest {
+    @Test public void onlyKnownApiLabelsCanReachDiagnosticHistory() {
+        for(String api:new String[]{"nvda_controller","tolk","sapi","uia_notification"})
+            assertEquals(api,NvdaAndroidSpeech.diagnosticApi(api));
+        assertEquals("unknown",NvdaAndroidSpeech.diagnosticApi("private-text"));
+        assertEquals("unknown",NvdaAndroidSpeech.diagnosticApi(""));
+    }
     @Test public void preservesVietnameseAcrossPartialNetworkReads() throws Exception {
         String text="Ổ đĩa thứ hai. Tiếng Việt.";
         byte[] json=new JSONObject().put("text",text).toString().getBytes(StandardCharsets.UTF_8);

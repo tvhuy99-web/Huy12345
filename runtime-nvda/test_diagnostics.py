@@ -24,7 +24,7 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample'}]
@@ -55,6 +55,28 @@ class DiagnosticTests(unittest.TestCase):
         obj.saved = []
         obj._write = lambda name, data: obj.saved.append((name, data))
         return obj
+
+    def test_summary_is_disabled_without_touching_sources_and_records_bounded_snapshot(self):
+        obj=self.subject()
+        class Counter:
+            calls=0
+            def stats(self):
+                self.calls+=1
+                return {'max_workers': 3, 'resource_rejections': 2}
+        obj._safeQuery=Counter()
+        obj._diagnosticEnabled=False
+        obj._diagnostic_summary()
+        self.assertEqual(list(obj._diagnosticEvents),[])
+        self.assertEqual(obj._safeQuery.calls,0)
+        obj._diagnosticEnabled=True
+        obj._diagnostic_summary()
+        events=list(obj._diagnosticEvents)
+        self.assertTrue(any(row['kind']=='safequery.summary' and 'resource_rejections' in row['details'] for row in events))
+        self.assertTrue(any(row['kind']=='native.hook.summary' for row in events))
+        self.assertTrue(any(row['kind']=='resource.nvda' for row in events))
+        obj._diagnostic_summary()
+        self.assertEqual(list(obj._diagnosticEvents),events)
+        self.assertEqual(obj._safeQuery.calls,1)
 
     def test_disabled_diagnostics_do_not_record_query_or_flush_but_keep_speech_state(self):
         obj=self.subject()

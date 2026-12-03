@@ -5,6 +5,7 @@
  * in standard C11 COM, forwarding speech to Android TTS via winlator_speech_common.h.
  */
 #define COBJMACROS
+#define WS_SOURCE "sapi"
 #include "winlator_speech_common.h"
 #include <objbase.h>
 #include <oleauto.h>

@@ -22,6 +22,7 @@ public final class NvdaRuntimeDiagnostics {
         writePolicy(config,current,log.enabled());
         cleanObsolete(config,current);
         if(!log.enabled())new File(config,"winlator-diagnostics.json").delete();
+        else log.appendIfCurrent(current,"diagnostic.policy","published=true; enabled=true; epoch="+current);
     }
     public synchronized void revoke(File config) throws IOException {
         if(config.isDirectory())writePolicy(config,log.epoch(),false);

@@ -45,7 +45,7 @@ public final class NvdaController implements AutoCloseable {
     private Runnable queuedMessage;
     private final java.util.concurrent.ScheduledExecutorService diagnosticWorker;
     private final NvdaRuntimeDiagnostics runtimeDiagnostics=new NvdaRuntimeDiagnostics();
-    private java.util.concurrent.ScheduledFuture<?> diagnosticTask;
+    private java.util.concurrent.ScheduledFuture<?> diagnosticTask, resourceTask;
     private final Set<String> retiredSessionIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile boolean closed;
     private volatile int generation;
@@ -114,12 +114,26 @@ public final class NvdaController implements AutoCloseable {
     }
     private boolean updateDiagnosticCollection() {
         if(diagnosticTask!=null){diagnosticTask.cancel(false);diagnosticTask=null;}
+        if(resourceTask!=null){resourceTask.cancel(false);resourceTask=null;}
         if(diagnosticWorker==null||closed)return false;
         File config=new File(base,"config");
         try {runtimeDiagnostics.publish(config);}
         catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);return false;}
-        if(NvdaDiagnosticLog.isEnabled())diagnosticTask=diagnosticWorker.scheduleWithFixedDelay(
-            ()->{if(!closed)runtimeDiagnostics.collect(config);},0,300,TimeUnit.MILLISECONDS);
+        if(NvdaDiagnosticLog.isEnabled()) {
+            String epoch=NvdaDiagnosticLog.currentEpoch();
+            NvdaResourceDiagnostics sampler=new NvdaResourceDiagnostics(context,epoch);
+            diagnosticTask=diagnosticWorker.scheduleWithFixedDelay(
+                ()->{if(!closed)runtimeDiagnostics.collect(config);},0,300,TimeUnit.MILLISECONDS);
+            resourceTask=diagnosticWorker.scheduleWithFixedDelay(
+                ()->{if(!closed)sampler.sample();},0,15,TimeUnit.SECONDS);
+            if(activity!=null&&activity.getContainer()!=null) {
+                com.winlator.container.Container c=activity.getContainer();
+                NvdaDiagnosticLog.record("runtime.config","wineConfigured="+c.getWineVersion()+"; box64PresetConfigured="+c.getBox64Preset()
+                    +"; locale="+c.getEffectiveLCAll()+"; screenConfigured="+c.getScreenSize()
+                    +"; supportedAbis="+java.util.Arrays.toString(android.os.Build.SUPPORTED_ABIS)
+                    +"; logicalCores="+Runtime.getRuntime().availableProcessors());
+            }
+        }
         return true;
     }
     private void saveDiagnosticPreference() {
@@ -142,6 +156,7 @@ public final class NvdaController implements AutoCloseable {
                     main.post(()->result.accept(false));return;
                 }
                 if(runtimeDiagnostics.acknowledged(config,session,expected,enabled)){
+                    if(enabled&&NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.shared().appendIfCurrent(expected,"diagnostic.policy","guest_acknowledged=true; enabled=true");
                     main.post(()->result.accept(true));return;
                 }
                 if(android.os.SystemClock.elapsedRealtime()>=deadline){
@@ -155,7 +170,10 @@ public final class NvdaController implements AutoCloseable {
         catch(RejectedExecutionException e){result.accept(false);}
     }
     public void setDiagnosticsEnabled(boolean enabled,java.util.function.Consumer<Boolean> result) {
-        if(!enabled&&NvdaDiagnosticLog.isEnabled())collectDiagnostics();
+        if(!enabled&&NvdaDiagnosticLog.isEnabled()) {
+            collectDiagnostics();
+            NvdaDiagnosticLog.record("diagnostic.policy","disable_requested; subsequent optional writes disabled");
+        }
         NvdaDiagnosticLog.shared().setEnabled(enabled);
         if(androidSpeech!=null)androidSpeech.clearDiagnosticTiming();
         boolean published=updateDiagnosticCollection();
@@ -778,6 +796,7 @@ public final class NvdaController implements AutoCloseable {
         NvdaDiagnosticLog.record("runtime.close","Closing runtime bridge");collectDiagnostics();
         closed=true;
         if(diagnosticTask!=null)diagnosticTask.cancel(false);
+        if(resourceTask!=null)resourceTask.cancel(false);
         try {runtimeDiagnostics.revoke(new File(base,"config"));}catch(IOException error){NvdaDiagnosticLog.error("diagnostic.revoke",error);}
         inputEpoch++;feedback.cancel();keyCommands.shutdownNow();if(diagnosticWorker!=null)diagnosticWorker.shutdownNow();keySender.cancel();generation++;main.removeCallbacksAndMessages(null);if(worker instanceof ExecutorService)((ExecutorService)worker).shutdownNow();commands.shutdownNow();
         if(androidSpeech!=null)androidSpeech.close();

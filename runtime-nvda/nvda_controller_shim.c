@@ -3,6 +3,7 @@
  * Forwards game speech calls (nvdaController_speakText / cancelSpeech / speakSsml)
  * directly to the authenticated Android TTS host (NvdaAndroidSpeech) over 127.0.0.1.
  */
+#define WS_SOURCE "nvda_controller"
 #include "winlator_speech_common.h"
 #include <ctype.h>
 #include <wctype.h>

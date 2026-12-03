@@ -17,6 +17,10 @@
 #include <wchar.h>
 
 #define WS_VOICE_CONFIG_PATH L"C:\\winlator-nvda\\config\\winlator-android-voice.json"
+/* Identity is fixed by each shim at compile time. No text/token is logged. */
+#ifndef WS_SOURCE
+#define WS_SOURCE "unknown"
+#endif
 #define WS_MAX_FRAME_BYTES   65536
 #define WS_MAX_TEXT_UTF8     10000
 #define WS_SOCKET_TIMEOUT_MS 250
@@ -200,9 +204,9 @@ static BOOL ws_ensure_connected(void) {
 
     char hello[256];
     int hlen = snprintf(hello, sizeof(hello),
-                        "{\"type\":\"hello\",\"version\":1,\"token\":\"%s\",\"client\":\"game\",\"directProtocol\":2}",
-                        token);
-    if (hlen <= 0 || !ws_send_frame(s, hello, hlen)) {
+                        "{\"type\":\"hello\",\"version\":1,\"token\":\"%s\",\"client\":\"game\",\"directProtocol\":2,\"api\":\"%s\",\"bits\":%u}",
+                        token, WS_SOURCE, (unsigned)(sizeof(void *)*8));
+    if (hlen <= 0 || hlen >= (int)sizeof(hello) || !ws_send_frame(s, hello, hlen)) {
         closesocket(s);
         return FALSE;
     }

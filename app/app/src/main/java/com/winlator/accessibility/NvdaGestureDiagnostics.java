@@ -18,7 +18,10 @@ public final class NvdaGestureDiagnostics {
         String header="Nhật ký công cụ Winlator "+info.versionName+" ("+info.versionCode+")"
             +"\nThiết bị: "+Build.MANUFACTURER+" "+Build.MODEL
             +"; Android "+Build.VERSION.RELEASE+"; API "+Build.VERSION.SDK_INT
-            +"\nGhi từ lần mở ứng dụng này; thời gian UTC. Nội dung gõ trực tiếp và ô mật khẩu được che.\n"+com.winlator.alsaserver.AudioDiagnosticState.formatSummary()+"\n"+details;
+            +"\nGhi từ lần mở ứng dụng này; thời gian UTC. Nội dung gõ trực tiếp và ô mật khẩu được che."
+            +"\nGhi nhật ký tại thời điểm xuất: "+(NvdaDiagnosticLog.isEnabled()?"bật":"tắt")
+            +"\nCPU tính theo một lõi; số đo không khả dụng không phải số 0. Callback TTS không phải âm thanh tại loa."
+            +"\n"+com.winlator.alsaserver.AudioDiagnosticState.formatSummary()+"\n"+details;
         return NvdaDiagnosticLog.shared().snapshot(header);
     }
     public enum ExportResult {COPIED,SHARED,FAILED}

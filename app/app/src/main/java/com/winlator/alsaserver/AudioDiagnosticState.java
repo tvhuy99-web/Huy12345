@@ -46,6 +46,7 @@ public final class AudioDiagnosticState {
         driver = audioDriver != null && !audioDriver.isEmpty() ? audioDriver : "unknown";
         driverConfig = config != null ? config : "";
         directSound = parseDirectSound(wincomponents);
+        NvdaDiagnosticLog.record("audio.config","driver="+driver+"; dsound="+directSound+"; cfg="+driverConfig);
     }
 
     private static String parseDirectSound(String wincomponents) {
@@ -61,6 +62,7 @@ public final class AudioDiagnosticState {
     public static void recordAlsaServerStarted() {
         if(!NvdaDiagnosticLog.isEnabled())return;
         alsaServerStarted = true;
+        NvdaDiagnosticLog.record("audio.alsa.start","started=true");
     }
 
     public static void recordPulseAudioStarted(int pid) {
@@ -70,11 +72,17 @@ public final class AudioDiagnosticState {
 
     public static void recordPulseAudioStarted(int pid, int performanceMode) {
         if(!NvdaDiagnosticLog.isEnabled())return;
-        pulseAudioStarted = true;
+        pulseAudioStarted = pid>0;
         pulseAudioPid = pid;
         pulseAudioPerformanceMode = performanceMode;
+        NvdaDiagnosticLog.record("audio.pulse.start","pid="+pid+"; performanceMode="+performanceMode+"; actualLatencyMs=unavailable; underruns=unavailable");
     }
 
+    public static void recordPulseAudioStopped() {
+        if(!NvdaDiagnosticLog.isEnabled())return;
+        pulseAudioStarted=false;pulseAudioPid=-1;
+        NvdaDiagnosticLog.record("audio.pulse.stop","stopped=true");
+    }
     public static void recordAlsaConnection() {
         if(!NvdaDiagnosticLog.isEnabled())return;
         alsaConnections.incrementAndGet();
@@ -86,6 +94,7 @@ public final class AudioDiagnosticState {
         if (ok) prepareOk.incrementAndGet();
         else prepareFail.incrementAndGet();
         if (details != null) lastPrepare = details;
+        NvdaDiagnosticLog.record("audio.alsa.prepare","ok="+ok+"; "+lastPrepare);
     }
 
     public static void recordWrite(int bytes, boolean hasNonZero) {
@@ -99,8 +108,10 @@ public final class AudioDiagnosticState {
         if(!NvdaDiagnosticLog.isEnabled())return;
         lastSampleRate = sampleRate;
         lastChannels = channels;
+        int previous=lastUnderrunCount;
         lastUnderrunCount = underrunCount;
         lastBufferFrames = bufferFrames;
+        if(underrunCount!=previous)NvdaDiagnosticLog.record("audio.alsa.underrun","previous="+previous+"; actual="+underrunCount+"; frames="+bufferFrames);
     }
 
     public static void recordBufferResize(boolean ok,int target,int actual) {
@@ -108,10 +119,14 @@ public final class AudioDiagnosticState {
         if(ok)resizeOk.incrementAndGet();else resizeFailed.incrementAndGet();
         lastResizeTarget=target;
         lastBufferFrames=actual;
+        NvdaDiagnosticLog.record("audio.alsa.resize","ok="+ok+"; targetFrames="+target+"; actualFrames="+actual);
     }
     public static void recordWriteError(String error) {
         if(!NvdaDiagnosticLog.isEnabled())return;
-        if (error != null) lastWriteError = error;
+        if(error!=null&&!error.equals(lastWriteError)) {
+            lastWriteError=error;
+            NvdaDiagnosticLog.record("audio.alsa.write.error",lastWriteError);
+        }
     }
 
     public static int getLastSampleRate() {

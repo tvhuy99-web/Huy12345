@@ -10,6 +10,8 @@ public final class NvdaTouchDispatcher {
     private final Consumer<Boolean> intercept;
     private boolean capturing;
     private int maximumFingers,firstLockFingers,lockCalls;
+    private long lastLoggedMove;
+    private String diagnosticEpoch="";
     private String lastMultiInterception="chưa có";
 
     public NvdaTouchDispatcher(NvdaGestureRecognizer recognizer,Consumer<Boolean> intercept) {
@@ -17,7 +19,17 @@ public final class NvdaTouchDispatcher {
     }
     public boolean dispatch(MotionEvent event,boolean available) {
         int action=event.getActionMasked();
-        if(NvdaDiagnosticLog.isEnabled()&&(capturing||available))NvdaDiagnosticLog.record("touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
+        if(NvdaDiagnosticLog.isEnabled()&&(capturing||available)) {
+            String epoch=NvdaDiagnosticLog.currentEpoch();
+            if(!epoch.equals(diagnosticEpoch)){diagnosticEpoch=epoch;lastLoggedMove=0;}
+            // Preserve every pointer transition and cancellation. Summarized
+            // MOVE counts remain in gesture.sequence; cap raw MOVE to 10 Hz.
+            if(action==MotionEvent.ACTION_DOWN)lastLoggedMove=0;
+            if(action!=MotionEvent.ACTION_MOVE||lastLoggedMove==0||event.getEventTime()-lastLoggedMove>=100) {
+                if(action==MotionEvent.ACTION_MOVE)lastLoggedMove=event.getEventTime();
+                NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
+            }
+        }
         if(action==MotionEvent.ACTION_DOWN) {
             if(capturing)cancel();
             capturing=available&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN);
@@ -51,6 +63,6 @@ public final class NvdaTouchDispatcher {
         return true;
     }
     public void cancel() {if(capturing)NvdaDiagnosticLog.record("touch.cancel","Local cancellation");capturing=false;recognizer.cancel();intercept.accept(false);}
-    public void clearDiagnostics(){maximumFingers=firstLockFingers=lockCalls=0;lastMultiInterception="chưa có";}
+    public void clearDiagnostics(){maximumFingers=firstLockFingers=lockCalls=0;lastMultiInterception="chưa có";lastLoggedMove=0;diagnosticEpoch="";}
     public String diagnostics() {return "Khóa chuỗi nhiều ngón gần nhất: "+lastMultiInterception;}
 }

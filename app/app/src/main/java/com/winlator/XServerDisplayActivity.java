@@ -253,7 +253,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             int[] limitedSize = graphicsPerformanceMode.limitSize(screenInfo.width, screenInfo.height);
             screenInfo = new ScreenInfo(limitedSize[0], limitedSize[1]);
-            com.winlator.accessibility.NvdaDiagnosticLog.record("graphics.mode", "mode="+graphicsPerformanceMode.id+"; desktop="+screenInfo);
+            if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled()) {
+                com.winlator.accessibility.NvdaDiagnosticLog.record("graphics.mode", "mode="+graphicsPerformanceMode.id+"; desktop="+screenInfo);
+                com.winlator.accessibility.NvdaDiagnosticLog.record("runtime.graphics", "driver="+graphicsDriver+"; dxwrapper="+dxwrapper);
+            }
 
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);

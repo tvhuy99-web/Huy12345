@@ -25,7 +25,9 @@ import java.util.List;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
-    private static int pid = -1;
+    private static volatile int pid = -1;
+    /** Linux launcher PID, not an aggregate Wine/Box64 process-tree metric. */
+    public static int diagnosticPid() {return pid;}
     private EnvVars envVars;
     private String box64Preset = Box64Preset.CONSERVATIVE;
     private Callback<Integer> terminationCallback;
@@ -38,6 +40,11 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             extractBox64File();
             copyDefaultBox64RCFile();
             pid = execGuestProgram();
+            if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled()) {
+                SharedPreferences p=PreferenceManager.getDefaultSharedPreferences(environment.getContext());
+                com.winlator.accessibility.NvdaDiagnosticLog.record("runtime.box64","version="+p.getString("current_box64_version","")
+                    +"; configured="+p.getString("box64_version",DefaultVersion.BOX64)+"; preset="+box64Preset+"; launcherPid="+pid);
+            }
         }
     }
 
@@ -116,6 +123,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             synchronized (lock) {
                 pid = -1;
             }
+            if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("runtime.guest.exit","status="+status);
             if (terminationCallback != null) terminationCallback.call(status);
         });
     }

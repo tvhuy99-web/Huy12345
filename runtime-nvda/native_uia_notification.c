@@ -9,6 +9,7 @@
  * Uses safe IAT + GetProcAddress hooking only (no inline code patching),
  * compatible with Box64 ARM64 Dynarec and WoW64.
  */
+#define WS_SOURCE "uia_notification"
 #include "winlator_speech_common.h"
 #include <oleauto.h>
 #include <tlhelp32.h>

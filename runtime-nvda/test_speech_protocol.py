@@ -44,6 +44,9 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             hello = self.receive()
             assert hello.get('token') == self.server.token and hello.get('directProtocol') == 2
+            assert hello.get('api') in ('nvda_controller','tolk','sapi'), 'Missing shim identity'
+            assert hello.get('bits') in (32,64), 'Missing shim bitness'
+            self.server.sources.add((hello['api'],hello['bits']))
             self.send(dict(type='ready', version=1, directProtocol=2))
             while True:
                 msg = self.receive()
@@ -99,6 +102,7 @@ def main():
         server.token = secrets.token_hex(32)
         server.failures = []
         server.automation_count = 0
+        server.sources = set()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -144,6 +148,9 @@ def main():
                 assert len(timings) == 6 and all(v >= 0 for v in timings.values()), timings
             assert not server.failures, server.failures
             assert server.automation_count == 2, server.automation_count
+            expected={(api,bits) for api in ('nvda_controller','tolk','sapi') for bits in (32,64)}
+            assert server.sources == expected, server.sources
+            print('PASS: authenticated speech sources identify NVDA Controller, Tolk and SAPI for both architectures',flush=True)
         finally:
             subprocess.run(['wineserver', '-k'], env=env, check=False, timeout=15)
             server.shutdown()

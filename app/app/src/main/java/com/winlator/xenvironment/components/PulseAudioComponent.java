@@ -14,7 +14,8 @@ import java.io.File;
 
 public class PulseAudioComponent extends EnvironmentComponent {
     private final UnixSocketConfig socketConfig;
-    private static int pid = -1;
+    private static volatile int pid = -1;
+    public static int diagnosticPid() {return pid;}
     private float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
     private byte performanceMode = AudioDriverConfigDialog.DEFAULT_PERFORMANCE_MODE;
     private static final Object lock = new Object();
@@ -38,6 +39,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
             if (pid != -1) {
                 Process.killProcess(pid);
                 pid = -1;
+                com.winlator.alsaserver.AudioDiagnosticState.recordPulseAudioStopped();
             }
         }
     }

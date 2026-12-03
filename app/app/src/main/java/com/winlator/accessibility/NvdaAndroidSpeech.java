@@ -154,7 +154,9 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 } catch(Exception ignored) { }
             }
             public boolean utterance(String id,String text,int rate,int pitch,int volume) {
-                NvdaDiagnosticLog.record("tts.queue","id="+id+"; characters="+text.length()+"; ready="+ready+"; active="+active+"; rate="+rate+"; pitch="+pitch+"; volume="+volume);
+                final String diagnosticEpoch=NvdaDiagnosticLog.isEnabled()?NvdaDiagnosticLog.currentEpoch():null;
+                final long queuedAt=diagnosticEpoch!=null?System.nanoTime():0;
+                if(diagnosticEpoch!=null)NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"tts.queue","id="+id+"; characters="+text.length()+"; ready="+ready+"; active="+active+"; rate="+rate+"; pitch="+pitch+"; volume="+volume);
                 if(!ready || !active || closed)return false;
                 boolean custom=preferences.getBoolean(PREF_CUSTOM_PARAMS,false);
                 int effRate=custom?getSavedRate():rate;
@@ -163,6 +165,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 return playback.enqueue(nvdaOwner,Collections.singletonList(text),effRate,effPitch,effVolume,false,
                     new NvdaPlaybackCoordinator.Listener() {
                         public void state(NvdaPlaybackCoordinator.State state) {
+                            if(diagnosticEpoch!=null&&NvdaDiagnosticLog.isEnabled()&&diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch())) {
+                                if(state==NvdaPlaybackCoordinator.State.SPEAKING)
+                                    NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"tts.queue.timing","id="+id+"; queueToSpeakingUs="+((System.nanoTime()-queuedAt)/1000));
+                            }
                             onNvdaPlaybackState(id,state);
                         }
                         public void range(int start) {onNvdaPlaybackRange(id,start);}
@@ -329,6 +335,12 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 getSavedRate(),getSavedPitch(),getSavedVolume(),true,state->{});
         });
     }
+    static String diagnosticApi(String value) {
+        switch(value) {
+            case "nvda_controller":case "tolk":case "sapi":case "uia_notification":return value;
+            default:return "unknown";
+        }
+    }
     private JSONObject gameOperation(Peer client,JSONObject message) throws Exception {
         String type=message.optString("type");
         long owner=message.optLong("owner",0),seq=message.optLong("seq",0);
@@ -356,6 +368,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         final GameStream target=stream;
         if(seq<=0)seq=target.highestSeq+1; // legacy clients
         final long requestSeq=seq;
+        final String diagnosticEpoch=NvdaDiagnosticLog.isEnabled()?NvdaDiagnosticLog.currentEpoch():null;
         if(seq<=target.highestSeq) {
             NvdaPlaybackCoordinator.State previous=target.states.get(seq);
             return reply.put("status",previous==null?"unknown":previous.name().toLowerCase(Locale.ROOT));
@@ -364,7 +377,12 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         int rate=Math.max(0,Math.min(100,message.optInt("rate",getSavedRate())));
         int volume=Math.max(0,Math.min(100,message.optInt("volume",getSavedVolume())));
         boolean accepted=playback.enqueue(target,NvdaPlaybackCoordinator.chunks(text,Math.min(4000,TextToSpeech.getMaxSpeechInputLength())),
-                rate,getSavedPitch(),volume,message.optBoolean("interrupt",false),state->target.update(requestSeq,state));
+                rate,getSavedPitch(),volume,message.optBoolean("interrupt",false),state->{
+                    target.update(requestSeq,state);
+                    if(diagnosticEpoch!=null && NvdaDiagnosticLog.isEnabled() && diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch()))
+                        NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"api.speech.state",
+                            "api="+client.apiSource+"; bits="+client.apiBits+"; seq="+requestSeq+"; state="+state.name());
+                });
         if(!accepted)target.update(requestSeq,NvdaPlaybackCoordinator.State.ERROR);
         return reply.put("status",target.states.get(requestSeq).name().toLowerCase(Locale.ROOT));
     }
@@ -372,11 +390,12 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         try {
             client.send(new JSONObject().put("type","ready").put("version",1).put("directProtocol",2));
             client.socket.setSoTimeout(0);
-            NvdaDiagnosticLog.record("tts.game.connected","Authenticated direct game speech client");
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("tts.game.connected","api="+client.apiSource+"; bits="+client.apiBits+"; protocol="+(protocol2?2:1));
             while(!closed) {
                 JSONObject message=read(client.input);
                 if(message.optString("type").equals("ping")) {client.send(new JSONObject().put("type","pong"));continue;}
-                long received=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
+                String diagnosticEpoch=NvdaDiagnosticLog.isEnabled()?NvdaDiagnosticLog.currentEpoch():null;
+                long received=diagnosticEpoch!=null?System.nanoTime():0;
                 String operation=message.optString("type");
                 FutureTask<JSONObject> task=new FutureTask<>(()->gameOperation(client,message));
                 if(!main.post(task))throw new IOException("Speech host unavailable");
@@ -384,10 +403,19 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 try {reply=task.get(200,TimeUnit.MILLISECONDS);}
                 catch(TimeoutException e) {task.cancel(false);throw e;}
                 if(protocol2)client.send(reply);
-                if(received!=0&&NvdaDiagnosticLog.isEnabled()&&("direct_speak".equals(operation)||"direct_cancel".equals(operation)||"direct_release".equals(operation)))
-                    NvdaDiagnosticLog.record("tts.timing","operation="+operation+
-                        "; receiveToReplyUs="+((System.nanoTime()-received)/1000)+
-                        "; status="+reply.optString("status"));
+                if(diagnosticEpoch!=null&&NvdaDiagnosticLog.isEnabled()&&diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch())) {
+                    if("direct_speak".equals(operation)||"direct_cancel".equals(operation)||"direct_release".equals(operation)) {
+                        NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"tts.timing","api="+client.apiSource+
+                            "; bits="+client.apiBits+"; operation="+operation+
+                            "; seq="+reply.optLong("seq")+"; characters="+("direct_speak".equals(operation)?message.optString("text","").length():0)+
+                            "; receiveToReplyUs="+((System.nanoTime()-received)/1000)+
+                            "; status="+reply.optString("status"));
+                    } else if("direct_status".equals(operation)&&!diagnosticEpoch.equals(client.statusLoggedEpoch)) {
+                        client.statusLoggedEpoch=diagnosticEpoch;
+                        NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"api.status","api="+client.apiSource+"; bits="+client.apiBits+
+                            "; status="+reply.optString("status")+"; firstQueryInEpoch=true");
+                    }
+                }
             }
         } catch(Exception e) {if(!closed && !(e instanceof EOFException))NvdaDiagnosticLog.error("tts.game.connection",e);}
         finally {
@@ -437,6 +465,9 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 clients.add(accepted);
                 if("game".equals(hello.optString("client"))) {
                     boolean protocol2=hello.optInt("directProtocol")==2;
+                    accepted.apiSource=diagnosticApi(hello.optString("api","unknown"));
+                    int bits=hello.optInt("bits",0);
+                    accepted.apiBits=(bits==32||bits==64)?bits:0;
                     gameClients.execute(()->handleGameClient(accepted,protocol2));
                 } else {
                     nvdaClients.execute(()->handleNvdaClient(accepted));
@@ -458,6 +489,8 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private static final class Peer {
         final Socket socket;final DataInputStream input;final DataOutputStream output;
         final Map<Long,GameStream> streams=new HashMap<>(); // main thread only
+        String apiSource="unknown",statusLoggedEpoch="";
+        int apiBits;
         Peer(Socket socket) throws IOException {
             this.socket=socket;socket.setTcpNoDelay(true);input=new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             output=new DataOutputStream(socket.getOutputStream());

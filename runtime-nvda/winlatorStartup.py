@@ -1377,6 +1377,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._diagnosticCharacters = self._diagnosticSequence = 0
             self._diagnosticDirty = False
             self._diagnosticContext = self._lastInventory = None
+            self._diagnosticSummaryAt = 0
+            self._diagnosticCpu = None
+            self._diagnosticProvider = None
+            self._diagnosticWindowSummary = None
             self._diagnosticEpoch = epoch
             try:
                 os.remove(os.path.join(self._config, 'winlator-diagnostics.json'))
@@ -1385,6 +1389,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._diagnosticEnabled = enabled and not self._closed
             if self._diagnosticEnabled:
                 self._enable_fault_log()
+            receiver = getattr(self, '_nativeHookReceiver', None)
+            if receiver is not None:
+                receiver.configure_diagnostics(epoch if self._diagnosticEnabled else '')
             self._diagnosticPolicyAck = (self._diagnosticEnabled, epoch)
 
     def _enable_fault_log(self):
@@ -1447,6 +1454,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 sq = getattr(self, '_safeQuery', None)
                 if sq is not None:
                     qres = sq.execute(native_role, hwnd)
+                    if getattr(self, '_diagnosticEnabled', True):
+                        self._trace('safequery.result', 'operation=native_role; status=%s; elapsedMs=%.2f' % (qres.status, getattr(qres, 'elapsed', 0)*1000))
                     if qres.timed_out:
                         if guard is not None and is_uia:
                             id_fn = getattr(self, '_target_identity', None)
@@ -1518,8 +1527,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if obj is not None:
                 # Diagnostics must never fetch live COM properties (name,
                 # role or states) from a foreign provider merely to log them.
-                context['nvda'] = dict(api=type(obj).__name__,
+                classes = type(obj).__mro__
+                modules = {cls.__module__ for cls in classes}
+                backend = ('UIA' if any(m.startswith('NVDAObjects.UIA') for m in modules)
+                    else 'IAccessible/MSAA' if any(m.startswith('NVDAObjects.IAccessible') for m in modules)
+                    else 'Win32/other')
+                # IA2 is recorded only if the actual class hierarchy identifies it.
+                ia2_class = any('IAccessible2' in cls.__name__ or 'IA2' in cls.__name__ for cls in classes)
+                context['nvda'] = dict(api=type(obj).__name__, backend=backend, ia2ClassEvidence=ia2_class,
                     protected=self._diagnosticProtected)
+                provider = (backend, type(obj).__name__, ia2_class)
+                if provider != getattr(self, '_diagnosticProvider', None):
+                    self._diagnosticProvider = provider
+                    self._trace('provider.observed', json.dumps(context['nvda'], ensure_ascii=False))
             if windows:
                 if context['window']['kind'] == '#32770':
                     context['dialog'] = native_window_snapshot()
@@ -1530,7 +1550,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 context['windows'] = [dict(hwnd=int(handle), title=title, kind=kind)
                                       for handle, title, kind in runtime_windows()[:16]]
             encoded = json.dumps(context, ensure_ascii=False, sort_keys=True)
-            if windows or encoded != self._diagnosticContext:
+            if windows:
+                if encoded == getattr(self, '_diagnosticWindowSummary', None):
+                    self._trace('context', reason + '; unchanged; hwnd=%s; focus=%s; pid=%s' %
+                        (context['window']['hwnd'], context['focus']['hwnd'], context['pid']))
+                else:
+                    self._trace('context', reason + '; ' + encoded)
+                    self._diagnosticWindowSummary = encoded
+                self._diagnosticContext = encoded
+            elif encoded != self._diagnosticContext:
                 self._trace('context', reason + '; ' + encoded)
                 self._diagnosticContext = encoded
         except Exception as error:
@@ -1571,11 +1599,63 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             with self._diagnosticLock:
                 self._diagnosticDirty = True
 
+    def _diagnostic_summary(self):
+        """Passive snapshots only: no foreground provider/COM queries.
+        Reset baselines on every epoch and never sample resources while OFF."""
+        if not getattr(self, '_diagnosticEnabled', False) or self._closed:
+            return
+        now = time.monotonic()
+        if now - getattr(self, '_diagnosticSummaryAt', 0) < 15 and getattr(self, '_diagnosticSummaryAt', 0):
+            return
+        epoch = self._diagnosticEpoch
+        first = not getattr(self, '_diagnosticSummaryAt', 0)
+        self._diagnosticSummaryAt = now
+        cpu = time.process_time()
+        previous = getattr(self, '_diagnosticCpu', None)
+        self._diagnosticCpu = (now, cpu)
+        summary = dict(pid=os.getpid(), cpuOneCorePercent=None, workingSetKiB=None)
+        if previous and now > previous[0]:
+            summary['cpuOneCorePercent'] = round(max(0, cpu-previous[1])*100/(now-previous[0]), 1)
+        # Query only our own process, never the game's memory. Optional on Wine.
+        try:
+            class ProcessMemoryCounters(ctypes.Structure):
+                _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD)] + [
+                    (name, ctypes.c_size_t) for name in ('PeakWorkingSetSize', 'WorkingSetSize',
+                    'QuotaPeakPagedPoolUsage', 'QuotaPagedPoolUsage', 'QuotaPeakNonPagedPoolUsage',
+                    'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage')]
+            counters = ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            query = ctypes.windll.psapi.GetProcessMemoryInfo
+            query.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD]
+            query.restype = wintypes.BOOL
+            if query(ctypes.c_void_p(-1), ctypes.byref(counters), counters.cb):
+                summary['workingSetKiB'] = counters.WorkingSetSize // 1024
+        except Exception:
+            pass
+        sq = getattr(self, '_safeQuery', None)
+        guard = getattr(self, '_uiaGuard', None)
+        receiver = getattr(self, '_nativeHookReceiver', None)
+        rows = [('resource.nvda', summary),
+                ('safequery.summary', dict(sq.stats(), scope='executor_lifetime') if sq is not None else {'available': False}),
+                ('uia.guard', {'available': guard is not None, 'isolatedTargets': len(guard.get_isolated_targets()) if guard is not None else None}),
+                ('native.hook.summary', receiver.diagnostic_snapshot() if receiver is not None else {'receiver': 'not_started'})]
+        if first:
+            rows.insert(0, ('diagnostic.capabilities', dict(modules=globals().get('_MODULE_AVAILABILITY', {}), pythonBits=ctypes.sizeof(ctypes.c_void_p)*8,
+                providerEvidence='class hierarchy only; not proof of full API coverage')))
+        with self._diagnosticLock:
+            if self._diagnosticEnabled and epoch == self._diagnosticEpoch:
+                for category, value in rows:
+                    self._trace(category, json.dumps(value, ensure_ascii=False, sort_keys=True))
+
     def _diagnostic_loop(self):
         while not self._diagnosticStop.is_set():
             try:
                 self._refresh_diagnostic_policy()
                 if self._diagnosticEnabled:
+                    try:
+                        self._diagnostic_summary()
+                    except Exception as error:
+                        self._trace('diagnostic.summary.error', type(error).__name__)
                     self._flush_diagnostics()
             except Exception:
                 # Diagnostic disk I/O must never stop key or speech processing.
@@ -1643,6 +1723,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if NativeHookReceiver is not None:
             try:
                 self._nativeHookReceiver = NativeHookReceiver(os.path.join(os.path.dirname(self._config), 'shim'))
+                with self._diagnosticLock:
+                    self._nativeHookReceiver.configure_diagnostics(self._diagnosticEpoch if self._diagnosticEnabled else '')
+                    self._diagnosticSummaryAt = 0
                 self._nativeHookTimer = wx.CallLater(50, self._poll_native_hooks)
             except Exception as error:
                 self._trace('native.hook.error', type(error).__name__)
@@ -2418,6 +2501,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 # native_inventory itself has a 150 ms enumeration budget. Allow
                 # time for scheduling overhead without making provider calls unbounded.
                 inv_res = sq.execute(native_inventory, root, timeout=.35)
+                if getattr(self, '_diagnosticEnabled', True):
+                    self._trace('safequery.result', 'operation=native_inventory; status=%s; elapsedMs=%.2f' % (inv_res.status, getattr(inv_res, 'elapsed', 0)*1000))
                 inventory = inv_res.value if inv_res.ok and inv_res.value is not None else {'controls': []}
                 if not inv_res.ok:
                     self._trace('accessibility.inventory.error', str(inv_res.status))
@@ -2443,6 +2528,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         children = []
                     elif foreground and sq is not None:
                         qres = sq.execute(lambda fg: list(fg.children[:64]), foreground)
+                        if getattr(self, '_diagnosticEnabled', True):
+                            self._trace('safequery.result', 'operation=provider_children; status=%s; elapsedMs=%.2f' % (qres.status, getattr(qres, 'elapsed', 0)*1000))
                         if qres.timed_out:
                             if guard is not None:
                                 guard.record_failure(proc_name, win_cls, reason=qres.status)
