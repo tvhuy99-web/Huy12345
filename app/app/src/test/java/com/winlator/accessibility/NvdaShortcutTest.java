@@ -33,8 +33,8 @@ public class NvdaShortcutTest {
         assertEquals("windows+tab",NvdaShortcut.parse("Windows+Tab").canonical());
         assertEquals("control+windows+r",NvdaShortcut.parse("Win+Ctrl+R").canonical());
 
-        assertEquals("Windows+D",NvdaGestureBindings.shortcutFor("desktop"));
-        assertEquals("Windows+R",NvdaGestureBindings.shortcutFor("win_run"));
+        assertNull(NvdaGestureBindings.shortcutFor("desktop"));
+        assertNull(NvdaGestureBindings.shortcutFor("win_run"));
         assertEquals("Windows+E",NvdaGestureBindings.shortcutFor("key:Windows+E"));
         assertEquals("Windows+Tab",NvdaGestureBindings.shortcutFor("key:Windows+Tab"));
         assertEquals("Windows",NvdaGestureBindings.shortcutFor("key:Windows"));

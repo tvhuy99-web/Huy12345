@@ -20,8 +20,12 @@ public final class AudioDiagnosticState {
 
     private static volatile int lastSampleRate = 0;
     private static volatile int lastChannels = 0;
+    private static final long UNDERRUN_LOG_INTERVAL_MS = 5000L;
     private static volatile int lastUnderrunCount = 0;
     private static volatile int lastBufferFrames = 0;
+    private static volatile long lastUnderrunLogMs = 0L;
+    private static volatile int lastLoggedUnderrunCount = 0;
+    private static volatile int suppressedUnderrunEvents = 0;
 
     private static final AtomicLong alsaConnections = new AtomicLong();
     private static final AtomicLong prepareCalls = new AtomicLong();
@@ -37,7 +41,8 @@ public final class AudioDiagnosticState {
     public static synchronized void reset(){
         driver="unknown";driverConfig="";directSound="unknown";alsaServerStarted=pulseAudioStarted=false;
         pulseAudioPid=pulseAudioPerformanceMode=-1;lastPrepare=lastWriteError="none";
-        lastSampleRate=lastChannels=lastUnderrunCount=lastBufferFrames=lastResizeTarget=0;
+        lastSampleRate=lastChannels=lastUnderrunCount=lastBufferFrames=lastResizeTarget=lastLoggedUnderrunCount=suppressedUnderrunEvents=0;
+        lastUnderrunLogMs=0L;
         for(AtomicLong counter:new AtomicLong[]{alsaConnections,prepareCalls,prepareOk,prepareFail,writeCalls,bytesWritten,nonZeroWrites,resizeOk,resizeFailed})counter.set(0);
     }
 
@@ -111,7 +116,19 @@ public final class AudioDiagnosticState {
         int previous=lastUnderrunCount;
         lastUnderrunCount = underrunCount;
         lastBufferFrames = bufferFrames;
-        if(underrunCount!=previous)NvdaDiagnosticLog.record("audio.alsa.underrun","previous="+previous+"; actual="+underrunCount+"; frames="+bufferFrames);
+        if(underrunCount!=previous) {
+            long now = System.currentTimeMillis();
+            if(lastUnderrunLogMs==0L || now-lastUnderrunLogMs>=UNDERRUN_LOG_INTERVAL_MS) {
+                int suppressed = suppressedUnderrunEvents;
+                int prevLogged = lastLoggedUnderrunCount;
+                lastUnderrunLogMs = now;
+                lastLoggedUnderrunCount = underrunCount;
+                suppressedUnderrunEvents = 0;
+                NvdaDiagnosticLog.record("audio.alsa.underrun","previous="+prevLogged+"; actual="+underrunCount+"; frames="+bufferFrames+(suppressed>0?"; suppressed="+suppressed:""));
+            } else {
+                suppressedUnderrunEvents++;
+            }
+        }
     }
 
     public static void recordBufferResize(boolean ok,int target,int actual) {

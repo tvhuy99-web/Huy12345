@@ -142,6 +142,15 @@ def _get_window_text(user32: Any, hwnd: int) -> str:
         user32.GetWindowTextW(hwnd, buf, len(buf))
     except Exception:
         return ""
+    if not buf.value and hasattr(user32, "SendMessageTimeoutW"):
+        try:
+            res = ctypes.c_size_t(0)
+            user32.SendMessageTimeoutW(
+                hwnd, 0x000D, len(buf), ctypes.addressof(buf),
+                SMTO_ABORTIFHUNG, DEFAULT_SEND_TIMEOUT_MS, ctypes.byref(res),
+            )
+        except Exception:
+            pass
     return _clean_label(buf.value)
 
 

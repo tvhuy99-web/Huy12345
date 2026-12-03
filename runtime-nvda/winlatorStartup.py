@@ -100,7 +100,8 @@ NAVIGATION = {'up', 'down', 'left', 'right', 'tab', 'shift_tab', 'enter', 'space
 SHORTCUT_ACTIONS = {**{value.lower(): action for action,value in KEYS.items()},
     'up':'up','down':'down','left':'left','right':'right','pageup':'page_up','pagedown':'page_down',
     'control+a':'select_all','control+c':'copy','control+x':'cut','control+v':'paste',
-    'alt+tab':'alt_tab','alt+shift+tab':'alt_shift_tab','alt+f4':'close_window'}
+    'alt+tab':'alt_tab','alt+shift+tab':'alt_shift_tab','alt+f4':'close_window',
+    'windows+d':'desktop','windows+r':'win_run'}
 
 
 def shortcut_action(value):
@@ -239,6 +240,17 @@ def _message(hwnd, message, wparam=0, lparam=0, timeout=150):
         error.controlQuery = dict(hwnd=int(hwnd or 0), message=hex(message), timeoutMs=timeout)
         raise error
     return ctypes.c_ssize_t(result.value).value
+
+
+def _read_win32_text(hwnd, max_chars=512, timeout=80):
+    buf = ctypes.create_unicode_buffer(max(2, max_chars + 1))
+    USER32.GetWindowTextW(hwnd, buf, len(buf))
+    if not buf.value:
+        try:
+            _message(hwnd, 0xd, len(buf), ctypes.addressof(buf), timeout=timeout)
+        except Exception:
+            pass
+    return buf.value
 
 
 def wfm_root():
@@ -519,11 +531,9 @@ def native_inventory(root=None):
         USER32.GetClassNameW(hwnd, kind, len(kind))
         family = control_family(kind.value)
         role = native_role(hwnd)
-        text = ctypes.create_unicode_buffer(513)
-        if family in ('static', 'button'):
-            USER32.GetWindowTextW(hwnd, text, len(text))
+        text_val = _read_win32_text(hwnd, 512, timeout=80) if family in ('static', 'button') else ''
         result['controls'].append(dict(hwnd=int(hwnd), kind=kind.value, role=role or 'UNKNOWN',
-            text=text.value, visible=bool(USER32.IsWindowVisible(hwnd)), enabled=bool(USER32.IsWindowEnabled(hwnd)),
+            text=text_val, visible=bool(USER32.IsWindowVisible(hwnd)), enabled=bool(USER32.IsWindowEnabled(hwnd)),
             tabstop=bool(USER32.GetWindowLongW(hwnd, -16) & 0x10000), controlId=int(USER32.GetDlgCtrlID(hwnd))))
         return True
     with _ENUM_LOCK:
@@ -640,14 +650,13 @@ def native_window_snapshot():
         family = control_family(child_kind.value)
         if family not in ('static', 'button'):
             return True
-        text = ctypes.create_unicode_buffer(min(1025, budget+1))
-        USER32.GetWindowTextW(hwnd, text, len(text))
-        if text.value:
+        text_val = _read_win32_text(hwnd, min(1024, budget), timeout=80)
+        if text_val:
             style = USER32.GetWindowLongW(hwnd, -16) & 0xf
             role = 'group' if family == 'button' and style == 7 else 'radio' if family == 'button' and style in (4, 9) else 'check' if family == 'button' and style in (2, 3, 5, 6) else family
             result['controls'].append(dict(hwnd=int(hwnd), kind=child_kind.value, family=family, role=role,
-                text=text.value, enabled=bool(USER32.IsWindowEnabled(hwnd))))
-            budget -= len(text.value)
+                text=text_val, enabled=bool(USER32.IsWindowEnabled(hwnd))))
+            budget -= len(text_val)
         return True
     with _ENUM_LOCK:
         USER32.EnumChildWindows(root, visit, 0)
@@ -1019,6 +1028,11 @@ def shell_action(action):
             ui.message('Môi trường Wine này không có trình đơn Start. Dùng danh sách cửa sổ để đổi ứng dụng.'); return 'unavailable'
         if not USER32.PostMessageW(start, 0xf5, 0, 0):
             raise RuntimeError('The Wine shell rejected Start')
+        return 'pending'
+    if action == 'win_run':
+        if not tray:
+            ui.message('Môi trường Wine này không hỗ trợ hộp thoại Run (Windows+R). Dùng Trình quản lý tệp để mở chương trình.'); return 'unavailable'
+        keyboardHandler.KeyboardInputGesture.fromName('windows+r').send()
         return 'pending'
     elif desktop:
         if not activate_window(desktop):
@@ -1810,6 +1824,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         return False
 
     def _focus(self, edit_action=None):
+        if not USER32.GetForegroundWindow() and not runtime_windows():
+            ui.message('Không còn cửa sổ nào đang mở. Dùng menu điều khiển để kiểm tra cửa sổ hoặc thoát môi trường.')
+            return
         try:
             text = native_focus_text(edit_action)
         except Exception:
@@ -1822,7 +1839,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if focus:
             speech.speakObject(focus, reason=controlTypes.OutputReason.QUERY)
         else:
-            ui.message('Wine chưa cung cấp mục có tiêu điểm. Hãy thử Tab hoặc mở màn hình nền.')
+            ui.message('Wine chưa cung cấp mục có tiêu điểm. Hãy thử Tab hoặc kiểm tra danh sách cửa sổ.')
 
     def _announce_feedback(self, text):
         self._bridgeSpeech += 1
@@ -2178,6 +2195,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 if focused:
                                     self._unchangedFocus = None; self._unchangedCount = 0
                                     self._lastRootSnapshot = None
+                if not snapshot['hwnd'] and not runtime_windows():
+                    self._unchangedFocus = None; self._unchangedCount = 0
+                    self._announce_feedback('Không còn cửa sổ nào đang mở. Dùng nút Quay lại để mở menu hoặc thoát môi trường.')
+                    self._trace('feedback.observed', 'trigger=' + trigger + '; reason=no-open-windows')
+                    return
                 text = native_focus_text(edit_action)
                 focus = api.getFocusObject()
                 if not text and focus and focus.role in (controlTypes.Role.PANE, controlTypes.Role.WINDOW, controlTypes.Role.UNKNOWN):
@@ -2460,6 +2482,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if request.get('_closeTarget', (int(hwnd or 0), pid.value)) != (int(hwnd or 0), pid.value):
             self._reply(request, False, 'window-changed'); return
         if not hwnd or pid.value == os.getpid() or not USER32.IsWindowEnabled(hwnd):
+            if not hwnd and not runtime_windows():
+                self._control_message('Không có cửa sổ nào đang mở để đóng.')
             self._reply(request, False, 'unavailable'); return
         if not USER32.PostMessageW(hwnd, 0x112, 0xf060, 0):
             self._reply(request, False, 'rejected'); return
@@ -2473,7 +2497,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         current_pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(current_pid))
         if not USER32.IsWindow(hwnd) or current_pid.value != pid:
             self._trace('window.close.result', 'id=' + identifier + '; state=closed')
-            self._control_message('Đã đóng cửa sổ.'); return
+            if not USER32.GetForegroundWindow() and not runtime_windows():
+                self._control_message('Đã đóng cửa sổ. Không còn cửa sổ nào đang mở.')
+            else:
+                self._control_message('Đã đóng cửa sổ.')
+            return
         foreground = USER32.GetForegroundWindow()
         if foreground != hwnd and not USER32.IsWindowEnabled(hwnd):
             self._trace('window.close.result', 'id=' + identifier + '; state=confirmation; hwnd=' + str(int(foreground or 0)))
@@ -2734,6 +2762,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         if action == 'window':
             snapshot = native_window_snapshot()
+            if not snapshot['hwnd'] and not runtime_windows():
+                speech.cancelSpeech(); ui.message('Không còn cửa sổ nào đang mở.')
+                self._reply(request, True); return
             if snapshot['dialog'] or snapshot['kind'].lower().startswith('windowsforms10.window.'):
                 if getattr(self, '_diagnosticEnabled', True):
                     self._trace('window.read', json.dumps(snapshot, ensure_ascii=False))
@@ -2771,7 +2802,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._control_message(res.speech)
             self._reply(request, res.ok, res.effect)
             return
-        if action in ('desktop', 'start_menu'):
+        if action in ('desktop', 'start_menu', 'win_run'):
             effect = shell_action(action)
             if effect == 'pending':
                 self._feedbackTimer = wx.CallLater(250, self._shell_feedback, request)

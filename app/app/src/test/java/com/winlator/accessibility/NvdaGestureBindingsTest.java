@@ -32,7 +32,8 @@ public class NvdaGestureBindingsTest {
     @Test public void manualAndGestureActionsUseTheSameKeyboardShortcuts() {
         assertNull(NvdaGestureBindings.shortcutFor("close_window"));
         assertEquals("alt+f4",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("key:Alt+F4")).canonical());
-        assertEquals("windows+d",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("desktop")).canonical());
+        assertNull(NvdaGestureBindings.shortcutFor("desktop"));
+        assertNull(NvdaGestureBindings.shortcutFor("win_run"));
         assertEquals("alt+shift+tab",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("alt_shift_tab")).canonical());
         assertEquals("control+c",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("copy")).canonical());
         assertEquals("control+shift+s",NvdaShortcut.parse(NvdaGestureBindings.shortcutFor("key:Ctrl+Shift+S")).canonical());

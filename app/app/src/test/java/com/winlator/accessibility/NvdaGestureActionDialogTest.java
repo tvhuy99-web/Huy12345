@@ -60,7 +60,7 @@ public class NvdaGestureActionDialogTest {
         ListView list=root.findViewById(android.R.id.list);
         assertEquals(NvdaGestureBindings.ACTIONS.length-1,list.getAdapter().getCount());
         choose("desktop");assertEquals(List.of("desktop"),output.actions);
-        assertEquals(List.of("windows+d"),output.shortcuts);assertTrue(root.isShowing());
+        assertTrue(output.shortcuts.isEmpty());assertTrue(root.isShowing());
     }
     @Test public void customEditorPreservesTheHeldCtrlUntilTheNextKeyIsSent() {
         choose("hold_ctrl");assertTrue(output.modifiers.isHeld());
@@ -113,7 +113,7 @@ public class NvdaGestureActionDialogTest {
         menu.getListView().performItemClick(null,windows,windows);idle();menu=ShadowAlertDialog.getLatestAlertDialog();
         int desktop=Arrays.asList(NvdaTouchController.menuItems("windows_group")).indexOf("desktop");
         menu.getListView().performItemClick(null,desktop,desktop);idle();
-        assertEquals(List.of("menu","desktop"),output.actions);assertEquals(List.of("windows+d"),output.shortcuts);
+        assertEquals(List.of("menu","desktop"),output.actions);assertTrue(output.shortcuts.isEmpty());
     }
     @Test public void assignedListUsesCurrentProfileAndExecutesCustomKeyRepeatedly() {
         output.profile.set("1:up_right","key:F6");output.profile.setNote("1:up_right","Mở túi đồ");
