@@ -40,6 +40,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Smoke test production speech coordinator
+        run: |
+          mkdir -p "$RUNNER_TEMP/playback-smoke"
+          javac -d "$RUNNER_TEMP/playback-smoke" app/app/src/main/java/com/winlator/accessibility/NvdaPlaybackCoordinator.java app/app/src/main/java/com/winlator/accessibility/NvdaSpeechTiming.java runtime-nvda/PlaybackCoordinatorSmoke.java runtime-nvda/PlaybackTimingBenchmark.java
+          java -cp "$RUNNER_TEMP/playback-smoke" com.winlator.accessibility.PlaybackCoordinatorSmoke
+          mkdir -p runtime-nvda/runtime-smoke-results
+          set -o pipefail
+          java -cp "$RUNNER_TEMP/playback-smoke" com.winlator.accessibility.PlaybackTimingBenchmark | tee runtime-nvda/runtime-smoke-results/playback-timing.json
+      - name: Verify bounded SafeQuery recovery
+        run: PYTHONPATH=runtime-nvda python3 -m unittest runtime-nvda/test_safe_query.py
       - name: Restore exactly matching tested Windows runtime
         id: tested-runtime
         uses: actions/cache/restore@v4
@@ -145,11 +155,6 @@ jobs:
       - name: Audit native hook delivery chain
         if: always() && steps.tested-runtime.outputs.cache-hit != 'true'
         run: python3 runtime-nvda/native_hook_audit.py
-      - name: Smoke test production speech coordinator
-        run: |
-          mkdir -p "$RUNNER_TEMP/playback-smoke"
-          javac -d "$RUNNER_TEMP/playback-smoke" app/app/src/main/java/com/winlator/accessibility/NvdaPlaybackCoordinator.java runtime-nvda/PlaybackCoordinatorSmoke.java
-          java -cp "$RUNNER_TEMP/playback-smoke" com.winlator.accessibility.PlaybackCoordinatorSmoke
       - name: Upload runtime DLL and Windows API probe evidence
         if: always() && hashFiles('runtime-nvda/runtime-smoke-results/**') != ''
         uses: actions/upload-artifact@v4

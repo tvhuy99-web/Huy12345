@@ -41,6 +41,8 @@ public class ALSAClient {
         private final int downHysteresisCycles;
 
         private int currentFrames;
+        private int appliedFrames;
+        private int resizeCooldown;
         private int previousUnderrunCount;
         private int consecutiveUnderrunCycles;
         private int stableCycles;
@@ -56,6 +58,7 @@ public class ALSAClient {
             this.upHysteresisCycles = Math.max(1, upHysteresisCycles);
             this.downHysteresisCycles = Math.max(1, downHysteresisCycles);
             this.currentFrames = this.minFrames;
+            this.appliedFrames = this.minFrames;
             this.previousUnderrunCount = 0;
             this.consecutiveUnderrunCycles = 0;
             this.stableCycles = 0;
@@ -65,7 +68,8 @@ public class ALSAClient {
             this.previousUnderrunCount = Math.max(0, initialUnderrunCount);
             this.consecutiveUnderrunCycles = 0;
             this.stableCycles = 0;
-            this.currentFrames = this.minFrames;
+            this.currentFrames = this.appliedFrames;
+            this.resizeCooldown = 0;
         }
 
         /**
@@ -75,6 +79,11 @@ public class ALSAClient {
          */
         public boolean update(int underrunCount) {
             int sanitizedUnderrun = Math.max(0, underrunCount);
+            if (resizeCooldown > 0) {
+                resizeCooldown--;
+                previousUnderrunCount = sanitizedUnderrun;
+                return false;
+            }
             if (sanitizedUnderrun > previousUnderrunCount) {
                 previousUnderrunCount = sanitizedUnderrun;
                 stableCycles = 0;
@@ -114,8 +123,25 @@ public class ALSAClient {
 
         public void syncAppliedFrames(int appliedFrames) {
             if (appliedFrames > 0) {
-                this.currentFrames = Math.max(minFrames, Math.min(appliedFrames, maxFrames));
+                // AudioTrack may clamp or round. Preserve its actual value.
+                this.appliedFrames = appliedFrames;
+                this.currentFrames = appliedFrames;
             }
+        }
+
+        public void resizeFailed() {
+            currentFrames = appliedFrames;
+            consecutiveUnderrunCycles = stableCycles = 0;
+            resizeCooldown = 64;
+        }
+
+        public int getAppliedFrames() { return appliedFrames; }
+
+        /** Floor reflects the negotiated guest request and platform minimum,
+         * rather than the initial AudioTrack allocation. */
+        public static int floorFrames(int guestFrames,int minBytes,int frameBytes,int capacity) {
+            int minimum = minBytes > 0 ? (int)(((long)minBytes+frameBytes-1)/frameBytes) : 1;
+            return Math.max(1, Math.min(capacity, Math.max(guestFrames,minimum)));
         }
 
         public int getCurrentFrames() {
@@ -152,6 +178,7 @@ public class ALSAClient {
     private byte frameBytes;
     private int lastUnderrunCount = 0;
     private int bufferCapacity;
+    private int actualTrackFrames;
     private AdaptiveBufferController adaptiveBufferController;
     private ByteBuffer sharedBuffer;
     private ByteBuffer auxBuffer;
@@ -190,6 +217,7 @@ public class ALSAClient {
 
     public void release() {
         adaptiveBufferController = null;
+        actualTrackFrames = 0;
         if (sharedBuffer != null) {
             SysVSharedMemory.unmapSHMSegment(sharedBuffer, sharedBuffer.capacity());
             sharedBuffer = null;
@@ -251,7 +279,16 @@ public class ALSAClient {
         int minBufferBytes = AudioTrack.getMinBufferSize(sampleRate, channelConfig, encoding);
         int trackBufferBytes = getBufferSizeInBytes();
         if (minBufferBytes > 0 && trackBufferBytes < minBufferBytes) {
-            trackBufferBytes = ((minBufferBytes + frameBytes - 1) / frameBytes) * frameBytes;
+            trackBufferBytes = (int)((((long)minBufferBytes + frameBytes - 1) / frameBytes) * frameBytes);
+        }
+        // Reserve limited headroom only for low-latency mode, then request the
+        // original target size. The guest SHM size never changes.
+        int requestedTrackBytes = trackBufferBytes;
+        if (options.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) {
+            long headroom = Math.max((long)framesPerBuffer * frameBytes * 2, trackBufferBytes / 2L);
+            requestedTrackBytes = (int)Math.min(Integer.MAX_VALUE - (long)frameBytes,
+                    trackBufferBytes + headroom);
+            requestedTrackBytes -= requestedTrackBytes % frameBytes;
         }
 
         AudioFormat format = new AudioFormat.Builder()
@@ -272,7 +309,9 @@ public class ALSAClient {
 
         int usedPerformanceMode = options.performanceMode;
         String usedUsage = "GAME";
-        audioTrack = buildAudioTrack(gameAttributes, format, trackBufferBytes, usedPerformanceMode);
+        audioTrack = buildAudioTrack(gameAttributes, format, requestedTrackBytes, usedPerformanceMode);
+        if (audioTrack == null && requestedTrackBytes != trackBufferBytes)
+            audioTrack = buildAudioTrack(gameAttributes, format, trackBufferBytes, usedPerformanceMode);
         if (audioTrack == null && usedPerformanceMode != AudioTrack.PERFORMANCE_MODE_NONE) {
             usedPerformanceMode = AudioTrack.PERFORMANCE_MODE_NONE;
             audioTrack = buildAudioTrack(gameAttributes, format, trackBufferBytes, usedPerformanceMode);
@@ -295,16 +334,21 @@ public class ALSAClient {
         if (initialTrackFrames <= 0) {
             initialTrackFrames = Math.max(1, trackBufferBytes / frameBytes);
         }
-        int minTargetFrames = Math.max(1, Math.min(initialTrackFrames, Math.max(initialTrackFrames, bufferCapacity)));
-        int maxCapacityFrames = Math.max(minTargetFrames, bufferCapacity);
-        adaptiveBufferController = new AdaptiveBufferController(minTargetFrames, maxCapacityFrames, Math.max(1, (int)framesPerBuffer));
-        adaptiveBufferController.reset(audioTrack.getUnderrunCount());
+        actualTrackFrames = initialTrackFrames;
+        int maxCapacityFrames = Math.max(1, bufferCapacity);
+        int minTargetFrames = AdaptiveBufferController.floorFrames(bufferSize,minBufferBytes,frameBytes,maxCapacityFrames);
+        if (options.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) {
+            adaptiveBufferController = new AdaptiveBufferController(minTargetFrames,maxCapacityFrames,Math.max(1,(int)framesPerBuffer));
+            adaptiveBufferController.syncAppliedFrames(initialTrackFrames);
+            adaptiveBufferController.reset(audioTrack.getUnderrunCount());
+            if (initialTrackFrames != minTargetFrames) applyTrackBufferSize(minTargetFrames);
+        }
         lastUnderrunCount = audioTrack.getUnderrunCount();
 
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
-        AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, adaptiveBufferController.getCurrentFrames());
-        String details = "rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes + "; capFrames=" + bufferCapacity + "; perf=" + usedPerformanceMode + "; usage=" + usedUsage + "; playState=" + audioTrack.getPlayState();
+        AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, actualTrackFrames);
+        String details = "rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes + "; trackFrames=" + actualTrackFrames + "; floorFrames=" + minTargetFrames + "; capFrames=" + bufferCapacity + "; perf=" + usedPerformanceMode + "; usage=" + usedUsage + "; playState=" + audioTrack.getPlayState();
         AudioDiagnosticState.recordPrepareResult(true, details);
         com.winlator.accessibility.NvdaDiagnosticLog.record("audio.alsa.prepare", details);
     }
@@ -408,7 +452,7 @@ public class ALSAClient {
             while (data.position() != data.limit());
 
             AudioDiagnosticState.recordWrite(totalWritten, nonZero);
-            int reportedFrames = adaptiveBufferController != null ? adaptiveBufferController.getCurrentFrames() : bufferSize;
+            int reportedFrames = actualTrackFrames;
             AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, reportedFrames);
             position += data.position();
             data.rewind();
@@ -416,21 +460,33 @@ public class ALSAClient {
     }
 
     private void adaptBufferSizeIfNeeded() {
-        int underrunCount = audioTrack.getUnderrunCount();
-        lastUnderrunCount = underrunCount;
-        if (adaptiveBufferController == null) return;
-
-        if (adaptiveBufferController.update(underrunCount)) {
-            int targetFrames = adaptiveBufferController.getCurrentFrames();
-            int appliedFrames = audioTrack.setBufferSizeInFrames(targetFrames);
-            if (appliedFrames > 0) {
-                adaptiveBufferController.syncAppliedFrames(appliedFrames);
-                bufferSize = appliedFrames;
-            }
-            else {
-                bufferSize = targetFrames;
-            }
+        try {
+            int underrunCount = audioTrack.getUnderrunCount();
+            lastUnderrunCount = underrunCount;
+            if (adaptiveBufferController != null && adaptiveBufferController.update(underrunCount))
+                applyTrackBufferSize(adaptiveBufferController.getCurrentFrames());
+        } catch (RuntimeException error) {
+            if (adaptiveBufferController != null) adaptiveBufferController.resizeFailed();
+            AudioDiagnosticState.recordWriteError("underrun:"+error.getClass().getSimpleName());
         }
+    }
+
+    private void applyTrackBufferSize(int targetFrames) {
+        int appliedFrames;
+        try {
+            appliedFrames=audioTrack.setBufferSizeInFrames(targetFrames);
+        } catch(RuntimeException error) {
+            appliedFrames=-1;
+            AudioDiagnosticState.recordWriteError("resize:"+error.getClass().getSimpleName());
+        }
+        if(appliedFrames>0) {
+            actualTrackFrames=appliedFrames;
+            adaptiveBufferController.syncAppliedFrames(appliedFrames);
+        } else {
+            adaptiveBufferController.resizeFailed();
+        }
+        AudioDiagnosticState.recordBufferResize(appliedFrames>0,targetFrames,actualTrackFrames);
+        // Never change bufferSize: it defines the guest shared memory protocol.
     }
 
     public int pointer() {
@@ -505,7 +561,7 @@ public class ALSAClient {
     }
 
     private boolean isValidBufferSize() {
-        return bufferSize > 0 && frameBytes > 0 && sampleRate > 0;
+        return bufferSize > 0 && frameBytes > 0 && sampleRate > 0 && (long)bufferSize*frameBytes <= 16L*1024*1024;
     }
 
     public static void assignFramesPerBuffer(Context context) {

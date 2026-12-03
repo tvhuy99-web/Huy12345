@@ -214,6 +214,56 @@ class SafeQueryExecutorTests(unittest.TestCase):
 
         release_hung.set()
 
+    def test_worker_limit_and_recovery_after_hung_provider_exits(self) -> None:
+        release = threading.Event()
+        exe = SafeQueryExecutor(per_query_timeout=.04, max_workers=2)
+        try:
+            for _ in range(2):
+                self.assertEqual(exe.execute(lambda: release.wait(2)).status, QueryStatus.TIMEOUT)
+            for _ in range(100):
+                self.assertEqual(exe.execute(lambda: 'must not run').status, QueryStatus.RESOURCE_LIMIT)
+            stats = exe.stats()
+            self.assertEqual(stats['retired_workers'], 2)
+            self.assertEqual(stats['peak_workers'], 2)
+            self.assertEqual(stats['resource_rejections'], 100)
+            release.set()
+            deadline = time.monotonic()+1
+            while exe.stats()['retired_workers'] and time.monotonic()<deadline:
+                time.sleep(.005)
+            self.assertEqual(exe.execute_or_none(lambda: 42), 42)
+        finally:
+            release.set()
+            exe.shutdown(wait=True)
+
+    def test_hung_worker_initialization_also_counts_towards_limit(self) -> None:
+        release = threading.Event()
+        exe = SafeQueryExecutor(per_query_timeout=.04, max_workers=1,
+                                worker_init=lambda: release.wait(2))
+        try:
+            self.assertEqual(exe.execute(lambda: 1).status, QueryStatus.TIMEOUT)
+            self.assertEqual(exe.execute(lambda: 2).status, QueryStatus.RESOURCE_LIMIT)
+        finally:
+            release.set()
+            exe.shutdown(wait=True)
+
+    def test_shutdown_releases_inflight_caller_without_waiting_for_provider(self) -> None:
+        entered, release = threading.Event(), threading.Event()
+        exe = SafeQueryExecutor(per_query_timeout=2)
+        results = []
+        caller = threading.Thread(target=lambda: results.append(exe.execute(
+            lambda: (entered.set(), release.wait(2)))))
+        caller.start()
+        try:
+            self.assertTrue(entered.wait(1))
+            exe.shutdown(wait=True, timeout=.01)
+            caller.join(.3)
+            self.assertFalse(caller.is_alive())
+            self.assertEqual(results[0].status, QueryStatus.STALE)
+        finally:
+            release.set()
+            caller.join(1)
+            exe.shutdown(wait=True)
+
     def test_bounded_pending_queue_max_2(self) -> None:
         worker_started = threading.Event()
         release_worker = threading.Event()

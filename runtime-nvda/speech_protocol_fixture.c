@@ -30,6 +30,10 @@ static unsigned long WINAPI mark(const wchar_t *name) {
 }
 static const GUID voice_clsid={0x96749377,0x3391,0x11d2,{0x9e,0xe3,0x00,0xc0,0x4f,0x79,0x73,0x96}};
 static const GUID voice_iid={0x6c44df74,0x72b9,0x4992,{0xa1,0xec,0xef,0x99,0x6e,0x04,0x22,0xd4}};
+static double elapsed_us(LARGE_INTEGER begin) {
+    LARGE_INTEGER end,freq;QueryPerformanceCounter(&end);QueryPerformanceFrequency(&freq);
+    return (double)(end.QuadPart-begin.QuadPart)*1000000.0/(double)freq.QuadPart;
+}
 int main(int argc,char **argv) {
     CHECK(argc==4);
     HMODULE nvda=LoadLibraryA(argv[1]);
@@ -43,9 +47,14 @@ int main(int argc,char **argv) {
     CHECK(speak && status && cancel && setMark && ssml);
     unsigned char out[2]={0,0xA5};
     CHECK(status(out)==0 && out[0]==0 && out[1]==0xA5);
+    LARGE_INTEGER tick;QueryPerformanceCounter(&tick);
     CHECK(speak(L"NVDA pending")==0);
+    printf("TIMING nvda_speak_ack %.3f\n",elapsed_us(tick));
     CHECK(status(out)==0 && out[0]==1 && out[1]==0xA5);
-    CHECK(cancel()==0 && status(out)==0 && out[0]==0);
+    QueryPerformanceCounter(&tick);
+    CHECK(cancel()==0);
+    printf("TIMING nvda_cancel_ack %.3f\n",elapsed_us(tick));
+    CHECK(status(out)==0 && out[0]==0);
     CHECK(setMark(mark)==0);
     ULONGLONG before=GetTickCount64();
     CHECK(ssml(L"<speak>before<mark name=\"test-mark\"/>after</speak>",-1,0,0)==0);
@@ -60,8 +69,14 @@ int main(int argc,char **argv) {
     TolkBool silence=FN(tolk,"Tolk_Silence",TolkBool);
     CHECK(load && tspeak && tstatus && silence);
     load();
-    CHECK(tspeak(L"Tolk pending",false) && tstatus());
-    CHECK(silence() && !tstatus());
+    QueryPerformanceCounter(&tick);
+    CHECK(tspeak(L"Tolk pending",false));
+    printf("TIMING tolk_speak_ack %.3f\n",elapsed_us(tick));
+    CHECK(tstatus());
+    QueryPerformanceCounter(&tick);
+    CHECK(silence());
+    printf("TIMING tolk_cancel_ack %.3f\n",elapsed_us(tick));
+    CHECK(!tstatus());
     HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
     CHECK(SUCCEEDED(hr));
     CLSID from_progid;
@@ -83,9 +98,13 @@ int main(int argc,char **argv) {
     VariantClear(&result);VariantClear(&args[1]);IDispatch_Release(dispatch);
     CHECK(SUCCEEDED(ISpVoice_Speak(voice,L"SAPI pending",SPF_ASYNC,NULL)));
     CHECK(ISpVoice_WaitUntilDone(voice,10)==S_FALSE);
+    QueryPerformanceCounter(&tick);
     CHECK(ISpVoice_WaitUntilDone(voice,5000)==S_OK);
+    printf("TIMING sapi_simulated_completion_wait %.3f\n",elapsed_us(tick));
     CHECK(SUCCEEDED(ISpVoice_Speak(voice,L"SAPI cancel",SPF_ASYNC,NULL)));
+    QueryPerformanceCounter(&tick);
     CHECK(SUCCEEDED(ISpVoice_Speak(voice,NULL,SPF_PURGEBEFORESPEAK,NULL)));
+    printf("TIMING sapi_purge_ack %.3f\n",elapsed_us(tick));
     CHECK(ISpVoice_WaitUntilDone(voice,5000)==S_OK);
     ISpVoice_Release(voice);
     CoUninitialize();

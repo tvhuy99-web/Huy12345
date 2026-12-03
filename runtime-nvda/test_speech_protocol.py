@@ -130,11 +130,18 @@ def main():
                 result = subprocess.run(['wine', str(exe), f'nvdaControllerClient{bits}.dll',
                                          f'Tolk{bits}.dll', f'winlator-sapi-{arch}.dll'],
                                         cwd=ASSETS, env=env, capture_output=True, text=True, timeout=60)
+                timings = {}
+                for line in result.stdout.splitlines():
+                    if line.startswith('TIMING '):
+                        _, key, value = line.split()
+                        timings[key] = float(value)
                 report.append(dict(arch=arch, code=result.returncode,
+                                   timingUs=timings, timingScope='Wine + simulated callback host; not Android TTS',
                                    stdout=result.stdout, stderr=result.stderr))
                 (RESULTS / 'speech-protocol.json').write_text(json.dumps(report, indent=2))
                 print(result.stdout + result.stderr, flush=True)
                 assert result.returncode == 0, (arch, result.returncode)
+                assert len(timings) == 6 and all(v >= 0 for v in timings.values()), timings
             assert not server.failures, server.failures
             assert server.automation_count == 2, server.automation_count
         finally:

@@ -85,6 +85,37 @@ public class ALSAAdaptiveBufferTest {
     }
 
     @Test
+    public void floorIndependentOfAllocationAndHonorsPlatformMinimum() {
+        assertEquals(512, ALSAClient.AdaptiveBufferController.floorFrames(512,1024,4,2048));
+        assertEquals(768, ALSAClient.AdaptiveBufferController.floorFrames(512,3072,4,2048));
+        assertEquals(256, ALSAClient.AdaptiveBufferController.floorFrames(512,3072,4,256));
+    }
+
+    @Test
+    public void failedResizeRollsBackAndWaitsBeforeRetry() {
+        ALSAClient.AdaptiveBufferController controller =
+            new ALSAClient.AdaptiveBufferController(512,2048,256,1,4);
+        controller.syncAppliedFrames(768);
+        assertTrue(controller.update(1));
+        assertEquals(1024,controller.getCurrentFrames());
+        controller.resizeFailed();
+        assertEquals(768,controller.getAppliedFrames());
+        assertEquals(768,controller.getCurrentFrames());
+        for(int i=2;i<=65;i++)assertFalse(controller.update(i));
+        assertTrue(controller.update(66));
+    }
+
+    @Test
+    public void platformAppliedValueIsAuthoritative() {
+        ALSAClient.AdaptiveBufferController controller =
+            new ALSAClient.AdaptiveBufferController(512,2048,256);
+        controller.syncAppliedFrames(960);
+        controller.reset(0);
+        assertEquals(960,controller.getCurrentFrames());
+        assertEquals(960,controller.getAppliedFrames());
+    }
+
+    @Test
     public void preservesStereoAndMultichannelLayouts() {
         assertEquals(AudioFormat.CHANNEL_OUT_MONO, ALSAClient.getChannelConfig(1));
         assertEquals(AudioFormat.CHANNEL_OUT_STEREO, ALSAClient.getChannelConfig(2));

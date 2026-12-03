@@ -291,6 +291,7 @@ class QueryStatus:
     TIMEOUT = "timeout"
     BUDGET_EXCEEDED = "budget_exceeded"
     QUEUE_FULL = "queue_full"
+    RESOURCE_LIMIT = "resource_limit"
     STALE = "stale"
     ERROR = "error"
 
@@ -363,6 +364,7 @@ class _WorkerHandle:
         self.worker_cleanup = worker_cleanup
         self.retired = False
         self.current_task: Optional[_QueryTask] = None
+        self.initialized = False
         self.thread = threading.Thread(
             target=self._run,
             name="WinlatorSafeQueryWorker",
@@ -378,6 +380,7 @@ class _WorkerHandle:
                 self.worker_init()
             except Exception:
                 pass
+        self.initialized = True
         try:
             while not self.retired:
                 task = self.executor._pop_next_task(self)
@@ -442,8 +445,8 @@ class SafeQueryExecutor:
     - Per-query timeout (default 0.15s) and survey-level total budget (default 0.5s).
     - Bounded pending queue (default max 2 waiting tasks).
     - Automatic cancellation/discarding of stale tasks when FocusToken changes.
-    - Retires hung workers so caller threads never block past timeout and old tasks
-      do not accumulate.
+    - Quarantines hung workers within a strict per-executor limit (default 3).
+    - Rejects immediately when all slots are quarantined; recovers on worker exit.
     """
 
     def __init__(
@@ -455,7 +458,10 @@ class SafeQueryExecutor:
         focus_token_provider: Optional[Callable[[], FocusToken]] = None,
         worker_init: Optional[Callable[[], None]] = None,
         worker_cleanup: Optional[Callable[[], None]] = None,
+        max_workers: int = 3,
     ) -> None:
+        if not 1 <= max_workers <= 8:
+            raise ValueError('max_workers must be between 1 and 8')
         if per_query_timeout <= 0:
             raise ValueError("per_query_timeout must be > 0")
         if total_budget <= 0:
@@ -466,6 +472,9 @@ class SafeQueryExecutor:
         self.per_query_timeout = float(per_query_timeout)
         self.total_budget = float(total_budget)
         self.max_pending = int(max_pending)
+        self.max_workers = int(max_workers)
+        self._resource_rejections = 0
+        self._peak_workers = 0
         self._clock = clock
         self._focus_token_provider = focus_token_provider
         self._worker_init = worker_init
@@ -516,14 +525,19 @@ class SafeQueryExecutor:
                 self._pending = kept
         return cancelled_count
 
-    def _ensure_worker_locked(self) -> _WorkerHandle:
+    def _ensure_worker_locked(self) -> Optional[_WorkerHandle]:
         if self._active_worker is None or self._active_worker.retired or not self._active_worker.thread.is_alive():
+            # Python cannot safely terminate a thread inside a blocked COM call.
+            # Count quarantined workers until their cleanup actually finishes.
+            if len(self._retired_workers) >= self.max_workers:
+                return None
             worker = _WorkerHandle(
                 self,
                 worker_init=self._worker_init,
                 worker_cleanup=self._worker_cleanup,
             )
             self._active_worker = worker
+            self._peak_workers = max(self._peak_workers, len(self._retired_workers) + 1)
             worker.start()
         return self._active_worker
 
@@ -549,6 +563,7 @@ class SafeQueryExecutor:
                 self._active_worker = None
             if worker in self._retired_workers:
                 self._retired_workers.remove(worker)
+            self._cond.notify_all()
 
     def _purge_stale_pending_locked(self) -> None:
         if not self._pending:
@@ -611,7 +626,10 @@ class SafeQueryExecutor:
                     value=None,
                     elapsed=max(0.0, self._clock() - started_at),
                 )
-            self._ensure_worker_locked()
+            if self._ensure_worker_locked() is None:
+                self._resource_rejections += 1
+                return QueryResult(status=QueryStatus.RESOURCE_LIMIT, value=None,
+                                   elapsed=max(0.0, self._clock() - started_at))
             self._pending.append(task)
             self._cond.notify()
 
@@ -623,9 +641,9 @@ class SafeQueryExecutor:
                 task.cancelled = True
                 if task in self._pending:
                     self._pending.remove(task)
-                elif (
+                if (
                     self._active_worker is not None
-                    and self._active_worker.current_task is task
+                    and (self._active_worker.current_task is task or not self._active_worker.initialized)
                 ):
                     hung_worker = self._active_worker
                     hung_worker.retired = True
@@ -705,6 +723,9 @@ class SafeQueryExecutor:
                 "pending": len(self._pending),
                 "has_active_worker": 1 if (self._active_worker is not None and not self._active_worker.retired) else 0,
                 "retired_workers": len(self._retired_workers),
+                "max_workers": self.max_workers,
+                "peak_workers": self._peak_workers,
+                "resource_rejections": self._resource_rejections,
             }
 
     def shutdown(self, wait: bool = False, timeout: float = 0.2) -> None:
@@ -718,6 +739,17 @@ class SafeQueryExecutor:
             worker = self._active_worker
             if worker is not None:
                 worker.retired = True
+                task = worker.current_task
+                if task is not None:
+                    task.cancelled = True
+                    task.result = QueryResult(status=QueryStatus.STALE, value=None)
+                    task.done_event.set()
+            workers = list(self._retired_workers)
+            if worker is not None:
+                workers.append(worker)
             self._cond.notify_all()
-        if wait and worker is not None and worker.thread.is_alive():
-            worker.thread.join(timeout=timeout)
+        if wait:
+            deadline = time.monotonic() + max(0.0, timeout)
+            for entry in workers:
+                if entry.thread is not threading.current_thread() and entry.thread.is_alive():
+                    entry.thread.join(timeout=max(0.0, deadline-time.monotonic()))

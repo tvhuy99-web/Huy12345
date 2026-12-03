@@ -29,6 +29,8 @@ public final class AudioDiagnosticState {
     private static final AtomicLong writeCalls = new AtomicLong();
     private static final AtomicLong bytesWritten = new AtomicLong();
     private static final AtomicLong nonZeroWrites = new AtomicLong();
+    private static final AtomicLong resizeOk = new AtomicLong(), resizeFailed = new AtomicLong();
+    private static volatile int lastResizeTarget;
 
     private AudioDiagnosticState() {}
 
@@ -86,6 +88,11 @@ public final class AudioDiagnosticState {
         lastBufferFrames = bufferFrames;
     }
 
+    public static void recordBufferResize(boolean ok,int target,int actual) {
+        if(ok)resizeOk.incrementAndGet();else resizeFailed.incrementAndGet();
+        lastResizeTarget=target;
+        lastBufferFrames=actual;
+    }
     public static void recordWriteError(String error) {
         if (error != null) lastWriteError = error;
     }
@@ -129,7 +136,9 @@ public final class AudioDiagnosticState {
             sb.append("; stream=").append(lastSampleRate).append("Hz/")
               .append(lastChannels).append("ch")
               .append(",underrun=").append(lastUnderrunCount)
-              .append(",bufFrames=").append(lastBufferFrames);
+              .append(",bufFrames=").append(lastBufferFrames)
+              .append(",resizeTarget=").append(lastResizeTarget)
+              .append(",resizeOk=").append(resizeOk.get()).append(",resizeErr=").append(resizeFailed.get());
         }
         if (pulseAudioStarted) {
             sb.append("; pulsePid=").append(pulseAudioPid);
