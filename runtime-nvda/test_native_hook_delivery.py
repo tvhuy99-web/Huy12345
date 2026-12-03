@@ -16,22 +16,45 @@ def exercise_native_hook_delivery(env, prefix, output):
         subprocess.run([compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-static', '-static-libgcc', str(RUNTIME / 'native_hook_fixture.c'),
                         '-o', str(exe)], check=True, timeout=60)
-        fixture = subprocess.run(['wine', str(exe)], env=env, stdout=subprocess.PIPE,
-                                 stderr=output, text=True, timeout=20, check=True)
-        pid = int(fixture.stdout.strip().splitlines()[-1])
-        deadline = time.monotonic() + 3
+        # Xvfb has no window manager. Give the actual foreground fixture X focus
+        # before expecting same-bitness hook delivery; never synthesize journal events.
+        pid_path = prefix / f'native-hook-pid-{arch}.txt'
         found = False
-        while time.monotonic() < deadline:
+        pid = 0
+        with pid_path.open('w') as captured:
+            fixture = subprocess.Popen(['wine', str(exe)], env=env, stdout=captured,
+                                       stderr=output, text=True)
             try:
-                journal = json.loads((config / 'winlator-diagnostics.json').read_text())
-                found = any(row['kind'] == 'native.hook.received' and
-                            f'kind=1; pid={pid};' in row['details']
-                            for row in journal['events'])
-                if found:
-                    break
-            except (OSError, ValueError, KeyError):
-                pass
-            time.sleep(.1)
+                deadline = time.monotonic() + 15
+                focused = False
+                while time.monotonic() < deadline:
+                    lines = pid_path.read_text(errors='replace').strip().splitlines()
+                    if lines and lines[-1].isdigit():
+                        pid = int(lines[-1])
+                    if not focused:
+                        windows = subprocess.run(['xdotool','search','--onlyvisible','--name',
+                                                  '^Winlator native hook fixture$'], env=env,
+                                                 text=True, capture_output=True, timeout=3)
+                        if windows.returncode == 0 and windows.stdout.strip():
+                            subprocess.run(['xdotool','windowfocus','--sync',windows.stdout.splitlines()[-1]],
+                                           env=env, stdout=output, stderr=output, timeout=5, check=True)
+                            focused = True
+                    if pid:
+                        try:
+                            journal = json.loads((config / 'winlator-diagnostics.json').read_text())
+                            found = any(row['kind'] == 'native.hook.received' and
+                                        f'kind=1; pid={pid};' in row['details']
+                                        for row in journal['events'])
+                        except (OSError, ValueError, KeyError):
+                            pass
+                    if found or fixture.poll() is not None:
+                        break
+                    time.sleep(.1)
+                assert fixture.wait(timeout=10) == 0, (arch, 'native fixture exited abnormally')
+            finally:
+                if fixture.poll() is None:
+                    fixture.terminate()
+                    fixture.wait(timeout=5)
         result.append(dict(arch=arch, pid=pid, receivedByNvda=found))
         (RUNTIME / 'probe-results/native-hook-e2e.json').write_text(json.dumps(result, indent=2))
         assert found, f'{arch}: NVDA did not receive foreground menu event from PID {pid}'

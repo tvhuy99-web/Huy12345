@@ -86,10 +86,16 @@ def probe():
                 if process.poll() is not None: break
                 time.sleep(.5)
             touch = False
+            native_hooks = False
             if ready:
                 try:
-                    exercise(wine, env, prefix, log, output)
                     exercise_native_hook_delivery(env, prefix, output)
+                    native_hooks = True
+                except Exception as error:
+                    print('NVDA native hook integration failed: ' + str(error), flush=True)
+                    traceback.print_exc()
+                try:
+                    exercise(wine, env, prefix, log, output)
                     touch = True
                 except Exception as error:
                     print('NVDA touch integration failed: ' + str(error), flush=True)
@@ -124,7 +130,7 @@ def probe():
             audit_path=logs/'runtime-audit.json'
             audit=json.loads(audit_path.read_text()).get('cases',[]) if audit_path.exists() else []
             audit_summary={status:sum(row['status']==status for row in audit) for status in ('pass','limited','fail')}
-            result = {'runtimeAudit':audit_summary, 'runtimeAuditRequiredPassed':bool(audit) and not any(row['required'] and row['status']=='fail' for row in audit), 'nvda': '2026.3', 'ready': ready, 'initialized':initialized, 'espeak':speechDriver, 'audioSignal': audible, 'touchNavigation': touch, 'androidSpeechBridge': touch, 'returnCode': process.poll(),
+            result = {'runtimeAudit':audit_summary, 'runtimeAuditRequiredPassed':bool(audit) and not any(row['required'] and row['status']=='fail' for row in audit), 'nvda': '2026.3', 'ready': ready, 'initialized':initialized, 'espeak':speechDriver, 'audioSignal': audible, 'touchNavigation': touch, 'nativeHookDelivery': native_hooks, 'androidSpeechBridge': touch, 'returnCode': process.poll(),
                       'note': 'Wine on Linux is a compatibility probe, not a Winlator device test.'}
             (logs / 'result.json').write_text(json.dumps(result, indent=2))
             print(json.dumps(result, indent=2), flush=True)
@@ -136,7 +142,7 @@ def probe():
             subprocess.run([wine, str(launcher), 'stop', runtime], env=env, stdout=output, stderr=output, timeout=15, check=True)
             production_ready = False
             try:
-                if ready and initialized and speechDriver and audible and touch:
+                if ready and initialized and speechDriver and audible and touch and native_hooks:
                     # Exercise the same start command as Android, not only the
                     # special logging-enabled probe mode. Require a new session.
                     state = config / 'winlator-status.json'
@@ -159,7 +165,7 @@ def probe():
                 subprocess.run(['/usr/lib/wine/wineserver', '-k'], env=env, timeout=15)
             result['productionStartReady'] = production_ready
             (logs / 'result.json').write_text(json.dumps(result, indent=2))
-            return ready and initialized and speechDriver and audible and touch and production_ready
+            return ready and initialized and speechDriver and audible and touch and native_hooks and production_ready
 
 
 if __name__ == '__main__':

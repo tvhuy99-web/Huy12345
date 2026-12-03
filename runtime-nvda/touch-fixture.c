@@ -12,91 +12,60 @@ static int activated,last_key,control_seen,custom_mode,editor_mode,confirm_mode;
 static HWND list, edit, check, combo, radio, slider;
 static int close_in_progress, close_attempts, close_result;
 static void snapshot(HWND window) {
-    WCHAR text[80]={0}; GetWindowTextW(edit,text,80);
-    if(editor_mode)text[0]=0; /* Multiline fixture contents are inspected through the real Edit API. */
+    WCHAR text[80]={0};
+    if(!editor_mode && edit)GetWindowTextW(edit,text,80); /* Read multiline through actual Edit API only. */
     char utf8[400]={0}; WideCharToMultiByte(CP_UTF8,0,text,-1,utf8,sizeof(utf8),NULL,NULL);
     /* Fixture input is a fixed test string, never user data. */
     FILE *out=fopen("C:\\winlator-nvda\\touch-fixture.json.tmp","w");
     if (!out) return;
     fprintf(out,"{\"selected\":%d,\"focus\":%d,\"activated\":%d,\"checked\":%d,\"text\":\"%s\",\"lastKey\":%d,\"controlSeen\":%d,\"closeAttempts\":%d,\"closeResult\":%d}",
-        (int)SendMessageW(list,LB_GETCURSEL,0,0),GetDlgCtrlID(GetFocus()),activated,
-        SendMessageW(check,BM_GETCHECK,0,0)==BST_CHECKED,utf8,last_key,control_seen,close_attempts,close_result);
+        list?(int)SendMessageW(list,LB_GETCURSEL,0,0):-1,GetDlgCtrlID(GetFocus()),activated,
+        check&&SendMessageW(check,BM_GETCHECK,0,0)==BST_CHECKED,utf8,last_key,control_seen,close_attempts,close_result);
     fclose(out);
     MoveFileExW(L"C:\\winlator-nvda\\touch-fixture.json.tmp",L"C:\\winlator-nvda\\touch-fixture.json",MOVEFILE_REPLACE_EXISTING);
     (void)window;
 }
-/* Real owned Win32 confirmation window. Keep one message pump and reuse
- * the confirmation HWND on Cancel: no nested GetMessage/DestroyWindow
- * while Wine or the accessibility client may still be handling a message.
- * Actual system MessageBox/file dialogs remain covered by the runtime audit. */
-#define WM_CONFIRM_RESULT (WM_APP+31)
-static HWND confirmation_window;
+/* Use the real system dialog manager rather than a hand-built owned
+ * popup. The editor-only fixture has one Edit control, so unrelated
+ * custom classes/common controls cannot interfere with its lifetime.
+ * The modal is opened outside the owner window procedure. */
+#define WM_CONFIRM_REQUEST (WM_APP+31)
+static int exit_status;
 static void close_trace(const char *phase) {
     fprintf(stderr,"close-fixture: %s\n",phase);fflush(stderr);
 }
-static LRESULT CALLBACK close_dialog_proc(HWND dialog,UINT msg,WPARAM wp,LPARAM lp) {
-    if(msg==WM_CREATE) {
-        HINSTANCE instance=((LPCREATESTRUCTW)lp)->hInstance;
-        RECT rect;GetClientRect(dialog,&rect);
-        HWND label=CreateWindowW(L"Static",L"Keep this unsaved test document?",
-            WS_CHILD|WS_VISIBLE,12,12,rect.right-24,40,dialog,NULL,instance,NULL);
-        HWND ok=CreateWindowW(L"Button",L"OK",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-            rect.right-184,rect.bottom-36,80,26,dialog,(HMENU)(INT_PTR)IDOK,instance,NULL);
-        HWND cancel=CreateWindowW(L"Button",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-            rect.right-92,rect.bottom-36,80,26,dialog,(HMENU)(INT_PTR)IDCANCEL,instance,NULL);
-        if(!label||!ok||!cancel)return -1;
-        return 0;
-    }
-    if(msg==WM_COMMAND&&(LOWORD(wp)==IDOK||LOWORD(wp)==IDCANCEL)) {
-        PostMessageW(GetWindow(dialog,GW_OWNER),WM_CONFIRM_RESULT,LOWORD(wp),0);return 0;
-    }
-    if(msg==WM_CLOSE) {
-        PostMessageW(GetWindow(dialog,GW_OWNER),WM_CONFIRM_RESULT,IDCANCEL,0);return 0;
-    }
-    return DefWindowProcW(dialog,msg,wp,lp);
-}
-
-static BOOL begin_close(HWND owner) {
-    HINSTANCE instance=(HINSTANCE)GetWindowLongPtrW(owner,GWLP_HINSTANCE);
-    if(!confirmation_window) {
-        WNDCLASSW cls={0};cls.hInstance=instance;cls.lpfnWndProc=close_dialog_proc;
-        cls.lpszClassName=L"NvdaCloseConfirmation";cls.hCursor=LoadCursor(NULL,IDC_ARROW);
-        if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return FALSE;
-        confirmation_window=CreateWindowExW(WS_EX_DLGMODALFRAME,cls.lpszClassName,L"NVDA close confirmation",
-            WS_POPUP|WS_CAPTION|WS_SYSMENU,80,80,420,150,owner,NULL,instance,NULL);
-        if(!confirmation_window)return FALSE;
-    }
-    close_trace("show confirmation");
-    EnableWindow(owner,FALSE);
-    ShowWindow(confirmation_window,SW_SHOW);
-    SetForegroundWindow(confirmation_window);SetFocus(GetDlgItem(confirmation_window,IDOK));
-    return TRUE;
-}
-
-static void finish_close(HWND owner,int result) {
-    if(!close_in_progress||(result!=IDOK&&result!=IDCANCEL))return;
-    close_trace(result==IDCANCEL?"cancel received":"OK received");
-    close_result=result;
+static void confirm_close(HWND owner) {
+    close_trace("show native MessageBox");
+    int result=MessageBoxW(owner,L"Keep this unsaved test document?",
+        L"NVDA close confirmation",MB_OKCANCEL|MB_ICONQUESTION|MB_DEFBUTTON1);
+    close_trace(result==IDCANCEL?"cancel received":result==IDOK?"OK received":"dialog failed");
+    close_result=result?result:-1;
     close_in_progress=0;
-    close_trace("enable owner");
-    EnableWindow(owner,TRUE);
-    close_trace("hide confirmation");
-    ShowWindow(confirmation_window,SW_HIDE);
     if(result==IDCANCEL) {
-        close_trace("restore edit focus");
         SetForegroundWindow(owner);SetFocus(edit);
         snapshot(owner);
         close_trace("cancel completed");
-    } else {
-        snapshot(owner);
-        close_trace("confirmed close");
-        DestroyWindow(owner);
+        return;
     }
+    snapshot(owner);
+    if(result!=IDOK)exit_status=3;
+    KillTimer(owner,1);
+    close_trace("destroy owner after modal returned");
+    if(!DestroyWindow(owner)) {exit_status=4;PostQuitMessage(exit_status);}
+    close_trace("owner destroy returned");
 }
 
 static LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     if(msg==WM_CREATE) {
         HINSTANCE instance=((LPCREATESTRUCT)lp)->hInstance;
+        if(editor_mode) {
+            edit=CreateWindowW(L"Edit",L"FIRST_LINE\r\nSECOND_LINE\r\nTHIRD_LINE",
+                WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL,
+                12,12,360,180,w,(HMENU)103,instance,NULL);
+            if(!edit)return -1;
+            if(!SetTimer(w,1,80,NULL))return -1;
+            return 0;
+        }
         list=CreateWindowW(L"ListBox",L"",WS_VISIBLE|WS_CHILD|WS_TABSTOP|WS_BORDER|LBS_NOTIFY,
             12,12,360,100,w,(HMENU)101,instance,NULL);
         SendMessageW(list,LB_ADDSTRING,0,(LPARAM)L"Alpha");
@@ -107,7 +76,7 @@ static LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             12,120,360,34,w,(HMENU)1,instance,NULL);
         check=CreateWindowW(L"Button",L"Test checkbox",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX,
             12,164,360,34,w,(HMENU)102,instance,NULL);
-        edit=CreateWindowW(L"Edit",editor_mode?L"FIRST_LINE\r\nSECOND_LINE\r\nTHIRD_LINE":L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|(editor_mode?ES_MULTILINE:ES_AUTOHSCROLL),
+        edit=CreateWindowW(L"Edit",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL,
             12,210,360,34,w,(HMENU)103,instance,NULL);
         CreateWindowW(L"Edit",L"SECRET_MUST_NOT_LEAK",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_PASSWORD,
             12,254,360,34,w,(HMENU)104,instance,NULL);
@@ -158,13 +127,12 @@ static LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         close_in_progress=1;
         close_attempts++;
         close_result=0;
-        if(!begin_close(w)) {close_in_progress=0;close_result=-1;}
+        if(!PostThreadMessageW(GetCurrentThreadId(),WM_CONFIRM_REQUEST,0,0)) {
+            close_in_progress=0;close_result=-1;exit_status=5;
+        }
         snapshot(w);return 0;
     }
-    if(msg==WM_CONFIRM_RESULT && confirm_mode) {
-        finish_close(w,(int)wp);return 0;
-    }
-    if(msg==WM_DESTROY) {PostQuitMessage(0);return 0;}
+    if(msg==WM_DESTROY) {KillTimer(w,1);PostQuitMessage(exit_status);return 0;}
     return DefWindowProcW(w,msg,wp,lp);
 }
 int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR command,int show) {
@@ -182,19 +150,17 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR command,int show)
     cls.hCursor=LoadCursor(NULL,IDC_ARROW);RegisterClassW(&cls);
     HWND w=CreateWindowW(cls.lpszClassName,custom_mode?L"ÓïÒô¿âÅäÖÃ":L"NVDA touch navigation test",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
         40,40,410,640,NULL,NULL,instance,NULL);
+    if(!w)return 2;
     ShowWindow(w,SW_SHOW);SetForegroundWindow(w);SetFocus(custom_mode?w:editor_mode?edit:list);
     MSG msg;BOOL status;
     while((status=GetMessageW(&msg,NULL,0,0))>0) {
-        if(close_in_progress) {
-            if(msg.message==WM_KEYDOWN&&(msg.hwnd==confirmation_window||IsChild(confirmation_window,msg.hwnd))) {
-                if(msg.wParam==VK_ESCAPE) {PostMessageW(w,WM_CONFIRM_RESULT,IDCANCEL,0);continue;}
-                if(msg.wParam==VK_RETURN) {PostMessageW(w,WM_CONFIRM_RESULT,GetDlgCtrlID(GetFocus())==IDCANCEL?IDCANCEL:IDOK,0);continue;}
-                if(msg.wParam==VK_TAB) {SetFocus(GetDlgItem(confirmation_window,GetDlgCtrlID(GetFocus())==IDOK?IDCANCEL:IDOK));continue;}
-            }
-            TranslateMessage(&msg);DispatchMessageW(&msg);continue;
+        if(msg.hwnd==NULL && msg.message==WM_CONFIRM_REQUEST && close_in_progress) {
+            confirm_close(w);continue;
         }
+        if(!IsWindow(w))continue;
         if(msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN) {last_key=(int)msg.wParam;control_seen=(GetKeyState(VK_CONTROL)&0x8000)!=0;snapshot(w);}
-        if(custom_mode || !IsDialogMessageW(w,&msg)) {TranslateMessage(&msg);DispatchMessageW(&msg);}
+        if(custom_mode || editor_mode || !IsDialogMessageW(w,&msg)) {TranslateMessage(&msg);DispatchMessageW(&msg);}
     }
-    return status<0?1:0;
+    close_trace("message loop returned");
+    return status<0?1:exit_status;
 }

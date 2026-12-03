@@ -10,7 +10,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     if(msg==WM_TIMER) {
         SetForegroundWindow(hwnd);
         SendMessageW(hwnd,WM_MENUSELECT,MAKEWPARAM(100+(count%2),MF_HILITE),(LPARAM)menu);
-        if(++count>=5)DestroyWindow(hwnd);
+        if(++count>=10)DestroyWindow(hwnd);
         return 0;
     }
     if(msg==WM_DESTROY){PostQuitMessage(0);return 0;}
@@ -31,6 +31,7 @@ int main(void) {
     printf("%lu\n",(unsigned long)GetCurrentProcessId());fflush(stdout);
     if(!SetTimer(hwnd,1,600,NULL))return 3;
     MSG msg;
-    while(GetMessageW(&msg,NULL,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
-    return 0;
+    BOOL status;
+    while((status=GetMessageW(&msg,NULL,0,0))>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    return status<0?4:0;
 }
