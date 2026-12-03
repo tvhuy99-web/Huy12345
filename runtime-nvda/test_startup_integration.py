@@ -65,6 +65,61 @@ class _FakeWinlatorNativeControl:
     pass
 
 
+class NativeEditMarshallingTests(unittest.TestCase):
+    def run_edit(self, action=None, protected=False, password_char=0, selection=12 | (12 << 16),
+                 raw='FIRST_LINE\r\nSECOND_LINE\r\nTHIRD_LINE', line_base=12, line_length=11):
+        calls = []
+        def message(hwnd, code, wp=0, lp=0):
+            calls.append((code, wp, lp))
+            if code == 0xd2:
+                return password_char
+            if code == 0xc9:
+                return 1
+            if code == 0xbb:
+                return line_base
+            if code == 0xc1:
+                return line_length
+            if code == 0xb0:
+                self.assertEqual((wp, lp), (0, 0))
+                return selection
+            if code == 0xd:
+                data = raw.encode('utf-16-le')[:(wp-1)*2]
+                ctypes.memmove(lp, data+b'\0\0', len(data)+2)
+                return len(data)//2
+            self.fail(f'Unexpected pointer-bearing Edit message {code:#x}')
+        ns = dict(ctypes=ctypes, USER32=types.SimpleNamespace(
+            GetWindowLongW=lambda *args: 0x20 if protected else 0),
+            recover_legacy_text=lambda text: text, _message=message)
+        module = ast.Module(body=_extract_top_level({'native_edit_text'}), type_ignores=[])
+        exec(compile(module, str(STARTUP_PATH), 'exec'), ns)
+        result = ns['native_edit_text'](100, action)
+        self.assertFalse(any(code == 0xc4 for code, _, _ in calls))
+        return result, calls
+
+    def test_line_only_bounded_wm_gettext(self):
+        result, calls = self.run_edit('down')
+        self.assertEqual(result, 'SECOND_LINE')
+        self.assertEqual(next(wp for code, wp, _ in calls if code == 0xd), 24)
+
+    def test_caret_and_selection_use_scalar_messages(self):
+        self.assertEqual(self.run_edit('right')[0], 'S')
+        self.assertEqual(self.run_edit('left', selection=12 | (15 << 16))[0], 'Đã chọn 3 ký tự.')
+        self.assertEqual(self.run_edit('right', selection=23 | (23 << 16))[0], 'Cuối dòng.')
+        self.assertIn('Chưa đọc', self.run_edit('right', selection=0xffffffff)[0])
+
+    def test_password_never_queries_text(self):
+        result, calls = self.run_edit(protected=True)
+        self.assertEqual(result, 'Ô mật khẩu.')
+        self.assertEqual(calls, [])
+        result, calls = self.run_edit(password_char=42)
+        self.assertEqual(result, 'Ô mật khẩu.')
+        self.assertEqual([code for code, _, _ in calls], [0xd2])
+
+    def test_surrogate_pair_and_visual_line(self):
+        self.assertEqual(self.run_edit('right', raw='A😀B', line_base=0, line_length=4, selection=1 | (1<<16))[0], '😀')
+        self.assertEqual(self.run_edit('right', raw='A😀B', line_base=0, line_length=4, selection=2 | (2<<16))[0], '😀')
+        self.assertEqual(self.run_edit('down', raw='wrappedline', line_base=0, line_length=7)[0], 'wrapped')
+
 class StartupIntegrationTests(unittest.TestCase):
     def _compile_plugin(self, extra_ns=None):
         ns = {

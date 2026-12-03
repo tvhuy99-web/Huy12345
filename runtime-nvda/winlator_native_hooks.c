@@ -21,7 +21,7 @@ static volatile LONG64 g_focus_gen = 1;
 static volatile LONG64 g_last_focus_hwnd = 0;
 
 static HHOOK g_callwnd_hook = NULL;
-static HHOOK g_getmsg_hook = NULL;
+static HHOOK g_return_hook = NULL;
 static DWORD g_hook_tid = 0;
 
 static HookCircuitBreaker g_cb;
@@ -141,38 +141,38 @@ void winlator_hooks_push_event(const WinlatorHookEvent *evt) {
     LeaveCriticalSection(&g_ring_lock);
 }
 
-static void dispatch_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (!hwnd || GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) return;
-    if (!hook_is_foreground_thread_safe(hwnd)) return;
-    if (!winlator_hooks_can_process()) return;
-
-    if (msg == WM_SETFOCUS) {
-        winlator_native_hooks_notify_focus_change(hwnd);
+static void dispatch_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL after) {
+    /* Never query a control in the pre-dispatch hook while it is changing
+     * internal state (focus/destruction in particular). Enter TLS guard before
+     * any window or process queries, including focus notification. */
+    if (!hwnd || !winlator_hooks_enter_guard()) return;
+    if (GetWindowThreadProcessId(hwnd,NULL)==GetCurrentThreadId() &&
+        hook_is_foreground_thread_safe(hwnd) && winlator_hooks_can_process()) {
+        if (!after) {
+            if (msg == WM_SETFOCUS) winlator_native_hooks_notify_focus_change(hwnd);
+            native_menu_handle_message(hwnd,msg,wParam,lParam);
+        } else if (msg==WM_SETFOCUS || msg==WM_KEYUP || msg==WM_LBUTTONUP || msg==WM_CHAR) {
+            if (IsWindow(hwnd) && GetFocus()==hwnd) {
+                native_edit_handle_message(hwnd,msg,wParam,lParam);
+                native_scintilla_handle_message(hwnd,msg,wParam,lParam);
+            }
+        }
     }
-
-    if (!winlator_hooks_enter_guard()) return;
-
-    native_menu_handle_message(hwnd, msg, wParam, lParam);
-    native_edit_handle_message(hwnd, msg, wParam, lParam);
-    native_scintilla_handle_message(hwnd, msg, wParam, lParam);
-
     winlator_hooks_leave_guard();
 }
-
 static LRESULT CALLBACK callwnd_proc(int code, WPARAM wParam, LPARAM lParam) {
     if (code >= 0 && lParam != 0) {
         const CWPSTRUCT *cwp = (const CWPSTRUCT *)lParam;
-        dispatch_message(cwp->hwnd, cwp->message, cwp->wParam, cwp->lParam);
+        dispatch_message(cwp->hwnd,cwp->message,cwp->wParam,cwp->lParam,FALSE);
     }
-    return CallNextHookEx(g_callwnd_hook, code, wParam, lParam);
+    return CallNextHookEx(NULL,code,wParam,lParam);
 }
-
-static LRESULT CALLBACK getmsg_proc(int code, WPARAM wParam, LPARAM lParam) {
-    if (code >= 0 && lParam != 0 && wParam == PM_REMOVE) {
-        const MSG *msg = (const MSG *)lParam;
-        dispatch_message(msg->hwnd, msg->message, msg->wParam, msg->lParam);
+static LRESULT CALLBACK return_proc(int code, WPARAM wParam, LPARAM lParam) {
+    if (code >= 0 && lParam != 0) {
+        const CWPRETSTRUCT *cwp=(const CWPRETSTRUCT *)lParam;
+        dispatch_message(cwp->hwnd,cwp->message,cwp->wParam,cwp->lParam,TRUE);
     }
-    return CallNextHookEx(g_getmsg_hook, code, wParam, lParam);
+    return CallNextHookEx(NULL,code,wParam,lParam);
 }
 
 __declspec(dllexport) void WINAPI winlator_native_hooks_notify_focus_change(HWND hwnd) {
@@ -201,15 +201,15 @@ __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid
         return FALSE;
     }
 
-    if (g_callwnd_hook && g_getmsg_hook && g_hook_tid == tid) {
+    if (g_callwnd_hook && g_return_hook && g_hook_tid == tid) {
         return TRUE;
     }
 
     winlator_native_hooks_uninstall();
 
     g_callwnd_hook = SetWindowsHookExW(WH_CALLWNDPROC, callwnd_proc, g_self, tid);
-    g_getmsg_hook = SetWindowsHookExW(WH_GETMESSAGE, getmsg_proc, g_self, tid);
-    if (!g_callwnd_hook || !g_getmsg_hook) {
+    g_return_hook = SetWindowsHookExW(WH_CALLWNDPROCRET, return_proc, g_self, tid);
+    if (!g_callwnd_hook || !g_return_hook) {
         winlator_native_hooks_uninstall();
         winlator_hooks_record_failure();
         return FALSE;
@@ -225,9 +225,9 @@ __declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void) {
         UnhookWindowsHookEx(g_callwnd_hook);
         g_callwnd_hook = NULL;
     }
-    if (g_getmsg_hook) {
-        UnhookWindowsHookEx(g_getmsg_hook);
-        g_getmsg_hook = NULL;
+    if (g_return_hook) {
+        UnhookWindowsHookEx(g_return_hook);
+        g_return_hook = NULL;
     }
     g_hook_tid = 0;
 
@@ -267,7 +267,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
         g_tls_guard = TlsAlloc();
         ensure_init();
     } else if (reason == DLL_PROCESS_DETACH) {
-        winlator_native_hooks_uninstall();
+        /* Host owns hook handles and uninstalls explicitly. Loader-lock
+         * teardown in an injected process must not call USER32 or wait. */
+        if (reserved) return TRUE;
         if (g_tls_guard != TLS_OUT_OF_INDEXES) {
             TlsFree(g_tls_guard);
             g_tls_guard = TLS_OUT_OF_INDEXES;

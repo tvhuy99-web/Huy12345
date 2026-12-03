@@ -676,31 +676,61 @@ def native_focus_identity():
 
 
 def native_edit_text(hwnd, action=None):
-    """Read the caret line/character, never replace navigation with a whole-document read."""
-    line = _message(hwnd, 0xc9, -1)  # EM_LINEFROMCHAR, current caret line.
+    """Bounded Edit fallback; avoid Wine's cross-process EM_GETLINE marshalling.
+
+    WM_GETTEXT has a capacity parameter. EM_GETSEL with zero pointers and
+    EM_LINEINDEX return scalars. Never request text from a password control.
+    Refuse deep/long lines rather than return a misleading whole document.
+    """
+    if USER32.GetWindowLongW(hwnd, -16) & 0x20 or _message(hwnd, 0xd2):
+        return 'Ô mật khẩu.'
+    line = _message(hwnd, 0xc9, -1)
     if line < 0:
-        fallback = ctypes.create_unicode_buffer(1025)
-        copied_fb = USER32.GetWindowTextW(hwnd, fallback, len(fallback))
-        text_fb = recover_legacy_text(fallback.value[:copied_fb]) if copied_fb > 0 else ''
-        return (text_fb or 'Trống') + ('. Ô nhập liệu.' if action is None else '')
-    value = ctypes.create_unicode_buffer(1025)
-    ctypes.cast(value, ctypes.POINTER(wintypes.WORD))[0] = 1024
-    copied = _message(hwnd, 0xc4, line, ctypes.addressof(value))  # EM_GETLINE has no terminator.
-    text = recover_legacy_text(value[:max(0, min(copied, 1024))])
+        return 'Chưa đọc được dòng hiện tại.'
+    base = _message(hwnd, 0xbb, line)
+    if base < 0 or base >= 65536:
+        return 'Chưa đọc được dòng hiện tại.'
+    line_length = _message(hwnd, 0xc1, base)  # EM_LINELENGTH: scalar character index.
+    if line_length < 0:
+        return 'Chưa đọc được dòng hiện tại.'
+    # Read only the prefix required to cover the current line. The extra
+    # code unit is for WM_GETTEXT's terminator. Bound allocation independently
+    # of a length reported by the target application.
+    capacity = min(65537, base + min(line_length, 1024) + 1)
+    value = ctypes.create_unicode_buffer(capacity)
+    copied = _message(hwnd, 0xd, capacity, ctypes.addressof(value))
+    if copied < 0 or copied >= capacity:
+        return 'Chưa đọc được dòng hiện tại.'
+    if copied < base:
+        return 'Chưa đọc được dòng hiện tại.'
+    raw = ctypes.string_at(ctypes.addressof(value), copied * 2)
+    line_raw = raw[base*2:(base+min(line_length,1024))*2]
+    # Work in UTF-16 code units, not Python code points.
+    for offset in range(0, len(line_raw), 2):
+        if line_raw[offset:offset+2] in (b'\r\x00', b'\n\x00'):
+            line_raw = line_raw[:offset]
+            break
     if action in ('left', 'right'):
-        start = wintypes.DWORD(); end = wintypes.DWORD()
-        _message(hwnd, 0xb0, ctypes.addressof(start), ctypes.addressof(end))
-        if start.value != end.value:
-            return 'Đã chọn ' + str(abs(end.value-start.value)) + ' ký tự.'
-        offset = start.value-_message(hwnd, 0xbb, line)  # EM_LINEINDEX.
-        # Offsets are UTF-16 positions in the original control, before display repair.
-        raw = value[:max(0, min(copied, 1024))].encode('utf-16-le', errors='surrogatepass')
-        if offset*2 >= len(raw):
-            return 'Cuối dòng.' if copied < 1024 else 'Chưa đọc được ký tự ở vị trí này.'
-        unit = raw[offset*2:offset*2+2]
+        packed = _message(hwnd, 0xb0, 0, 0)
+        if packed == -1 or (packed & 0xffffffff) == 0xffffffff:
+            return 'Chưa đọc được ký tự ở vị trí này.'
+        start, end = packed & 0xffff, (packed >> 16) & 0xffff
+        if start != end:
+            return 'Đã chọn ' + str(abs(end-start)) + ' ký tự.'
+        offset = (start-base)*2
+        if offset < 0:
+            return 'Chưa đọc được ký tự ở vị trí này.'
+        if offset >= len(line_raw):
+            return 'Cuối dòng.' if start-base == line_length and line_length <= 1024 else 'Chưa đọc được ký tự ở vị trí này.'
+        unit = line_raw[offset:offset+2]
         if 0xd800 <= int.from_bytes(unit, 'little') <= 0xdbff:
-            unit = raw[offset*2:offset*2+4]
+            unit = line_raw[offset:offset+4]
+        elif 0xdc00 <= int.from_bytes(unit, 'little') <= 0xdfff and offset >= 2:
+            previous = line_raw[offset-2:offset]
+            if 0xd800 <= int.from_bytes(previous, 'little') <= 0xdbff:
+                unit = previous+unit
         return unit.decode('utf-16-le', errors='replace') or 'Trống'
+    text = recover_legacy_text(line_raw.decode('utf-16-le', errors='replace'))
     return (text or 'Dòng trống') + ('. Ô nhập liệu.' if action is None else '')
 
 
