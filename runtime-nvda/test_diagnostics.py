@@ -24,7 +24,7 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample'}]
@@ -42,6 +42,8 @@ class DiagnosticTests(unittest.TestCase):
         obj._diagnosticEvents = deque(); obj._diagnosticCharacters = 0
         obj._diagnosticSequence = 0; obj._diagnosticDirty = False; obj._diagnosticFlush = 0
         obj._diagnosticLock=threading.RLock(); obj._closed=False
+        obj._diagnosticEnabled=True;obj._diagnosticEpoch='a'*32;obj._faultFile=None
+        obj._diagnosticContext=None;obj._lastInventory=None
         obj._requestLock=threading.RLock();obj._pendingGuiKey=None;obj._latestKeyId=None;obj._wfmPending=None
         obj._key_cancelled=lambda request: False;obj._clean_key_cancellations=lambda: None
         obj._session = 'a'*32; obj._controlSpeech = 0; obj._speechText = ''; obj._lastContent = ''
@@ -53,6 +55,39 @@ class DiagnosticTests(unittest.TestCase):
         obj.saved = []
         obj._write = lambda name, data: obj.saved.append((name, data))
         return obj
+
+    def test_disabled_diagnostics_do_not_record_query_or_flush_but_keep_speech_state(self):
+        obj=self.subject()
+        obj._diagnosticEnabled=False
+        obj._trace('command','DO_NOT_RECORD')
+        obj._trace_context('DO_NOT_QUERY')
+        obj._spoke(['speech continues'])
+        obj._flush_diagnostics(True)
+        self.assertEqual(list(obj._diagnosticEvents),[])
+        self.assertEqual(obj.saved,[])
+        self.assertEqual(obj._lastContent,'speech continues')
+
+    def test_policy_change_discards_old_guest_epoch_and_disables_fault_logging(self):
+        obj=self.subject()
+        obj._trace('old','OLD_EVENT')
+        obj._close_fault_log=lambda:None
+        obj._enable_fault_log=lambda:None
+        with tempfile.TemporaryDirectory() as path:
+            obj._config=path
+            policy=Path(path)/'winlator-diagnostic-control.txt'
+            policy.write_text('off '+'b'*32+'\n')
+            obj._refresh_diagnostic_policy()
+            self.assertFalse(obj._diagnosticEnabled)
+            self.assertEqual(list(obj._diagnosticEvents),[])
+            obj._trace('disabled','NO_EVENT')
+            obj._flush_diagnostics(True)
+            self.assertEqual(obj.saved,[])
+            policy.write_text('on '+'c'*32+'\n')
+            obj._refresh_diagnostic_policy()
+            obj._trace('new','NEW_EVENT')
+            obj._flush_diagnostics(True)
+            self.assertEqual(obj.saved[-1][1]['epoch'],'c'*32)
+            self.assertEqual(obj.saved[-1][1]['events'][0]['details'],'NEW_EVENT')
 
     def test_ring_evicts_oldest_and_retains_complete_latest_unicode_speech(self):
         obj = self.subject()

@@ -15,6 +15,26 @@ public class NvdaRuntimeDiagnosticsTest {
         for(long id:ids)events.put(new JSONObject().put("seq",id).put("time",123.5).put("kind","context").put("details","EVENT_"+id));
         return new JSONObject().put("version",1).put("session",session).put("events",events);
     }
+    @Test public void launcherAndFaultAreImportedOnlyForCurrentEnabledEpoch() throws Exception {
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        java.io.File base=java.nio.file.Files.createTempDirectory("diag-test").toFile();
+        java.io.File config=new java.io.File(base,"config");
+        reader.publish(config);
+        String initial=log.epoch();
+        java.io.File launcher=new java.io.File(config,"winlator-launcher-"+initial+".log");
+        java.nio.file.Files.write(launcher.toPath(),"LAUNCHER_EVENT\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.nio.file.Files.write(new java.io.File(config,"winlator-fault-"+initial+".log").toPath(),"FAULT_EVENT\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        reader.collect(config);reader.collect(config);
+        assertEquals(1,log.snapshot("").split("LAUNCHER_EVENT",-1).length-1);
+        assertEquals(1,log.snapshot("").split("FAULT_EVENT",-1).length-1);
+        log.setEnabled(false);reader.publish(config);
+        assertTrue(new String(java.nio.file.Files.readAllBytes(new java.io.File(config,NvdaRuntimeDiagnostics.CONTROL).toPath()),java.nio.charset.StandardCharsets.UTF_8).startsWith("off "));
+        java.nio.file.Files.write(launcher.toPath(),"STALE_EVENT\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        reader.collect(config);assertFalse(log.snapshot("").contains("STALE_EVENT"));
+        log.clear();log.setEnabled(true);reader.publish(config);
+        reader.collect(config);assertFalse(log.snapshot("").contains("LAUNCHER_EVENT"));
+        assertFalse(log.snapshot("").contains("STALE_EVENT"));
+    }
     @Test public void importsOnceAndRejectsAnotherNvdaSession() throws Exception {
         NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
         reader.accept(document(SESSION,1,2),SESSION);reader.accept(document(SESSION,1,2),SESSION);

@@ -45,6 +45,7 @@ public final class NvdaController implements AutoCloseable {
     private Runnable queuedMessage;
     private final java.util.concurrent.ScheduledExecutorService diagnosticWorker;
     private final NvdaRuntimeDiagnostics runtimeDiagnostics=new NvdaRuntimeDiagnostics();
+    private java.util.concurrent.ScheduledFuture<?> diagnosticTask;
     private final Set<String> retiredSessionIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile boolean closed;
     private volatile int generation;
@@ -76,7 +77,7 @@ public final class NvdaController implements AutoCloseable {
         keySender=new NvdaKeySender(main,new NvdaKeySender.Sink() {
             public boolean pressed(com.winlator.xserver.XKeycode key) {return activity.getXServer().keyboard.isKeyPressed(key.id);}
             public void press(com.winlator.xserver.XKeycode key) {
-                if(com.winlator.xserver.Keyboard.isModifier(key.id)||key.name().matches("KEY_F(?:[1-9]|1[0-2])"))
+                if(NvdaDiagnosticLog.isEnabled()&&(com.winlator.xserver.Keyboard.isModifier(key.id)||key.name().matches("KEY_F(?:[1-9]|1[0-2])")))
                     NvdaDiagnosticLog.record("keys.mapping","key="+key.name()+"; code="+Byte.toUnsignedInt(key.id)+"; symbol="+activity.getXServer().keyboard.getKeysyms(Byte.toUnsignedInt(key.id),1)[0]);
                 if(!activity.getXServer().injectVerifiedKeyPress(key))throw new IllegalStateException("No X keyboard target");}
             public void release(com.winlator.xserver.XKeycode key) {if(!activity.getXServer().keyboard.isPhysicalKeyPressed(key.id))activity.getXServer().injectKeyRelease(key);}
@@ -92,7 +93,7 @@ public final class NvdaController implements AutoCloseable {
         }));
         try {androidSpeech=new NvdaAndroidSpeech(activity,preferences,this::updateVoiceView);}
         catch(Exception e) {NvdaDiagnosticLog.error("speech.init.failed",e);}
-        diagnosticWorker.scheduleWithFixedDelay(()->{if(!closed)runtimeDiagnostics.collect(new File(base,"config"));},0,300,TimeUnit.MILLISECONDS);
+        updateDiagnosticCollection();
     }
     NvdaController(android.content.Context context, File baseDir, SharedPreferences preferences, Executor worker) {
         this.activity = null;
@@ -109,6 +110,33 @@ public final class NvdaController implements AutoCloseable {
         this.state = new File(base, "config/winlator-status.json");
         this.channel = new NvdaCommandChannel(new File(base, "config"));
         this.feedback = new NvdaFeedbackScheduler(main, (id, finished) -> finished.run());
+    }
+    private void updateDiagnosticCollection() {
+        if(diagnosticTask!=null){diagnosticTask.cancel(false);diagnosticTask=null;}
+        if(diagnosticWorker==null||closed)return;
+        File config=new File(base,"config");
+        try {runtimeDiagnostics.publish(config);}
+        catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);}
+        if(NvdaDiagnosticLog.isEnabled())diagnosticTask=diagnosticWorker.scheduleWithFixedDelay(
+            ()->{if(!closed)runtimeDiagnostics.collect(config);},0,300,TimeUnit.MILLISECONDS);
+    }
+    public void setDiagnosticsEnabled(boolean enabled) {
+        if(!enabled&&NvdaDiagnosticLog.isEnabled())collectDiagnostics();
+        NvdaDiagnosticLog.shared().setEnabled(enabled);
+        if(androidSpeech!=null)androidSpeech.clearDiagnosticTiming();
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
+            .putBoolean(NvdaDiagnosticLog.PREF_ENABLED,enabled).apply();
+        updateDiagnosticCollection();
+    }
+    public void clearDiagnostics() {
+        NvdaDiagnosticLog.shared().clear();
+        if(androidSpeech!=null)androidSpeech.clearDiagnosticTiming();
+        com.winlator.alsaserver.AudioDiagnosticState.reset();
+        NvdaGestureDiagnostics.deleteReport(context);
+        updateDiagnosticCollection();
+    }
+    public void collectDiagnostics() {
+        if(NvdaDiagnosticLog.isEnabled())runtimeDiagnostics.collect(new File(base,"config"));
     }
     public static boolean autoStart(SharedPreferences preferences) { return preferences.getBoolean(AUTO_START,true); }
     public void onWineReady() { if (autoStart(preferences)) start(); }
@@ -156,6 +184,7 @@ public final class NvdaController implements AutoCloseable {
                 File config = new File(base,"config");
                 File plugin = new File(config,"addons/winlatorStartup/globalPlugins");
                 if (!plugin.isDirectory() && !plugin.mkdirs()) throw new IOException("Cannot prepare NVDA configuration");
+                try {runtimeDiagnostics.publish(config);}catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);}
                 copyAsset("nvda/config-template.ini",new File(config,"nvda.ini"),true);
                 copyAsset("nvda/addon-manifest.ini",new File(plugin.getParentFile(),"manifest.ini"),false);
                 copyAsset("nvda/winlatorStartup.py",new File(plugin,"winlatorStartup.py"),false);
@@ -459,7 +488,7 @@ public final class NvdaController implements AutoCloseable {
         ThreadPoolExecutor queue=key?keyCommands:commands;
         final String commandId=java.util.UUID.randomUUID().toString();
         final long queuedNs=System.nanoTime();
-        NvdaDiagnosticLog.record("command.queue","id="+commandId+"; "+NvdaDiagnosticLog.action(action,text)+"; pool="+(key?"keys":"control")+"; queued="+queue.getQueue().size());
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.queue","id="+commandId+"; "+NvdaDiagnosticLog.action(action,text)+"; pool="+(key?"keys":"control")+"; queued="+queue.getQueue().size());
         if(closed||!active) {NvdaDiagnosticLog.record("command.rejected","closed="+closed+"; active="+active);callback.done(null);return;}
         final int session=generation,epoch=inputEpoch;final long queued=android.os.SystemClock.elapsedRealtime();
         try {
@@ -489,7 +518,7 @@ public final class NvdaController implements AutoCloseable {
         }catch(RejectedExecutionException e) {NvdaDiagnosticLog.error("command.queue.full",e);callback.done(null);}
     }
     public void shortcut(NvdaShortcut shortcut,CommandResult callback) {
-        final long shortcutStartedNs=System.nanoTime();
+        final long shortcutStartedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
         final int speechTicket=speechEpoch;
         commandReply("shortcut",shortcut.canonical(),reply->{
             if(reply!=null&&"busy".equals(reply.optString("effect"))) {NvdaDiagnosticLog.record("shortcut.busy","not executed; previous file operation pending");callback.busy();return;}
@@ -502,12 +531,12 @@ public final class NvdaController implements AutoCloseable {
                 callback.done(true);return;
             }
             int session=generation,epoch=inputEpoch;
-            final long deliveryStartedNs=System.nanoTime();
+            final long deliveryStartedNs=shortcutStartedNs!=0?System.nanoTime():0;
             boolean queued=keySender.send(shortcut,()->{
                 if(!closed&&active&&session==generation&&epoch==inputEpoch) {
                     NvdaDiagnosticLog.record("shortcut.dispatched","id="+id+"; X events completed; application change not yet confirmed");
-                    long deliveredNs=System.nanoTime();
-                    NvdaDiagnosticLog.record("key.timing","id="+id+"; dispatchMs="+((deliveredNs-deliveryStartedNs)/1000000)
+                    long deliveredNs=deliveryStartedNs!=0&&NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
+                    if(deliveredNs!=0)NvdaDiagnosticLog.record("key.timing","id="+id+"; dispatchMs="+((deliveredNs-deliveryStartedNs)/1000000)
                         +"; totalToDeliveryMs="+((deliveredNs-shortcutStartedNs)/1000000));
                     callback.done(true);
                     if(speechTicket==speechEpoch)feedback.request(id);
@@ -703,7 +732,8 @@ public final class NvdaController implements AutoCloseable {
         AccessibilitySupport.focusDialog(root);
     }
     @Override public void close() {
-        NvdaDiagnosticLog.record("runtime.close","Closing runtime bridge");runtimeDiagnostics.collect(new File(base,"config"));
+        NvdaDiagnosticLog.record("runtime.close","Closing runtime bridge");collectDiagnostics();
+        if(diagnosticTask!=null)diagnosticTask.cancel(false);
         closed=true;inputEpoch++;feedback.cancel();keyCommands.shutdownNow();if(diagnosticWorker!=null)diagnosticWorker.shutdownNow();keySender.cancel();generation++;main.removeCallbacksAndMessages(null);if(worker instanceof ExecutorService)((ExecutorService)worker).shutdownNow();commands.shutdownNow();
         if(androidSpeech!=null)androidSpeech.close();
         if(dialog!=null && dialog.isShowing())dialog.dismiss();

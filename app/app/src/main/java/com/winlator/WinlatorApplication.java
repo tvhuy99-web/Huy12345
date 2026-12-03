@@ -8,6 +8,10 @@ import com.winlator.accessibility.NvdaDiagnosticLog;
 public final class WinlatorApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
+        NvdaDiagnosticLog.shared().resetSession(androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+            .getBoolean(NvdaDiagnosticLog.PREF_ENABLED,true));
+        com.winlator.accessibility.NvdaGestureDiagnostics.deleteReport(this);
+        com.winlator.alsaserver.AudioDiagnosticState.reset();
         try {
             android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
             NvdaDiagnosticLog.record("app.start","Winlator "+info.versionName+" ("+info.versionCode+")");

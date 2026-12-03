@@ -1331,10 +1331,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._diagnosticDirty = False
         self._diagnosticFlush = 0
         self._diagnosticContext = None
+        self._diagnosticEnabled = False
+        self._diagnosticEpoch = ''
         self._diagnosticProtected = None
         self._commandTimer = None
         self._feedbackTimer = None
         pre_speech.register(self._spoke)
+        self._refresh_diagnostic_policy()
         self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
         self._diagnosticThread.start()
         self._nativeHookReceiver = None
@@ -1342,22 +1345,56 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._nativeHookPending = None
         self._timer = wx.CallLater(2500, self._started)
 
+    def _close_fault_log(self):
+        if self._faultFile:
+            try:
+                faulthandler.disable()
+                self._faultFile.close()
+            except Exception:
+                pass
+            self._faultFile = None
+
+    def _refresh_diagnostic_policy(self):
+        # Small control mailbox, not a journal. Missing/invalid policy is OFF.
+        enabled = False
+        epoch = ''
+        try:
+            with open(os.path.join(self._config, 'winlator-diagnostic-control.txt'), 'r', encoding='ascii') as stream:
+                policy = stream.read(80).strip().split()
+            if len(policy) == 2 and policy[0] in ('on', 'off') and re.fullmatch('[a-f0-9]{32}', policy[1]):
+                enabled, epoch = policy[0] == 'on', policy[1]
+        except (OSError, UnicodeError):
+            pass
+        with self._diagnosticLock:
+            if enabled == self._diagnosticEnabled and epoch == self._diagnosticEpoch:
+                return
+            self._diagnosticEnabled = False
+            self._close_fault_log()
+            self._diagnosticEvents.clear()
+            self._diagnosticCharacters = self._diagnosticSequence = 0
+            self._diagnosticDirty = False
+            self._diagnosticContext = self._lastInventory = None
+            self._diagnosticEpoch = epoch
+            try:
+                os.remove(os.path.join(self._config, 'winlator-diagnostics.json'))
+            except OSError:
+                pass
+            self._diagnosticEnabled = enabled and not self._closed
+            if self._diagnosticEnabled:
+                self._enable_fault_log()
+
     def _enable_fault_log(self):
-        # Do not access shared storage on the NVDA initialization thread.
-        # Keep a bounded private fault log after the bridge has become ready.
-        if self._closed or self._faultFile:
+        if self._closed or self._faultFile or not self._diagnosticEnabled:
             return
-        fault_path = os.path.join(self._config, 'winlator-nvda-fault.log')
+        fault_path = os.path.join(self._config, 'winlator-fault-' + self._diagnosticEpoch + '.log')
         try:
             if os.path.isfile(fault_path) and os.path.getsize(fault_path) > 65536:
-                os.remove(fault_path)
+                return
             self._faultFile = open(fault_path, 'a', encoding='utf-8', buffering=1)
             self._faultFile.write('[START] pid=%d\n' % os.getpid())
             faulthandler.enable(file=self._faultFile, all_threads=True)
         except Exception:
-            if self._faultFile:
-                self._faultFile.close()
-            self._faultFile = None
+            self._close_fault_log()
 
     def _target_identity(self, obj=None, hwnd=0):
         proc_name = ''
@@ -1423,8 +1460,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace('role.error', type(error).__name__)
 
     def _trace(self, kind, details):
+        if not getattr(self, '_diagnosticEnabled', True):
+            return
         value = str(details)
         with self._diagnosticLock:
+            if not getattr(self, '_diagnosticEnabled', True):
+                return
             for start in range(0, max(1, len(value)), 4000):
                 part = value[start:start+4000]
                 self._diagnosticSequence += 1
@@ -1452,6 +1493,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return True  # Unknown password state must not expose spoken characters.
 
     def _trace_context(self, reason, obj=None, windows=False):
+        if not getattr(self, '_diagnosticEnabled', True):
+            return
         try:
             hwnd = USER32.GetForegroundWindow()
             pid = wintypes.DWORD()
@@ -1519,9 +1562,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def _flush_diagnostics(self, force=False):
         with self._diagnosticLock:
             now = time.monotonic()
-            if not self._diagnosticDirty or (not force and now-self._diagnosticFlush < .2):
+            if not getattr(self, '_diagnosticEnabled', True) or not self._diagnosticDirty or (not force and now-self._diagnosticFlush < .2):
                 return
-            frame = dict(version=1, session=self._session, events=list(self._diagnosticEvents))
+            frame = dict(version=1, session=self._session, epoch=getattr(self, '_diagnosticEpoch', ''), events=list(self._diagnosticEvents))
             self._diagnosticDirty = False
             self._diagnosticFlush = now
         if self._write('winlator-diagnostics.json', frame) is False:
@@ -1529,9 +1572,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._diagnosticDirty = True
 
     def _diagnostic_loop(self):
-        while not self._diagnosticStop.wait(.2):
+        while not self._diagnosticStop.wait(.2 if self._diagnosticEnabled else .5):
             try:
-                self._flush_diagnostics()
+                self._refresh_diagnostic_policy()
+                if self._diagnosticEnabled:
+                    self._flush_diagnostics()
             except Exception:
                 # Diagnostic disk I/O must never stop key or speech processing.
                 pass
@@ -1542,10 +1587,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if isinstance(part, str):
                     recovered = recover_legacy_text(part)
                     if recovered != part:
-                        self._trace('encoding.repair', json.dumps(dict(raw=part, spoken=recovered, source='reversible-display-repair'), ensure_ascii=False))
+                        if getattr(self, '_diagnosticEnabled', True):
+                            self._trace('encoding.repair', json.dumps(dict(raw=part, spoken=recovered, source='reversible-display-repair'), ensure_ascii=False))
                         speechSequence[index] = recovered
         if any(isinstance(part, str) and part.strip() for part in speechSequence):
-            self._trace('speech', '[protected or unknown focus: speech hidden]' if self._protected_focus() else ' '.join(part for part in speechSequence if isinstance(part, str)))
+            if getattr(self, '_diagnosticEnabled', True):
+                self._trace('speech', '[protected or unknown focus: speech hidden]' if self._protected_focus() else ' '.join(part for part in speechSequence if isinstance(part, str)))
             self._lastSpeech = time.monotonic()
             if not self._controlSpeech and not self._bridgeSpeech:
                 self._lastNaturalSpeech = self._lastSpeech
@@ -1592,7 +1639,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._commands()
         self._keyThread = threading.Thread(target=self._key_loop, name='WinlatorKeys', daemon=True)
         self._keyThread.start()
-        wx.CallLater(500, self._enable_fault_log)
         if NativeHookReceiver is not None:
             try:
                 self._nativeHookReceiver = NativeHookReceiver(os.path.join(os.path.dirname(self._config), 'shim'))
@@ -1702,6 +1748,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._bridgeSpeech -= 1
 
     def _trace_error(self, kind, error, **context):
+        if not getattr(self, '_diagnosticEnabled', True):
+            return
         # Record locations/codes without exception messages, arguments or local paths.
         context.update(type=type(error).__name__, errno=getattr(error, 'errno', None),
                        winerror=getattr(error, 'winerror', None),
@@ -1709,7 +1757,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                for row in traceback.extract_tb(error.__traceback__)[-8:]])
         if hasattr(error, 'controlQuery'):
             context['controlQuery'] = error.controlQuery
-        self._trace(kind, json.dumps(context, ensure_ascii=False))
+        if getattr(self, '_diagnosticEnabled', True):
+            self._trace(kind, json.dumps(context, ensure_ascii=False))
 
     def _remember_external_key(self, request):
         focus = native_focus_identity()
@@ -1970,7 +2019,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if signature and signature != self._lastDialog:
                 body_available = any(control['family'] == 'static' for control in snapshot['controls'])
                 snapshot['bodyAvailable'] = body_available
-                self._trace('dialog', json.dumps(snapshot, ensure_ascii=False))
+                if getattr(self, '_diagnosticEnabled', True):
+                    self._trace('dialog', json.dumps(snapshot, ensure_ascii=False))
                 rds = globals().get('read_dialog_snapshot')
                 wt = getattr(self, '_wizardTracker', None)
                 content = native_window_text(snapshot)
@@ -2236,7 +2286,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if key in self._launchSeen:
                 continue
             self._launchSeen.append(key)
-            self._trace('process.launch', json.dumps(dict(sequence=parts[0], state=parts[1], pid=parts[2], code=parts[3], name=parts[4]), ensure_ascii=False))
+            if getattr(self, '_diagnosticEnabled', True):
+                self._trace('process.launch', json.dumps(dict(sequence=parts[0], state=parts[1], pid=parts[2], code=parts[3], name=parts[4]), ensure_ascii=False))
             if parts[1] == 'started' and parts[2].isdigit():
                 self._watch_launch(key, int(parts[2]), parts[4], int(root))
 
@@ -2246,17 +2297,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._finish_launch_watch(oldest, 'capacity')
         process = open_observed_process(pid)
         if not process:
-            self._trace('process.observation.unavailable', json.dumps(dict(pid=pid, name=name, winerror=int(KERNEL32.GetLastError()))))
+            if getattr(self, '_diagnosticEnabled', True):
+                self._trace('process.observation.unavailable', json.dumps(dict(pid=pid, name=name, winerror=int(KERNEL32.GetLastError()))))
             return
         self._launchWatch[key] = dict(pid=pid, name=name, root=root, started=time.monotonic(),
                                      processes={pid:process}, signature=None, warned=False, seenWindow=False)
-        self._trace('process.observation.started', json.dumps(dict(pid=pid, name=name, creationTime=process['created'])))
+        if getattr(self, '_diagnosticEnabled', True):
+            self._trace('process.observation.started', json.dumps(dict(pid=pid, name=name, creationTime=process['created'])))
 
     def _finish_launch_watch(self, key, reason):
         watch = self._launchWatch.pop(key)
         for process in watch['processes'].values():
             KERNEL32.CloseHandle(process['handle'])
-        self._trace('process.observation.finished', json.dumps(dict(pid=watch['pid'], reason=reason, sawVisibleWindow=watch['seenWindow'])))
+        if getattr(self, '_diagnosticEnabled', True):
+            self._trace('process.observation.finished', json.dumps(dict(pid=watch['pid'], reason=reason, sawVisibleWindow=watch['seenWindow'])))
 
     def _observe_launches(self):
         if not self._launchWatch:
@@ -2284,7 +2338,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         KERNEL32.CloseHandle(child['handle']); continue
                     child.update(name=row['name'], parent=row['parent'])
                     processes[row['pid']] = child; added = True
-                    self._trace('process.descendant', json.dumps(dict(rootPid=watch['pid'], pid=row['pid'], parent=row['parent'], name=row['name'])))
+                    if getattr(self, '_diagnosticEnabled', True):
+                        self._trace('process.descendant', json.dumps(dict(rootPid=watch['pid'], pid=row['pid'], parent=row['parent'], name=row['name'])))
                 if not added:
                     break
             states = []; live = set()
@@ -2308,7 +2363,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             age = now-watch['started']
             if age >= 5 and not watch['warned'] and not watch['seenWindow']:
                 watch['warned'] = True
-                self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=sorted(live), elapsedMs=round(age*1000))))
+                if getattr(self, '_diagnosticEnabled', True):
+                    self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=sorted(live), elapsedMs=round(age*1000))))
                 if USER32.GetForegroundWindow() == watch['root']:
                     self._control_message('Đã gửi yêu cầu mở ' + watch['name'] + ', nhưng chưa thấy cửa sổ chương trình. Chi tiết đã ghi trong nhật ký.')
             if age >= 120 or (age >= 5 and all(row['state'] == 'exited' for row in states)):
@@ -2366,7 +2422,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('accessibility.inventory.error', str(inv_res.status))
             else:
                 inventory = native_inventory(root)
-            self._trace('accessibility.inventory', json.dumps(inventory, ensure_ascii=False))
+            if getattr(self, '_diagnosticEnabled', True):
+                self._trace('accessibility.inventory', json.dumps(inventory, ensure_ascii=False))
             self._objects = [dict(native=row, label=recover_legacy_text(row['text']) or getattr(controlTypes.Role, row['role'], controlTypes.Role.UNKNOWN).displayString)
                              for row in inventory['controls'] if row['visible'] and row['role'] != 'UNKNOWN']
             # Read NVDA's active API object (IAccessible/UIA when available). Do not assume HWNDs are all elements.
@@ -2590,7 +2647,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if action == 'window':
             snapshot = native_window_snapshot()
             if snapshot['dialog'] or snapshot['kind'].lower().startswith('windowsforms10.window.'):
-                self._trace('window.read', json.dumps(snapshot, ensure_ascii=False))
+                if getattr(self, '_diagnosticEnabled', True):
+                    self._trace('window.read', json.dumps(snapshot, ensure_ascii=False))
                 speech.cancelSpeech(); ui.message(native_window_text(snapshot, True))
                 self._reply(request, True); return
         if self._touchMenu.action(action, request.get('text', '')) or control_action(action, request.get('text', '')):
@@ -2883,7 +2941,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace_error('edit.prompt.error', error)
             edit_prompt = None
         if edit_prompt != getattr(self, '_lastEditPrompt', None):
-            self._trace('edit.prompt', json.dumps(edit_prompt))
+            if getattr(self, '_diagnosticEnabled', True):
+                self._trace('edit.prompt', json.dumps(edit_prompt))
             self._lastEditPrompt = edit_prompt
         state = {'version': 1, 'pid': os.getpid(), 'heartbeat': int(time.time()), 'state': 'ready',
                  'synth': synth.name if synth else 'silence', 'commandProtocol': 1, 'keyProtocol': 1, 'session': self._session}
@@ -2922,14 +2981,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._feedbackTimer:
             self._feedbackTimer.Stop()
         pre_speech.unregister(self._spoke)
-        if self._faultFile:
-            try:
-                self._faultFile.write('[STOP] pid=%d\n' % os.getpid())
-                faulthandler.disable()
-                self._faultFile.close()
-            except Exception:
-                pass
-            self._faultFile = None
+        self._close_fault_log()
         try:
             os.remove(os.path.join(self._config, 'winlator-diagnostics.json'))
             os.remove(self._path)

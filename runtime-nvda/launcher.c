@@ -16,26 +16,34 @@
 static HANDLE diagnosis;
 static const WCHAR *pid_path=L"C:\\winlator-nvda\\nvda.pid";
 
-static BOOL has_download_drive(void) {
-    DWORD attrs=GetFileAttributesW(L"D:\\");
-    return attrs!=INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)!=0;
+/* The launcher never writes to public Download. Missing/invalid/off
+ * policy means no log; each epoch has an independent bounded spool. */
+static BOOL diagnostic_epoch(char epoch[33]) {
+    HANDLE policy=CreateFileW(L"C:\\winlator-nvda\\config\\winlator-diagnostic-control.txt",
+        GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
+    if(policy==INVALID_HANDLE_VALUE)return FALSE;
+    char buf[80]={0};DWORD n=0;BOOL ok=ReadFile(policy,buf,sizeof(buf)-1,&n,NULL);
+    CloseHandle(policy);
+    if(!ok||n!=36||memcmp(buf,"on ",3)!=0||buf[35]!='\n')return FALSE;
+    for(int i=0;i<32;i++)if(!strchr("0123456789abcdef",buf[3+i])||!buf[3+i])return FALSE;
+    memcpy(epoch,buf+3,32);epoch[32]=0;return TRUE;
 }
-
 static void launcher_log(const char *fmt, ...) {
-    const WCHAR *log_path=has_download_drive()
-        ? L"D:\\winlator-nvda-launcher.log"
-        : L"C:\\winlator-nvda\\winlator-nvda-launcher.log";
+    char epoch[33];
+    if(!diagnostic_epoch(epoch))return;
+    WCHAR log_path[160];
+    WCHAR wide_epoch[33];
+    if(!MultiByteToWideChar(CP_ACP,0,epoch,-1,wide_epoch,33))return;
+    if(swprintf(log_path,160,L"C:\\winlator-nvda\\config\\winlator-launcher-%ls.log",wide_epoch)<0)return;
     WIN32_FILE_ATTRIBUTE_DATA info;
     DWORD creation=OPEN_ALWAYS;
     if(GetFileAttributesExW(log_path,GetFileExInfoStandard,&info) &&
-       (info.nFileSizeHigh>0 || info.nFileSizeLow>65536)) {
-        creation=CREATE_ALWAYS;
-    }
+       (info.nFileSizeHigh>0 || info.nFileSizeLow>=65536))return;
     HANDLE file=CreateFileW(log_path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,creation,FILE_ATTRIBUTE_NORMAL,NULL);
     if(file==INVALID_HANDLE_VALUE)return;
     SetFilePointer(file,0,NULL,FILE_END);
     SYSTEMTIME st;
-    GetLocalTime(&st);
+    GetSystemTime(&st);
     char msg[768];
     va_list args;
     va_start(args,fmt);
@@ -48,7 +56,7 @@ static void launcher_log(const char *fmt, ...) {
         (unsigned long)GetCurrentProcessId(),msg);
     if(len>0) {
         DWORD written=0;
-        WriteFile(file,line,(DWORD)len,&written,NULL);
+        WriteFile(file,line,(DWORD)(len<(int)sizeof(line)?len:(int)sizeof(line)-1),&written,NULL);
     }
     CloseHandle(file);
 }
@@ -125,7 +133,7 @@ int main(int argc, char **argv) {
     const char *directory = argv[2];
     if (strncmp(directory,"runtime-",8) || strlen(directory)>80 || strspn(directory,"runtime-0123456789.abcdef")!=strlen(directory)) return 2;
     BOOL probe=!strcmp(argv[1],"probe");
-    if(!probe) launcher_log("invoke action=%s dir=%s d_drive=%d",argv[1],directory,(int)has_download_drive());
+    if(!probe) launcher_log("invoke action=%s dir=%s",argv[1],directory);
     WCHAR wide[100];
     if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,directory,-1,wide,100)) return 2;
     WCHAR binary[256], command[1024];

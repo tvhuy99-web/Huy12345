@@ -104,7 +104,11 @@
     <string name="nvda_actions">Thao tác</string>
     <string name="nvda_voice_menu">Giọng đọc</string>
     <string name="nvda_settings_menu">Cài đặt</string>
-    <string name="nvda_export_log">Xuất nhật ký</string>
+    <string name="nvda_export_log">Nhật ký</string>
+    <string name="tool_diagnostics_enabled">Bật nhật ký</string>
+    <string name="tool_diagnostics_clear">Xóa nhật ký</string>
+    <string name="tool_diagnostics_export">Xuất nhật ký</string>
+    <string name="tool_diagnostics_cleared">Đã xóa nhật ký</string>
     <string name="nvda_close_short">Đóng</string>
     <string name="nvda_auto_edit_dialog">Tự mở hộp thoại khi vào ô nhập liệu</string>
     <string name="nvda_gesture_send_enter">Gửi và Enter</string>

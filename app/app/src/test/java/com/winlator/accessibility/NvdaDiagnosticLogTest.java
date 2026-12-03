@@ -4,6 +4,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class NvdaDiagnosticLogTest {
+    @Test public void disabledLogKeepsOldHistoryButDoesNotAcceptNewOrStaleEvents() {
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();
+        String initial=log.epoch();
+        log.append("test","BEFORE_OFF");
+        log.setEnabled(false);
+        log.append("test","DISABLED_EVENT");
+        assertFalse(log.appendIfCurrent(initial,"test","STALE_EVENT"));
+        assertTrue(log.snapshot("").contains("BEFORE_OFF"));
+        assertFalse(log.snapshot("").contains("DISABLED_EVENT"));
+        log.setEnabled(true);
+        assertFalse(log.appendIfCurrent(initial,"test","STALE_EVENT"));
+        log.append("test","AFTER_ON");
+        assertTrue(log.snapshot("").contains("AFTER_ON"));
+        assertFalse(log.snapshot("").contains("STALE_EVENT"));
+        log.resetSession(false);
+        assertFalse(log.enabled());
+        assertFalse(log.snapshot("").contains("BEFORE_OFF"));
+        log.append("test","AFTER_RESTART");
+        assertFalse(log.snapshot("").contains("AFTER_RESTART"));
+    }
     @Test public void errorLocationsAreUsefulWithoutLeakingExceptionMessages() {
         NvdaDiagnosticLog.shared().clear();
         IllegalStateException error=new IllegalStateException("PRIVATE_TYPED_TEXT");
@@ -12,15 +32,15 @@ public class NvdaDiagnosticLogTest {
         String report=NvdaDiagnosticLog.shared().snapshot("");
         assertTrue(report.contains("NvdaController.shortcut:230"));assertFalse(report.contains("PRIVATE_TYPED_TEXT"));
     }
-    @Test public void evictsOldestEventsAndCountsMetadataWithin500000Characters() {
+    @Test public void evictsOldestEventsAndCountsMetadataWithin2000000Characters() {
         NvdaDiagnosticLog log=new NvdaDiagnosticLog();
         log.append("start","OLD_FIRST_EVENT");
-        for(int i=0;i<10000;i++)log.append("speech","sentence "+i+" "+"x".repeat(60));
+        for(int i=0;i<30000;i++)log.append("speech","sentence "+i+" "+"x".repeat(60));
         log.append("last","LATEST_EVENT");
         String report=log.snapshot("device and version");
-        assertTrue(report.length()<=500000);assertTrue(report.startsWith("device and version"));
+        assertTrue(report.length()<=2000000);assertTrue(report.startsWith("device and version"));
         assertFalse(report.contains("OLD_FIRST_EVENT"));assertFalse(report.contains("sentence 0 "));
-        assertTrue(report.contains("LATEST_EVENT"));assertTrue(report.contains("sentence 9999 "));
+        assertTrue(report.contains("LATEST_EVENT"));assertTrue(report.contains("sentence 29999 "));
     }
     @Test public void longSpeechIsChunkedAndUnicodeSurrogatePairsStayIntact() {
         NvdaDiagnosticLog log=new NvdaDiagnosticLog();String text="a".repeat(3999)+"😀"+"ế".repeat(5000)+"FINAL";
@@ -43,7 +63,7 @@ public class NvdaDiagnosticLogTest {
         NvdaDiagnosticLog log=new NvdaDiagnosticLog();Thread[] writers=new Thread[4];
         for(int i=0;i<writers.length;i++) {writers[i]=new Thread(()->{for(int n=0;n<1500;n++)log.append("worker","event "+n);});writers[i].start();}
         for(Thread writer:writers)writer.join();
-        String report=log.snapshot("");assertTrue(report.length()<=500000);assertTrue(report.contains("#6000 "));
+        String report=log.snapshot("");assertTrue(report.length()<=2000000);assertTrue(report.contains("#6000 "));
         log.clear();assertFalse(log.snapshot("").contains("[worker]"));
     }
     @Test public void speechTimingUsesActualUtteranceIdEvenWhenGesturesOverlap() {

@@ -17,11 +17,11 @@ public final class NvdaTouchDispatcher {
     }
     public boolean dispatch(MotionEvent event,boolean available) {
         int action=event.getActionMasked();
-        if(capturing||available)NvdaDiagnosticLog.record("touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
+        if(NvdaDiagnosticLog.isEnabled()&&(capturing||available))NvdaDiagnosticLog.record("touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
         if(action==MotionEvent.ACTION_DOWN) {
             if(capturing)cancel();
             capturing=available&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN);
-            maximumFingers=event.getPointerCount();firstLockFingers=lockCalls=0;
+            if(NvdaDiagnosticLog.isEnabled()){maximumFingers=event.getPointerCount();firstLockFingers=lockCalls=0;}
         }
         if(!capturing) {
             // A stray added pointer after CANCEL means the contact count was
@@ -30,15 +30,15 @@ public final class NvdaTouchDispatcher {
             return false;
         }
         if(!available) {cancel();return true;}
-        maximumFingers=Math.max(maximumFingers,event.getPointerCount());
+        if(NvdaDiagnosticLog.isEnabled())maximumFingers=Math.max(maximumFingers,event.getPointerCount());
         if(action==MotionEvent.ACTION_POINTER_DOWN&&event.getPointerCount()>=2) {
-            if(firstLockFingers==0)firstLockFingers=event.getPointerCount();
-            lockCalls++;intercept.accept(true);
+            if(NvdaDiagnosticLog.isEnabled()){if(firstLockFingers==0)firstLockFingers=event.getPointerCount();lockCalls++;}
+            intercept.accept(true);
         }
         boolean finished=action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL;
         // Match the game's ordering: lock at the second finger, unlock before processing UP/CANCEL.
         if(finished) {
-            if(maximumFingers>=3)lastMultiInterception="khóa từ "+firstLockFingers+" ngón; lượt khóa="+lockCalls
+            if(NvdaDiagnosticLog.isEnabled()&&maximumFingers>=3)lastMultiInterception="khóa từ "+firstLockFingers+" ngón; lượt khóa="+lockCalls
                 +"; cuối="+(action==MotionEvent.ACTION_CANCEL?"CANCEL":"UP");
             intercept.accept(false);
         }
@@ -51,5 +51,6 @@ public final class NvdaTouchDispatcher {
         return true;
     }
     public void cancel() {if(capturing)NvdaDiagnosticLog.record("touch.cancel","Local cancellation");capturing=false;recognizer.cancel();intercept.accept(false);}
+    public void clearDiagnostics(){maximumFingers=firstLockFingers=lockCalls=0;lastMultiInterception="chưa có";}
     public String diagnostics() {return "Khóa chuỗi nhiều ngón gần nhất: "+lastMultiInterception;}
 }

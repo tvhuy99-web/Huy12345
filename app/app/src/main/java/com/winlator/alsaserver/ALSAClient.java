@@ -429,7 +429,7 @@ public class ALSAClient {
                 }
             }
 
-            boolean nonZero = hasNonZeroSample(data);
+            boolean nonZero = com.winlator.accessibility.NvdaDiagnosticLog.isEnabled() && hasNonZeroSample(data);
             int totalWritten = 0;
             int bytesWritten;
             data.position(0);

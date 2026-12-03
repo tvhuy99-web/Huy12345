@@ -104,7 +104,11 @@
     <string name="nvda_actions">Actions</string>
     <string name="nvda_voice_menu">Voice</string>
     <string name="nvda_settings_menu">Settings</string>
-    <string name="nvda_export_log">Export log</string>
+    <string name="nvda_export_log">Logs</string>
+    <string name="tool_diagnostics_enabled">Enable logging</string>
+    <string name="tool_diagnostics_clear">Clear logs</string>
+    <string name="tool_diagnostics_export">Export logs</string>
+    <string name="tool_diagnostics_cleared">Logs cleared</string>
     <string name="nvda_close_short">Close</string>
     <string name="nvda_auto_edit_dialog">Auto-open input dialog on text fields</string>
     <string name="nvda_gesture_send_enter">Send &amp; Enter</string>

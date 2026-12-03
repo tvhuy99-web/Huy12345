@@ -10,6 +10,9 @@ import java.nio.charset.StandardCharsets;
 /** Explicit local copy/export of the shared bounded history. Never sends a message automatically. */
 public final class NvdaGestureDiagnostics {
     private NvdaGestureDiagnostics() { }
+    public static void deleteReport(Context context) {
+        new File(new File(context.getFilesDir(),"diagnostics"),"nhat-ky-winlator.txt").delete();
+    }
     static String report(Context context,String details) throws Exception {
         PackageInfo info=context.getPackageManager().getPackageInfo(context.getPackageName(),0);
         String header="Nhật ký công cụ Winlator "+info.versionName+" ("+info.versionCode+")"

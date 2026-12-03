@@ -24,6 +24,7 @@ final class NvdaSpeechTiming {
         if(sample!=null && sample.cancelAt<0)sample.cancelAt=now;
     }
     synchronized void discard(String id){pending.remove(id);}
+    synchronized void clear(){pending.clear();}
     synchronized int size(){return pending.size();}
     synchronized String callback(String id,String kind,long now) {
         Sample sample=pending.get(id);

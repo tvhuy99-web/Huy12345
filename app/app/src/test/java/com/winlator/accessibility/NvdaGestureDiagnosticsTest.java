@@ -27,8 +27,8 @@ public class NvdaGestureDiagnosticsTest {
         String content="ế😀".repeat(160000)+"END";
         java.io.File file=NvdaGestureDiagnostics.writeReport(context,content);
         assertEquals(content,new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.UTF_8));
-        assertTrue(content.length()<=500000);
-        try {NvdaGestureDiagnostics.writeReport(context,"x".repeat(500001));fail();}catch(java.io.IOException expected) { }
+        assertTrue(content.length()<=2000000);
+        try {NvdaGestureDiagnostics.writeReport(context,"x".repeat(2000001));fail();}catch(java.io.IOException expected) { }
     }
     @Test public void oversizedClipboardReportUsesAReadableGrantedFileUriWithoutLosingHistory() throws Exception {
         android.app.Application context=RuntimeEnvironment.getApplication();
@@ -48,7 +48,7 @@ public class NvdaGestureDiagnosticsTest {
         try(java.io.InputStream input=context.getContentResolver().openInputStream(uri)) {
             content=new String(input.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
         }
-        assertTrue(content.contains("LAST_SENTENCE"));assertTrue(content.length()<=500000);
+        assertTrue(content.contains("LAST_SENTENCE"));assertTrue(content.length()<=2000000);
         assertTrue(content.chars().filter(c->c=='ế').count()>=150000);
         assertEquals("keep clipboard",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
         NvdaDiagnosticLog.shared().clear();

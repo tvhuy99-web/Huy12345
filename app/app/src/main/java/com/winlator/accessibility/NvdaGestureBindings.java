@@ -174,7 +174,7 @@ public final class NvdaGestureBindings {
             case "toggle_display":return "Bật hoặc tắt hiển thị hình ảnh";
             case "create_shortcut":return "Tạo lối tắt";
             case "gesture_diagnostics":
-            case "export_diagnostics":return "Xuất nhật ký công cụ";
+            case "export_diagnostics":return "Nhật ký công cụ";
             case "help":return "Hướng dẫn cử chỉ";case "restart":return "Khởi động lại NVDA";case "exit":return "Thoát môi trường";
             default:throw new IllegalArgumentException();
         }

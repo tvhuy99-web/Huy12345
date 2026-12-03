@@ -13,16 +13,18 @@ public final class NvdaWindowTouchInterceptor {
     public NvdaWindowTouchInterceptor(Window window) {this(window.getDecorView());}
     NvdaWindowTouchInterceptor(View decor) {this.decor=decor;}
     public void request(boolean disallow) {
-        calls++;lastRequest=disallow;lastCallApplied=false;
+        boolean diagnostic=NvdaDiagnosticLog.isEnabled();
+        if(diagnostic){calls++;lastRequest=disallow;lastCallApplied=false;}
         try {
             if(decor instanceof ViewGroup) {
-                ((ViewGroup)decor).requestDisallowInterceptTouchEvent(disallow);lastCallApplied=true;
+                ((ViewGroup)decor).requestDisallowInterceptTouchEvent(disallow);if(diagnostic)lastCallApplied=true;
             } else {
                 ViewParent parent=decor==null?null:decor.getParent();
-                if(parent!=null) {parent.requestDisallowInterceptTouchEvent(disallow);lastCallApplied=true;}
+                if(parent!=null) {parent.requestDisallowInterceptTouchEvent(disallow);if(diagnostic)lastCallApplied=true;}
             }
         }catch(RuntimeException ignored) { }
     }
+    public void clearDiagnostics(){calls=0;lastRequest=lastCallApplied=false;}
     public String diagnostics() {
         return "Chặn tách chạm tại DecorView: lượt gọi="+calls+"; yêu cầu cuối="+lastRequest+"; đã gọi được="+lastCallApplied;
     }

@@ -5,16 +5,33 @@ import java.util.*;
 
 /** Shared, session-local history. The limit includes timestamps and exported metadata. */
 public final class NvdaDiagnosticLog {
-    public static final int MAX_CHARACTERS=500000;
+    public static final int MAX_CHARACTERS=2000000;
     private static final NvdaDiagnosticLog INSTANCE=new NvdaDiagnosticLog();
     private final ArrayDeque<String> entries=new ArrayDeque<>();
     private final SimpleDateFormat clock=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT);
     private int characters;private long sequence,removed;
+    private volatile boolean enabled=true;
+    private volatile String epoch=newEpoch();
+    public static final String PREF_ENABLED="tool_diagnostics_enabled";
+    private static String newEpoch(){return UUID.randomUUID().toString().replace("-", "");}
+    public static boolean isEnabled(){return INSTANCE.enabled;}
+    public static String currentEpoch(){return INSTANCE.epoch;}
+    public boolean enabled(){return enabled;}
+    public String epoch(){return epoch;}
+    public synchronized void setEnabled(boolean value){
+        if(enabled!=value){enabled=value;epoch=newEpoch();speechQueued.clear();}
+    }
+    public synchronized void resetSession(boolean value){clear();enabled=value;}
+    synchronized boolean appendIfCurrent(String expected,String category,String details){
+        if(!enabled||!epoch.equals(expected))return false;
+        append(category,details);return true;
+    }
     private final LinkedHashMap<String,Long> speechQueued = new LinkedHashMap<>();
     public NvdaDiagnosticLog() {clock.setTimeZone(TimeZone.getTimeZone("UTC"));}
-    public static void record(String category,String details) {INSTANCE.append(category,details);}
+    public static void record(String category,String details) {if(isEnabled())INSTANCE.append(category,details);}
     public static NvdaDiagnosticLog shared() {return INSTANCE;}
     public synchronized void append(String category,String details) {
+        if(!enabled)return;
         String value=String.valueOf(details).replace("\r","\\r").replace("\n","\\n");
         String kind=String.valueOf(category).replaceAll("[^a-zA-Z0-9_.-]","_");
         if(kind.length()>48)kind=kind.substring(0,48);
@@ -49,7 +66,7 @@ public final class NvdaDiagnosticLog {
         for(String entry:entries) {if(skip>0) {skip-=entry.length();continue;}result.append(entry);}
         return result.toString();
     }
-    public synchronized void clear() {entries.clear();characters=0;removed=0;speechQueued.clear();}
+    public synchronized void clear() {entries.clear();characters=0;sequence=0;removed=0;speechQueued.clear();epoch=newEpoch();}
     public static String action(String action,String text) {
         if("text".equals(action)||"text_enter".equals(action)||"edit_text".equals(action)||"message".equals(action))return action+"; nội dung đã che; ký tự="+(text==null?0:text.length());
         if("shortcut".equals(action))return action+"; "+shortcut(text);
@@ -65,6 +82,7 @@ public final class NvdaDiagnosticLog {
         }catch(Exception e) {return "[tổ hợp không hợp lệ]";}
     }
     public static void error(String category,Throwable error) {
+        if(!isEnabled())return;
         StringBuilder details=new StringBuilder(error.getClass().getSimpleName());
         // Messages/arguments may contain typed text or paths; locations identify the failure safely.
         int count=0;

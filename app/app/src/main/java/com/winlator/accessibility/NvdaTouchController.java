@@ -92,8 +92,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private void openMenu(String source) {
         if(!isEnabled())return;
         NvdaDiagnosticLog.record("touch.menu",source);
-        if(menuSources.size()==4)menuSources.removeFirst();
-        menuSources.addLast(source);
+        if(NvdaDiagnosticLog.isEnabled()) {if(menuSources.size()==4)menuSources.removeFirst();menuSources.addLast(source);}
         gestures.cancel();modifiers.interruptSequence();mode=Mode.MENU;menuStack.clear();selection=0;
         surface.invalidate();announce("Menu điều khiển. "+item());
     }
@@ -339,7 +338,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(mode!=Mode.NORMAL) {overlay(fingers,kind);return;}
         syncBindings();
         String id=NvdaGestureBindings.id(fingers,kind),action=bindings.action(id);
-        if(fingers>=3) {lastMultiGesture=id;lastMultiAction=action.startsWith("key:")?"tổ hợp tùy chỉnh":action;}
+        if(NvdaDiagnosticLog.isEnabled()&&fingers>=3) {lastMultiGesture=id;lastMultiAction=action.startsWith("key:")?"tổ hợp tùy chỉnh":action;}
         perform(action);
     }
     private void perform(String action) {perform(action,false);}
@@ -549,19 +548,36 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         return details;
     }
     public void exportDiagnostics() {
-        if(!NvdaGestureDiagnostics.share(activity,diagnosticDetails())) {
-            if(isEnabled())announce(activity.getString(R.string.nvda_gesture_diagnostics_failed));
+        android.widget.LinearLayout box=new android.widget.LinearLayout(activity);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad=(int)(16*activity.getResources().getDisplayMetrics().density);
+        box.setPadding(pad,pad,pad,pad);
+        android.widget.Switch enabled=new android.widget.Switch(activity);
+        enabled.setText(R.string.tool_diagnostics_enabled);
+        enabled.setChecked(NvdaDiagnosticLog.isEnabled());
+        box.addView(enabled,new android.widget.LinearLayout.LayoutParams(-1,-2));
+        android.widget.Button clear=new android.widget.Button(activity);
+        clear.setText(R.string.tool_diagnostics_clear);box.addView(clear,new android.widget.LinearLayout.LayoutParams(-1,-2));
+        android.widget.Button export=new android.widget.Button(activity);
+        export.setText(R.string.tool_diagnostics_export);box.addView(export,new android.widget.LinearLayout.LayoutParams(-1,-2));
+        View previousFocus=AccessibilitySupport.captureFocus(activity);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(activity)
+            .setTitle(R.string.nvda_export_log).setView(box).create();
+        enabled.setOnCheckedChangeListener((v,checked)->nvda.setDiagnosticsEnabled(checked));
+        clear.setOnClickListener(v->{nvda.clearDiagnostics();menuSources.clear();lastMultiGesture=lastMultiAction="chưa có";
+            touchInput.clearDiagnostics();windowTouch.clearDiagnostics();gestures.clearDiagnostics();
+            android.widget.Toast.makeText(activity,R.string.tool_diagnostics_cleared,android.widget.Toast.LENGTH_SHORT).show();});
+        export.setOnClickListener(v->{
+            nvda.collectDiagnostics();
+            String details=NvdaDiagnosticLog.isEnabled()?diagnosticDetails():"";
+            if(NvdaGestureDiagnostics.share(activity,details))dialog.dismiss();
             else android.widget.Toast.makeText(activity,R.string.nvda_gesture_diagnostics_failed,android.widget.Toast.LENGTH_SHORT).show();
-        }
+        });
+        dialog.setOnDismissListener(v->AccessibilitySupport.restoreFocus(previousFocus));
+        dialog.show();
+        AccessibilitySupport.focusDialog(box);
     }
-    public void copyDiagnostics() {
-        NvdaGestureDiagnostics.ExportResult exported=NvdaGestureDiagnostics.copyResult(activity,diagnosticDetails());
-        // The chooser pauses Wine. Never send a speech command into the suspended guest.
-        if(exported==NvdaGestureDiagnostics.ExportResult.SHARED)return;
-        int result=exported==NvdaGestureDiagnostics.ExportResult.COPIED?R.string.nvda_gesture_diagnostics_copied:R.string.nvda_gesture_diagnostics_failed;
-        if(isEnabled())announce(activity.getString(result));
-        else android.widget.Toast.makeText(activity,result,android.widget.Toast.LENGTH_SHORT).show();
-    }
+    public void copyDiagnostics() {exportDiagnostics();}
     private void speakCharacter() {surface.invalidate();announce(activity.getString(groupNames[group])+". "+ALPHABETS[group].charAt(character));}
     private final class Surface extends View {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -1,10 +1,11 @@
 package com.winlator.alsaserver;
 
 import java.util.concurrent.atomic.AtomicLong;
+import com.winlator.accessibility.NvdaDiagnosticLog;
 
 /**
  * Session-scoped audio telemetry persisted in the exported diagnostic header so it is
- * never evicted by the 500 KB ring buffer during long gameplay sessions.
+ * never evicted by the 2 million character ring buffer during long gameplay sessions.
  */
 public final class AudioDiagnosticState {
     private static volatile String driver = "unknown";
@@ -33,8 +34,15 @@ public final class AudioDiagnosticState {
     private static volatile int lastResizeTarget;
 
     private AudioDiagnosticState() {}
+    public static synchronized void reset(){
+        driver="unknown";driverConfig="";directSound="unknown";alsaServerStarted=pulseAudioStarted=false;
+        pulseAudioPid=pulseAudioPerformanceMode=-1;lastPrepare=lastWriteError="none";
+        lastSampleRate=lastChannels=lastUnderrunCount=lastBufferFrames=lastResizeTarget=0;
+        for(AtomicLong counter:new AtomicLong[]{alsaConnections,prepareCalls,prepareOk,prepareFail,writeCalls,bytesWritten,nonZeroWrites,resizeOk,resizeFailed})counter.set(0);
+    }
 
     public static void recordConfig(String audioDriver, String config, String wincomponents) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         driver = audioDriver != null && !audioDriver.isEmpty() ? audioDriver : "unknown";
         driverConfig = config != null ? config : "";
         directSound = parseDirectSound(wincomponents);
@@ -51,24 +59,29 @@ public final class AudioDiagnosticState {
     }
 
     public static void recordAlsaServerStarted() {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         alsaServerStarted = true;
     }
 
     public static void recordPulseAudioStarted(int pid) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         recordPulseAudioStarted(pid, -1);
     }
 
     public static void recordPulseAudioStarted(int pid, int performanceMode) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         pulseAudioStarted = true;
         pulseAudioPid = pid;
         pulseAudioPerformanceMode = performanceMode;
     }
 
     public static void recordAlsaConnection() {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         alsaConnections.incrementAndGet();
     }
 
     public static void recordPrepareResult(boolean ok, String details) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         prepareCalls.incrementAndGet();
         if (ok) prepareOk.incrementAndGet();
         else prepareFail.incrementAndGet();
@@ -76,12 +89,14 @@ public final class AudioDiagnosticState {
     }
 
     public static void recordWrite(int bytes, boolean hasNonZero) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         writeCalls.incrementAndGet();
         if (bytes > 0) bytesWritten.addAndGet(bytes);
         if (hasNonZero) nonZeroWrites.incrementAndGet();
     }
 
     public static void recordPlaybackTelemetry(int sampleRate, int channels, int underrunCount, int bufferFrames) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         lastSampleRate = sampleRate;
         lastChannels = channels;
         lastUnderrunCount = underrunCount;
@@ -89,11 +104,13 @@ public final class AudioDiagnosticState {
     }
 
     public static void recordBufferResize(boolean ok,int target,int actual) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         if(ok)resizeOk.incrementAndGet();else resizeFailed.incrementAndGet();
         lastResizeTarget=target;
         lastBufferFrames=actual;
     }
     public static void recordWriteError(String error) {
+        if(!NvdaDiagnosticLog.isEnabled())return;
         if (error != null) lastWriteError = error;
     }
 

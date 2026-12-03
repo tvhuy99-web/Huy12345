@@ -95,13 +95,14 @@ public final class NvdaGestureRecognizer {
             +"; dx="+Math.round(dx/count/density)+"dp; dy="+Math.round(dy/count/density)+"dp; nhận="+result;
     }
     private void record(String end,String result,long time) {
-        if(!session)return;
+        if(!session||!NvdaDiagnosticLog.isEnabled())return;
         NvdaDiagnosticLog.record("gesture.sequence",summary(end,result,time));
         if(fingers<3)return;
         if(recent.size()==8)recent.removeFirst();
         recent.addLast(summary(end,result,time));
     }
     /** Bounded, memory-only metadata; no absolute coordinates, window text or input content. */
+    public void clearDiagnostics(){recent.clear();maximumReceivedFingers=0;joins="";moveFrames=multiMoveFrames=0;}
     public String diagnostics() {
         String text="Ngón tối đa đã nhận: "+maximumReceivedFingers+"\n"+String.join("\n",recent);
         if(session&&fingers>=3)text+="\n"+summary("đang chạm","chưa",lastEventTime);
@@ -174,7 +175,7 @@ public final class NvdaGestureRecognizer {
             String resolved=singlePath.resolve(distance,axisRatio);
             if(resolved==null) {
                 noteReject("đường_vuốt_không_rõ");
-                NvdaDiagnosticLog.record("gesture.path.rejected",singlePath.relativeShape(density));
+                if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.path.rejected",singlePath.relativeShape(density));
             }
             return resolved;
         }
@@ -328,15 +329,17 @@ public final class NvdaGestureRecognizer {
             }
             traces.put(id,new Trace(event.getX(index),event.getY(index)));active.add(id);
             fingers=Math.max(fingers,active.size());
-            maximumReceivedFingers=Math.max(maximumReceivedFingers,fingers);
-            if(joins.length()<160)joins+=(joins.isEmpty()?"":">")+active.size()+"@"+elapsed;
+            if(NvdaDiagnosticLog.isEnabled()) {
+                maximumReceivedFingers=Math.max(maximumReceivedFingers,fingers);
+                if(joins.length()<160)joins+=(joins.isEmpty()?"":">")+active.size()+"@"+elapsed;
+            }
             if(fingers<=2&&active.size()==fingers)scheduleLiveHold(fingers);
             else cancelLiveHold();
         }
         if(!matchesActive(event))invalid=true;
         updatePositions(event);
         if(action==MotionEvent.ACTION_MOVE) {
-            moveFrames++;if(fingers>=3&&!released&&active.size()==fingers)multiMoveFrames++;
+            if(NvdaDiagnosticLog.isEnabled()){moveFrames++;if(fingers>=3&&!released&&active.size()==fingers)multiMoveFrames++;}
             if(liveHold!=null&&!still())cancelLiveHold();
         }
         if(action==MotionEvent.ACTION_POINTER_UP||action==MotionEvent.ACTION_UP) {
