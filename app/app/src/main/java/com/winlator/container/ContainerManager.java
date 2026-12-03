@@ -162,6 +162,14 @@ public class ContainerManager {
         containers.add(dstContainer);
     }
 
+    public synchronized Container createContainerSync(JSONObject data) {
+        return createContainer(data);
+    }
+
+    public synchronized void removeContainerSync(Container container) {
+        removeContainer(container);
+    }
+
     private void removeContainer(Container container) {
         if (FileUtils.delete(container.getRootDir())) containers.remove(container);
     }

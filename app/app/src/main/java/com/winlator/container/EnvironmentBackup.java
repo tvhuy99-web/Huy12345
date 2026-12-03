@@ -9,6 +9,8 @@ import com.winlator.box64.Box64PresetManager;
 import com.winlator.core.EnvVars;
 import com.winlator.core.WineRegistryEditor;
 import com.winlator.core.WineThemeManager;
+import com.winlator.core.WineInfo;
+import com.winlator.core.WineInstaller;
 import com.winlator.core.WineUtils;
 import com.winlator.win32.WinVersions;
 import org.json.*;
@@ -30,7 +32,55 @@ public final class EnvironmentBackup {
     private static final String[] INT_PREFS={"nvda_swipe_distance_level","nvda_swipe_duration_level","nvda_swipe_angle_level","nvda_tts_rate","nvda_tts_pitch","nvda_tts_volume"};
     private static final String[] STRING_PREFS={"nvda_tts_engine","nvda_tts_language","nvda_android_voice"};
     private static final String PRESETS="box64_custom_presets";
+    private static final Set<String> PREFIX_STATE_EXTRA_KEYS=new HashSet<>(Arrays.asList(
+        "appVersion","rfsVersion","wincomponents","dxwrapper","desktopTheme","startupSelection",
+        "openAndroidBrowserFromWine","wineLocale","visualPerfTweaks","visualPerfBackupV2",
+        "audioDriver","userRegLastModified","wineprefixNeedsUpdate","graphicsDriver"
+    ));
+    public static final class RestoreResult {
+        public final int containerId;
+        public final String message;
+        public RestoreResult(int containerId,String message) {this.containerId=containerId;this.message=message;}
+    }
     private EnvironmentBackup() {}
+    static void stripPrefixStateExtraData(JSONObject config) {
+        JSONObject extra=config.optJSONObject("extraData");
+        if(extra==null)return;
+        for(String key:PREFIX_STATE_EXTRA_KEYS)extra.remove(key);
+        if(extra.length()==0)config.remove("extraData");
+    }
+    static String normalizeCpuList(String cpuList,int availableCores) {
+        int cores=Math.max(1,availableCores);
+        LinkedHashSet<Integer> valid=new LinkedHashSet<>();
+        if(cpuList!=null&&!cpuList.isEmpty()) {
+            for(String token:cpuList.split(",")) {
+                String trimmed=token.trim();
+                if(trimmed.isEmpty())continue;
+                try {
+                    int idx=Integer.parseInt(trimmed);
+                    if(idx>=0&&idx<cores)valid.add(idx);
+                }catch(NumberFormatException ignored) {}
+            }
+        }
+        StringBuilder out=new StringBuilder();
+        if(valid.isEmpty()) {
+            for(int i=0;i<cores;i++) {if(i>0)out.append(',');out.append(i);}
+        }else {
+            int i=0;
+            for(int idx:valid) {if(i++>0)out.append(',');out.append(idx);}
+        }
+        return out.toString();
+    }
+    private static void resolveWineVersion(Context context,JSONObject config) {
+        String requested=config.optString("wineVersion","");
+        if(requested.isEmpty()||WineInfo.isMainWineVersion(requested)) {
+            config.remove("wineVersion");return;
+        }
+        for(WineInfo info:WineInstaller.getInstalledWineInfos(context)) {
+            if(requested.equals(info.identifier()))return;
+        }
+        config.remove("wineVersion");
+    }
     private static String string(byte[] data) {return new String(data,StandardCharsets.UTF_8);}
     private static byte[] bytes(String s) {return s.getBytes(StandardCharsets.UTF_8);}
     private static IOException problem(String message) {return new IOException(message);}
@@ -246,6 +296,7 @@ public final class EnvironmentBackup {
     public static String export(Context context,Container container,Uri uri) throws Exception {
         Map<String,byte[]> entries=new LinkedHashMap<>();
         JSONObject config=new JSONObject(string(readFile(container.getConfigFile())));
+        stripPrefixStateExtraData(config);
         add(entries,CONFIG,bytes(config.toString()));
         collectDesktop(desktop(container),"",entries,0);collectIcons(container,entries);
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(context);
@@ -277,7 +328,7 @@ public final class EnvironmentBackup {
                 }
             }
         }
-        return "Đã xuất môi trường, lối tắt và "+external.length()+" tệp cấu hình bên ngoài."
+        return "Đã xuất thành công."
             +(missing.isEmpty()?"":"\nKhông sao lưu được "+missing.size()+" tệp:\n"+String.join("\n",missing));
     }
     static Map<String,byte[]> readArchive(InputStream in) throws IOException {
@@ -326,17 +377,52 @@ public final class EnvironmentBackup {
             throw problem((rollback?"Đã hoàn tác các tệp đã ghi. ":"Không thể hoàn tác toàn bộ tệp. ")+failure.getMessage());
         }
     }
-    public static String restore(Context context,Container container,Uri uri) throws Exception {
-        Map<String,byte[]> entries;
+    public static RestoreResult restoreNew(Context context,ContainerManager manager,Uri uri) throws Exception {
+        Map<String,byte[]> entries=openArchive(context,uri);
+        JSONObject manifest=parseManifest(entries);
+        JSONObject config=parseConfig(context,entries);
+        JSONObject seed=new JSONObject();
+        seed.put("name",config.getString("name"));
+        if(config.has("wineVersion"))seed.put("wineVersion",config.getString("wineVersion"));
+        Container created=manager.createContainerSync(seed);
+        if(created==null)throw problem("Không tạo được môi trường mới.");
+        try {
+            String message=restoreParsed(context,created,entries,manifest,config);
+            return new RestoreResult(created.id,message);
+        }catch(Exception failure) {
+            manager.removeContainerSync(created);
+            throw failure;
+        }
+    }
+    private static Map<String,byte[]> openArchive(Context context,Uri uri) throws IOException {
         try(InputStream in=context.getContentResolver().openInputStream(uri)) {
             if(in==null)throw problem("Không mở được bản sao lưu.");
-            entries=readArchive(in);
+            return readArchive(in);
         }
+    }
+    private static JSONObject parseManifest(Map<String,byte[]> entries) throws Exception {
         JSONObject manifest=new JSONObject(string(required(entries,MANIFEST)));
         if(!"winlator-environment".equals(manifest.getString("format"))||manifest.getInt("version")!=1)
             throw problem("Định dạng sao lưu không được hỗ trợ.");
+        return manifest;
+    }
+    private static JSONObject parseConfig(Context context,Map<String,byte[]> entries) throws Exception {
         JSONObject config=new JSONObject(string(required(entries,CONFIG)));
         for(String key:new String[]{"name","screenSize","envVars","graphicsDriver","dxwrapper","audioDriver","drives","box64Preset","desktopTheme"})config.getString(key);
+        stripPrefixStateExtraData(config);
+        resolveWineVersion(context,config);
+        int cores=Runtime.getRuntime().availableProcessors();
+        if(config.has("cpuList"))config.put("cpuList",normalizeCpuList(config.optString("cpuList",""),cores));
+        if(config.has("cpuListWoW64"))config.put("cpuListWoW64",normalizeCpuList(config.optString("cpuListWoW64",""),cores));
+        return config;
+    }
+    public static String restore(Context context,Container container,Uri uri) throws Exception {
+        Map<String,byte[]> entries=openArchive(context,uri);
+        JSONObject manifest=parseManifest(entries);
+        JSONObject config=parseConfig(context,entries);
+        return restoreParsed(context,container,entries,manifest,config);
+    }
+    private static String restoreParsed(Context context,Container container,Map<String,byte[]> entries,JSONObject manifest,JSONObject config) throws Exception {
         config.put("id",container.id);
         // Parse using production rules before touching existing files.
         Container candidate=new Container(container.id);candidate.setRootDir(container.getRootDir());candidate.loadData(new JSONObject(config.toString()));
@@ -407,7 +493,7 @@ public final class EnvironmentBackup {
         editor.putString(PRESETS,String.join(",",local.values()));
         commit(writes,editor);
         Set<String> missing=new LinkedHashSet<>(refs);missing.removeAll(restored);
-        return "Đã nhập cấu hình và lối tắt, khôi phục "+restored.size()+" tệp cấu hình bên ngoài. ID môi trường được giữ nguyên."
-            +(missing.isEmpty()?"":"\nChưa có nội dung sao lưu cho "+missing.size()+" tệp:\n"+String.join("\n",missing));
+        return "Đã khôi phục thành công."
+            +(missing.isEmpty()?"":"\nThiếu "+missing.size()+" tệp cấu hình bên ngoài:\n"+String.join("\n",missing));
     }
 }
