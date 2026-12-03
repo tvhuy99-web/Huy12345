@@ -304,27 +304,33 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_editor_fallback_queries_only_the_caret_line_and_keeps_character_navigation(self):
         old_message=namespace.get('_message')
+        old_user32=namespace['USER32']
         calls=[]
         def message(hwnd,msg,wparam=0,lparam=0):
             calls.append(msg)
+            if msg==0xd2:return 0
             if msg==0xc9:return 1
-            if msg==0xc4:
-                value=ctypes.cast(lparam,ctypes.POINTER(ctypes.c_wchar))
-                self.assertEqual(ctypes.cast(lparam,ctypes.POINTER(wintypes.WORD))[0],1024)
-                for i,char in enumerate('SECOND'):value[i]=char
-                return 6
-            if msg==0xb0:
-                ctypes.cast(wparam,ctypes.POINTER(wintypes.DWORD))[0]=11
-                ctypes.cast(lparam,ctypes.POINTER(wintypes.DWORD))[0]=11
-                return 0
             if msg==0xbb:return 10
+            if msg==0xc1:return 6
+            if msg==0xd:
+                self.assertEqual(wparam,17)
+                raw='FIRST123\r\nSECOND\r\nTHIRD'.encode('utf-16-le')[:(wparam-1)*2]
+                ctypes.memmove(lparam,raw+b'\0\0',len(raw)+2)
+                return len(raw)//2
+            if msg==0xb0:
+                self.assertEqual((wparam,lparam),(0,0))
+                return 11 | (11<<16)
             raise AssertionError('Unexpected control query: '+hex(msg))
         namespace['_message']=message
+        namespace['USER32']=types.SimpleNamespace(GetWindowLongW=lambda *args:0)
         try:
             self.assertEqual(namespace['native_edit_text'](88,'down'),'SECOND')
             self.assertEqual(namespace['native_edit_text'](88,'right'),'E')
-            self.assertNotIn(0xd,calls)  # WM_GETTEXT would read the document again.
-        finally:namespace['_message']=old_message
+            self.assertNotIn(0xc4,calls) # EM_GETLINE must not marshal cross-process.
+            self.assertEqual(calls.count(0xd),2)
+        finally:
+            namespace['_message']=old_message
+            namespace['USER32']=old_user32
 
     def test_external_feedback_does_not_interrupt_natural_line_speech_for_the_same_focus(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None
