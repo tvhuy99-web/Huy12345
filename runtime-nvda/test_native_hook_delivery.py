@@ -20,6 +20,7 @@ def exercise_native_hook_delivery(env, prefix, output):
         # before expecting same-bitness hook delivery; never synthesize journal events.
         pid_path = prefix / f'native-hook-pid-{arch}.txt'
         found = False
+        edit_found = False
         pid = 0
         with pid_path.open('w') as captured:
             fixture = subprocess.Popen(['wine', str(exe)], env=env, stdout=captured,
@@ -42,12 +43,15 @@ def exercise_native_hook_delivery(env, prefix, output):
                     if pid:
                         try:
                             journal = json.loads((config / 'winlator-diagnostics.json').read_text())
-                            found = any(row['kind'] == 'native.hook.received' and
+                            found = found or any(row['kind'] == 'native.hook.received' and
                                         f'kind=1; pid={pid};' in row['details']
+                                        for row in journal['events'])
+                            edit_found = edit_found or any(row['kind'] == 'native.hook.received' and
+                                        f'kind=3; pid={pid};' in row['details']
                                         for row in journal['events'])
                         except (OSError, ValueError, KeyError):
                             pass
-                    if found or fixture.poll() is not None:
+                    if (found and edit_found) or fixture.poll() is not None:
                         break
                     time.sleep(.1)
                 assert fixture.wait(timeout=10) == 0, (arch, 'native fixture exited abnormally')
@@ -55,7 +59,9 @@ def exercise_native_hook_delivery(env, prefix, output):
                 if fixture.poll() is None:
                     fixture.terminate()
                     fixture.wait(timeout=5)
-        result.append(dict(arch=arch, pid=pid, receivedByNvda=found))
+        result.append(dict(arch=arch, pid=pid, receivedByNvda=found, editReceivedByNvda=edit_found))
         (RUNTIME / 'probe-results/native-hook-e2e.json').write_text(json.dumps(result, indent=2))
         assert found, f'{arch}: NVDA did not receive foreground menu event from PID {pid}'
         print(f'PASS: {arch} native menu event reached bundled NVDA from PID {pid}', flush=True)
+        assert edit_found, f'{arch}: NVDA did not receive queued Edit caret event from PID {pid}'
+        print(f'PASS: {arch} native Edit caret event reached bundled NVDA from PID {pid}', flush=True)

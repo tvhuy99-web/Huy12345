@@ -21,7 +21,7 @@ static volatile LONG64 g_focus_gen = 1;
 static volatile LONG64 g_last_focus_hwnd = 0;
 
 static HHOOK g_callwnd_hook = NULL;
-static HHOOK g_return_hook = NULL;
+static HHOOK g_getmsg_hook = NULL;
 static DWORD g_hook_tid = 0;
 
 static HookCircuitBreaker g_cb;
@@ -141,36 +141,45 @@ void winlator_hooks_push_event(const WinlatorHookEvent *evt) {
     LeaveCriticalSection(&g_ring_lock);
 }
 
-static void dispatch_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL after) {
-    /* Never query a control in the pre-dispatch hook while it is changing
-     * internal state (focus/destruction in particular). Enter TLS guard before
-     * any window or process queries, including focus notification. */
-    if (!hwnd || !winlator_hooks_enter_guard()) return;
-    if (GetWindowThreadProcessId(hwnd,NULL)==GetCurrentThreadId() &&
-        hook_is_foreground_thread_safe(hwnd) && winlator_hooks_can_process()) {
-        if (!after) {
-            if (msg == WM_SETFOCUS) winlator_native_hooks_notify_focus_change(hwnd);
-            native_menu_handle_message(hwnd,msg,wParam,lParam);
-        } else if (msg==WM_SETFOCUS || msg==WM_KEYUP || msg==WM_LBUTTONUP || msg==WM_CHAR) {
-            if (IsWindow(hwnd) && GetFocus()==hwnd) {
-                native_edit_handle_message(hwnd,msg,wParam,lParam);
-                native_scintilla_handle_message(hwnd,msg,wParam,lParam);
-            }
-        }
-    }
-    winlator_hooks_leave_guard();
-}
+/* Menu messages are delivered synchronously. Never query Edit/Scintilla
+ * from a sent-message hook: Wine may still own a marshalling buffer during
+ * focus changes, modal dialog teardown, or nested control notifications.
+ * Sample text from the GUI thread only after a queued message is removed.
+ */
 static LRESULT CALLBACK callwnd_proc(int code, WPARAM wParam, LPARAM lParam) {
     if (code >= 0 && lParam != 0) {
         const CWPSTRUCT *cwp = (const CWPSTRUCT *)lParam;
-        dispatch_message(cwp->hwnd,cwp->message,cwp->wParam,cwp->lParam,FALSE);
+        if ((cwp->message==WM_MENUSELECT || cwp->message==WM_EXITMENULOOP) &&
+            cwp->hwnd && winlator_hooks_enter_guard()) {
+            if (GetWindowThreadProcessId(cwp->hwnd,NULL)==GetCurrentThreadId() &&
+                hook_is_foreground_thread_safe(cwp->hwnd) && winlator_hooks_can_process())
+                native_menu_handle_message(cwp->hwnd,cwp->message,cwp->wParam,cwp->lParam);
+            winlator_hooks_leave_guard();
+        }
     }
     return CallNextHookEx(NULL,code,wParam,lParam);
 }
-static LRESULT CALLBACK return_proc(int code, WPARAM wParam, LPARAM lParam) {
-    if (code >= 0 && lParam != 0) {
-        const CWPRETSTRUCT *cwp=(const CWPRETSTRUCT *)lParam;
-        dispatch_message(cwp->hwnd,cwp->message,cwp->wParam,cwp->lParam,TRUE);
+static LRESULT CALLBACK getmsg_proc(int code, WPARAM wParam, LPARAM lParam) {
+    if(code==HC_ACTION && wParam==PM_REMOVE && lParam && winlator_hooks_enter_guard()) {
+        const MSG *msg=(const MSG *)lParam;
+        HWND focus=GetFocus();
+        HWND previous=(HWND)(uintptr_t)InterlockedCompareExchange64(&g_last_focus_hwnd,0,0);
+        BOOL changed=focus!=previous;
+        BOOL released=(msg->hwnd==focus &&
+            (msg->message==WM_KEYUP || msg->message==WM_LBUTTONUP));
+        if(changed || released) {
+            if(changed)winlator_native_hooks_notify_focus_change(focus);
+            if(focus && GetWindowThreadProcessId(focus,NULL)==GetCurrentThreadId() &&
+               hook_is_foreground_thread_safe(focus) && winlator_hooks_can_process()) {
+                /* On key/mouse release the preceding input has already been
+                 * dispatched. Focus transition sampling also happens here,
+                 * never inside WM_SETFOCUS/WM_KILLFOCUS processing. */
+                UINT trigger=changed?WM_SETFOCUS:msg->message;
+                native_edit_handle_message(focus,trigger,msg->wParam,msg->lParam);
+                native_scintilla_handle_message(focus,trigger,msg->wParam,msg->lParam);
+            }
+        }
+        winlator_hooks_leave_guard();
     }
     return CallNextHookEx(NULL,code,wParam,lParam);
 }
@@ -201,15 +210,15 @@ __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid
         return FALSE;
     }
 
-    if (g_callwnd_hook && g_return_hook && g_hook_tid == tid) {
+    if (g_callwnd_hook && g_getmsg_hook && g_hook_tid == tid) {
         return TRUE;
     }
 
     winlator_native_hooks_uninstall();
 
     g_callwnd_hook = SetWindowsHookExW(WH_CALLWNDPROC, callwnd_proc, g_self, tid);
-    g_return_hook = SetWindowsHookExW(WH_CALLWNDPROCRET, return_proc, g_self, tid);
-    if (!g_callwnd_hook || !g_return_hook) {
+    g_getmsg_hook = SetWindowsHookExW(WH_GETMESSAGE, getmsg_proc, g_self, tid);
+    if (!g_callwnd_hook || !g_getmsg_hook) {
         winlator_native_hooks_uninstall();
         winlator_hooks_record_failure();
         return FALSE;
@@ -225,9 +234,9 @@ __declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void) {
         UnhookWindowsHookEx(g_callwnd_hook);
         g_callwnd_hook = NULL;
     }
-    if (g_return_hook) {
-        UnhookWindowsHookEx(g_return_hook);
-        g_return_hook = NULL;
+    if (g_getmsg_hook) {
+        UnhookWindowsHookEx(g_getmsg_hook);
+        g_getmsg_hook = NULL;
     }
     g_hook_tid = 0;
 

@@ -277,14 +277,10 @@ static inline BOOL hook_is_foreground_thread_safe(HWND hwnd) {
     }
 
     HWND fg = GetForegroundWindow();
-    if (fg) {
-        DWORD fg_pid = 0;
-        GetWindowThreadProcessId(fg, &fg_pid);
-        if (fg_pid != GetCurrentProcessId()) {
-            return FALSE;
-        }
-    }
-    return TRUE;
+    if (!fg) return FALSE;
+    DWORD fg_pid = 0;
+    GetWindowThreadProcessId(fg, &fg_pid);
+    return fg_pid == GetCurrentProcessId();
 }
 
 #endif /* WINLATOR_HOOK_EXCLUSIONS_H */
