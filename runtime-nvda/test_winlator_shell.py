@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/winlator_shell.py."""
 from __future__ import annotations
 
@@ -21,7 +20,7 @@ class _FakeShell32:
     ) -> int:
         path = self.csidl_map.get(csidl)
         if not path:
-            return -1  # E_FAIL
+            return -1
         raw = (path + "\x00").encode("utf-16-le")
         ctypes.memmove(buf_ptr, raw, len(raw))
         return 0
@@ -34,7 +33,6 @@ class _FakeShell32:
 
 class _FakeKernel32:
     def __init__(self, drive_mask: int = 0b1100) -> None:
-        # 0b1100 = C:\ (bit 2) and D:\ (bit 3)
         self.drive_mask = drive_mask
 
     def GetLogicalDrives(self) -> int:
@@ -107,7 +105,6 @@ class TestFolderAndDriveResolution(unittest.TestCase):
             r"C:\Users\alice\Desktop",
         )
 
-        # Fallback to environment variables when SHGetFolderPathW fails
         env = {
             "APPDATA": "/tmp/user/appdata",
             "PROGRAMDATA": "/tmp/programdata",
@@ -126,7 +123,7 @@ class TestFolderAndDriveResolution(unittest.TestCase):
         )
 
     def test_get_logical_drives(self) -> None:
-        k32 = _FakeKernel32(drive_mask=0b1100)  # C: and D:
+        k32 = _FakeKernel32(drive_mask=0b1100)
         self.assertEqual(ws.get_logical_drives(kernel32=k32), ["C:\\", "D:\\"])
 
 
@@ -166,7 +163,6 @@ class TestStartMenuController(unittest.TestCase):
             self.assertEqual(res_open.current_item.name, "Tools")
             self.assertTrue(res_open.current_item.is_folder)
 
-            # Enter Tools folder -> sees Notepad shortcut
             res_enter = ctrl.navigate("enter")
             self.assertTrue(res_enter.ok)
             self.assertEqual(res_enter.reason, "entered_folder")
@@ -174,21 +170,18 @@ class TestStartMenuController(unittest.TestCase):
             self.assertEqual(res_enter.current_item.name, "Notepad")
             self.assertEqual(res_enter.current_item.kind, "shortcut")
 
-            # Left returns to parent folder
             res_left = ctrl.navigate("left")
             self.assertTrue(res_left.ok)
             self.assertEqual(res_left.reason, "parent_folder")
 
-            # Re-enter Tools and launch Notepad.lnk via ShellExecuteExW
             ctrl.navigate("enter")
             res_launch = ctrl.navigate("enter")
             self.assertTrue(res_launch.ok)
             self.assertEqual(res_launch.reason, "launched")
             self.assertEqual(sh32.launched, [("open", str(lnk_path), 0x2222)])
 
-            # Re-open, navigate to system item WFM, and close restores previous_hwnd
             ctrl.open()
-            ctrl.navigate("down")  # Trình quản lý tệp WFM
+            ctrl.navigate("down")
             res_sys = ctrl.navigate("enter")
             self.assertTrue(res_sys.ok)
             self.assertEqual(actions_called, ["wfm"])
@@ -222,7 +215,7 @@ class TestDesktopController(unittest.TestCase):
             game_lnk.write_text("lnk", encoding="utf-8")
 
             sh32 = _FakeShell32({ws.CSIDL_DESKTOPDIRECTORY: str(desk_user)})
-            k32 = _FakeKernel32(drive_mask=0b0100)  # C:\
+            k32 = _FakeKernel32(drive_mask=0b0100)
             u32 = _FakeShellUser32(fg_hwnd=0x3333)
 
             desk = ws.DesktopController(
@@ -234,7 +227,6 @@ class TestDesktopController(unittest.TestCase):
             res_open = desk.open()
             self.assertTrue(res_open.ok)
             self.assertEqual(desk.previous_hwnd, 0x3333)
-            # Item 1: Drive C:\, Item 2: Downloads, Item 3: Game.lnk
             assert res_open.current_item is not None
             self.assertEqual(res_open.current_item.kind, "drive")
 
@@ -254,7 +246,6 @@ class TestDesktopController(unittest.TestCase):
             self.assertTrue(res_launch.ok)
             self.assertEqual(sh32.launched, [("open", str(game_lnk), 0x3333)])
 
-            # Escape closes and restores previous foreground HWND
             desk.open()
             res_esc = desk.navigate("escape")
             self.assertTrue(res_esc.ok)

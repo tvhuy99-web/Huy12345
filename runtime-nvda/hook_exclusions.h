@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Safety guards, process exclusions, architecture validation, kill switch,
- * and circuit breaker for Winlator targeted native accessibility hooks.
- */
 #ifndef WINLATOR_HOOK_EXCLUSIONS_H
 #define WINLATOR_HOOK_EXCLUSIONS_H
 
@@ -98,7 +94,7 @@ static inline BOOL hook_kill_switch_active(void) {
         NULL
     );
     if (file == INVALID_HANDLE_VALUE) {
-        /* Flag file exists but unreadable -> fail closed (disable hooks). */
+
         return TRUE;
     }
 
@@ -181,7 +177,7 @@ static inline BOOL hook_is_supported_arch(void) {
 static inline BOOL hook_is_excluded_path(const wchar_t *path) {
     const wchar_t *name = hook_basename_w(path);
     static const wchar_t *const kExcluded[] = {
-        /* Wine / Windows core system processes */
+
         L"wineboot.exe",
         L"winemenubuilder.exe",
         L"services.exe",
@@ -204,7 +200,7 @@ static inline BOOL hook_is_excluded_path(const wchar_t *path) {
         L"lsass.exe",
         L"smss.exe",
         L"spoolsv.exe",
-        /* NVDA & Winlator accessibility helpers */
+
         L"nvda.exe",
         L"nvdahelperremoteloader.exe",
         L"nvda-launcher.exe",
@@ -213,7 +209,7 @@ static inline BOOL hook_is_excluded_path(const wchar_t *path) {
         L"winlator-a11y.exe",
         L"winlator-xproc-x86.exe",
         L"winlator-xproc-x64.exe",
-        /* Anti-cheat / DRM */
+
         L"easyanticheat.exe",
         L"easyanticheat_eos.exe",
         L"eac_launcher.exe",
@@ -233,7 +229,7 @@ static inline BOOL hook_is_excluded_path(const wchar_t *path) {
         L"equ8.exe",
         L"ricochet.exe",
         L"fairfight.exe",
-        /* Debuggers & reverse-engineering tools */
+
         L"x64dbg.exe",
         L"x32dbg.exe",
         L"ollydbg.exe",
@@ -283,4 +279,4 @@ static inline BOOL hook_is_foreground_thread_safe(HWND hwnd) {
     return fg_pid == GetCurrentProcessId();
 }
 
-#endif /* WINLATOR_HOOK_EXCLUSIONS_H */
+#endif

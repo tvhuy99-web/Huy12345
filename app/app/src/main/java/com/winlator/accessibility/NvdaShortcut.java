@@ -2,7 +2,6 @@ package com.winlator.accessibility;
 
 import java.util.*;
 
-/** One key with optional modifiers. No scripts, commands or multi-step macros. */
 public final class NvdaShortcut {
     public final List<String> modifiers;
     public final String key;

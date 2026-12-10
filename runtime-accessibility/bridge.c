@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Wine guest accessibility client. No injection and no screen-coordinate clicks.
- * Build with MinGW-w64; the Android host owns the authenticated loopback socket.
- */
 #define COBJMACROS
 #define UNICODE
 #define _UNICODE
@@ -39,7 +35,7 @@ static char previous[MAX_FRAME], payload[MAX_FRAME];
 static size_t used;
 static BOOL overflow;
 static DWORD scan_start;
-static int last_result; /* 0 idle, 1 success, 2 unavailable, 3 stale, 4 unsupported */
+static int last_result;
 
 static void append(const char *s) {
     size_t n = strlen(s);
@@ -152,7 +148,7 @@ static BOOL add_accessible(IAccessible *acc, LONG child, HWND owner) {
         n.actionable = SysStringLen(text) > 0; SysFreeString(text);
     }
     n.editable = r == ROLE_SYSTEM_TEXT && !(s & STATE_SYSTEM_READONLY) && !n.password;
-    /* Empty container nodes add noise; always traverse their children below. */
+
     if (!n.name[0] && !n.value[0] && !n.actionable && !n.editable && !n.password) return FALSE;
     IAccessible_AddRef(acc); n.acc = acc; nodes[node_count++] = n;
     return TRUE;
@@ -345,7 +341,7 @@ static BOOL activate(HWND w) {
     HWND root = GetAncestor(w, GA_ROOT);
     if (IsIconic(root)) ShowWindow(root, SW_RESTORE);
     SetForegroundWindow(root);
-    /* Wine can apply foreground changes asynchronously; verify the observed result. */
+
     for (int attempt = 0; attempt < 25; ++attempt) {
         if (GetForegroundWindow() == root) return TRUE;
         MSG msg;
@@ -420,7 +416,6 @@ static int keyboard(unsigned rev, const char *key) {
     return SendInput(count, in, sizeof(INPUT)) == (UINT)count ? 1 : 2;
 }
 
-/* A real Win32 fixture used both on-device and by the Wine integration test. */
 static LRESULT CALLBACK fixture_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CREATE) {
         HINSTANCE instance = GetModuleHandleW(NULL);
@@ -478,7 +473,7 @@ int main(int argc, char **argv) {
     while (read_frame(sock,command,sizeof(command))) {
         if (!strcmp(command,"quit")) break;
         last_result=0;
-        if (!strcmp(command,"snapshot")) { /* no action */ }
+        if (!strcmp(command,"snapshot")) {  }
         else if (!strcmp(command,"test")) last_result=launch_fixture();
         else if (!strncmp(command,"window\t",7)) {
             char *tail=NULL; uintptr_t id=(uintptr_t)strtoull(command+7,&tail,16);

@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """Bounded native event receiver for NVDA, not a second screen reader."""
 import collections
 import os

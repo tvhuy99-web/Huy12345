@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/nvda_native_overlay.py."""
 from __future__ import annotations
 
@@ -150,21 +149,15 @@ class TestWinlatorNativeOverlay(unittest.TestCase):
     """Tests for 4.1: should_apply_overlay and WinlatorNativeOverlay."""
 
     def test_should_apply_overlay_gating(self) -> None:
-        # Unknown role -> True
         self.assertTrue(no.should_apply_overlay(_FakeNVDAObject(role="unknown", name="OK"), []))
-        # Empty name -> True
         self.assertTrue(no.should_apply_overlay(_FakeNVDAObject(role="button", name=""), []))
-        # Valid role & name -> False
         self.assertFalse(no.should_apply_overlay(_FakeNVDAObject(role="button", name="OK"), []))
-        # Child IAccessible (childID != 0) -> False
         self.assertFalse(
             no.should_apply_overlay(_FakeNVDAObject(IAccessibleChildID=3, role="unknown", name=""), [])
         )
-        # Already in cls_list -> False
         self.assertFalse(
             no.should_apply_overlay(_FakeNVDAObject(role="unknown"), [no.WinlatorNativeOverlay])
         )
-        # Invalid hwnd -> False
         self.assertFalse(no.should_apply_overlay(_FakeNVDAObject(windowHandle=0), []))
 
     def test_supplements_missing_fields_without_overwriting_valid_nvda_data(self) -> None:
@@ -189,7 +182,6 @@ class TestWinlatorNativeOverlay(unittest.TestCase):
         self.assertTrue(overlay._get_isFocusable())
         self.assertTrue(overlay._get_actionable())
 
-        # Valid NVDA role & name must NEVER be overwritten
         obj_valid = _FakeNVDAObject(
             windowHandle=0x1001,
             role="nvda_custom_button",
@@ -233,7 +225,6 @@ class TestWinlatorNativeOverlay(unittest.TestCase):
         self.assertEqual(overlay._get_value(), MASKED_VALUE)
         self.assertNotIn(cc.WM_GETTEXT, u32.sent_msgs)
 
-        # Also protected when State.PROTECTED is in states
         obj2 = _FakeNVDAObject(
             windowHandle=0x1001,
             role="edit",
@@ -254,17 +245,14 @@ class TestUIAConfigGuard(unittest.TestCase):
         guard.record_failure("appA.exe", "SysListView32", reason="timeout")
         self.assertTrue(guard.allow_uia("appA.exe", "SysListView32"))
 
-        # Second consecutive failure triggers isolation
         guard.record_failure("appA.exe", "SysListView32", reason="timeout")
         self.assertTrue(guard.is_uia_isolated("AppA.exe", "syslistview32"))
         self.assertEqual(guard.recommended_backend("appA.exe", "SysListView32"), "msaa_win32")
 
-        # Other apps and classes remain unaffected
         self.assertTrue(guard.allow_uia("appB.exe", "DirectUIHWND"))
         self.assertEqual(guard.recommended_backend("appB.exe", "DirectUIHWND"), "uia")
         self.assertTrue(guard.allow_uia("appA.exe", "Button"))
 
-        # Success resets consecutive failures; clear_isolation restores UIA
         guard.record_success("appB.exe", "DirectUIHWND")
         guard.clear_isolation("appA.exe", "SysListView32")
         self.assertTrue(guard.allow_uia("appA.exe", "SysListView32"))

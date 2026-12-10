@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/win32_listview.py."""
 from __future__ import annotations
 
@@ -398,7 +397,7 @@ class Win32ListViewTests(unittest.TestCase):
         u32 = _FakeListViewUser32(
             k32,
             style=lv.LVS_REPORT,
-            view_mode=0,  # ComCtl32 v5 returns 0 for LVM_GETVIEW
+            view_mode=0,
             items=[["notes.txt", "4 KB"]],
             headers=["Tên", "Kích thước"],
             focused_index=0,
@@ -463,7 +462,7 @@ class Win32ListViewTests(unittest.TestCase):
         info = lv.read_listview_focus(u32.hwnd, reader=reader, api=api)
         self.assertEqual(info.name, "app32.exe")
         self.assertEqual(info.value, "Kiến trúc: 32-bit")
-        self.assertEqual(len(helper_calls), 3)  # col0, col1, header1
+        self.assertEqual(len(helper_calls), 3)
 
     def test_timeout_and_invalid_hwnd(self) -> None:
         k32 = _FakeKernel32()

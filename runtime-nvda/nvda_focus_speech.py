@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Focus synchronization coordinator (4.3) and natural/supplemental speech coordinator (4.4)."""
 from __future__ import annotations
 
@@ -17,10 +16,6 @@ def _normalize_text(text: Optional[str]) -> str:
         return ""
     return _WHITESPACE_RE.sub(" ", text).strip().lower()
 
-
-# ---------------------------------------------------------------------------
-# Section 4.3: FocusSyncCoordinator
-# ---------------------------------------------------------------------------
 
 class FocusSyncCoordinator:
     """Coordinates natural NVDA `gainFocus` events and debounced proactive Win32 sync.
@@ -47,20 +42,17 @@ class FocusSyncCoordinator:
         self.sync_cooldown_s = sync_cooldown_ms / 1000.0
         self._clock = clock
 
-        # Natural NVDA gainFocus state
         self.foreground_hwnd: int = 0
         self.focus_hwnd: int = 0
         self.pid: int = 0
         self.last_gain_focus_at: Optional[float] = None
 
-        # Observed Win32 state for mismatch detection
         self.observed_foreground_hwnd: int = 0
         self.observed_focus_hwnd: int = 0
         self.observed_pid: int = 0
         self._mismatch_since: Optional[float] = None
         self._mismatch_pair: Optional[Tuple[int, int]] = None
 
-        # Proactive sync loop protection
         self._last_sync_at: Optional[float] = None
         self._last_synced_pair: Optional[Tuple[int, int]] = None
 
@@ -149,18 +141,15 @@ class FocusSyncCoordinator:
         if current_foreground_hwnd is not None and int(current_foreground_hwnd) != fg:
             return False
 
-        # Natural gainFocus already matches target
         if (fg, foc) == (self.foreground_hwnd, self.focus_hwnd):
             return False
 
-        # Give recent natural gainFocus events priority before syncing
         if (
             self.last_gain_focus_at is not None
             and (now - self.last_gain_focus_at) < self.sync_delay_s
         ):
             return False
 
-        # Debounce mismatch start
         if self._mismatch_pair != (fg, foc):
             self._mismatch_pair = (fg, foc)
             self._mismatch_since = now
@@ -169,7 +158,6 @@ class FocusSyncCoordinator:
         if self._mismatch_since is None or (now - self._mismatch_since) < self.sync_delay_s:
             return False
 
-        # Anti-loop / rate-limit: do not repeatedly sync the same pair within cooldown
         if (
             self._last_sync_at is not None
             and self._last_synced_pair == (fg, foc)
@@ -199,10 +187,6 @@ class FocusSyncCoordinator:
         self._mismatch_pair = None
         self._mismatch_since = None
 
-
-# ---------------------------------------------------------------------------
-# Section 4.4: SpeechCoordinator
-# ---------------------------------------------------------------------------
 
 @dataclass
 class SpeechDecision:
@@ -240,7 +224,6 @@ class SpeechCoordinator:
         self.active_pid: int = 0
         self.last_context_change_at: Optional[float] = None
 
-        # Track last spoken supplement per focus_hwnd
         self._last_supplement_by_hwnd: Dict[int, Tuple[str, float]] = {}
 
     def record_natural_speech(
@@ -305,7 +288,6 @@ class SpeechCoordinator:
         if content_updated is False:
             return SpeechDecision(False, "not_updated")
 
-        # Reject stale speech from a previous window or previous process
         effective_focus = (
             int(current_focus_hwnd)
             if current_focus_hwnd is not None
@@ -322,7 +304,6 @@ class SpeechCoordinator:
         if effective_pid and owner_pid is not None and int(owner_pid) != effective_pid:
             return SpeechDecision(False, "stale_pid")
 
-        # If an action started before a newer context switch, drop stale output
         if (
             self.last_context_change_at is not None
             and action_started < self.last_context_change_at
@@ -330,7 +311,6 @@ class SpeechCoordinator:
         ):
             return SpeechDecision(False, "stale_action")
 
-        # Do not interrupt or duplicate recent natural speech for the same hwnd
         if (
             self.last_natural_at is not None
             and foc == self.last_natural_focus_hwnd
@@ -340,12 +320,10 @@ class SpeechCoordinator:
             if norm_sup == self.last_natural_norm or norm_sup in self.last_natural_norm:
                 return SpeechDecision(False, "covered_by_natural_speech")
 
-        # Suppress unchanged supplemental content on the same hwnd
         prev = self._last_supplement_by_hwnd.get(foc)
         if prev is not None and prev[0] == norm_sup and content_updated is not True:
             return SpeechDecision(False, "unchanged_content")
         if prev is not None and prev[0] == norm_sup and content_updated is True:
-            # Even if caller marked content_updated=True, identical text is still unchanged
             return SpeechDecision(False, "unchanged_content")
 
         self._last_supplement_by_hwnd[foc] = (norm_sup, now)

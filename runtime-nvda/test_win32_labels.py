@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/win32_labels.py."""
 from __future__ import annotations
 
@@ -36,7 +35,6 @@ class _FakeUser32:
         use_send_message_timeout: bool = True,
     ) -> None:
         self._windows: Dict[int, _FakeWindow] = {w.hwnd: w for w in windows}
-        # Z-order per parent (in order of creation / Tab order)
         self._children_by_parent: Dict[int, List[int]] = {}
         for w in windows:
             self._children_by_parent.setdefault(w.parent, []).append(w.hwnd)
@@ -145,7 +143,6 @@ class ResolveControlLabelTests(unittest.TestCase):
         )
         self.assertEqual((label, source), ("UIA Username", "uia"))
 
-        # Empty/invalid UIA falls back to MSAA
         label, source = wl.resolve_control_label(
             0x102,
             msaa_name="  MSAA Username  ",
@@ -154,7 +151,6 @@ class ResolveControlLabelTests(unittest.TestCase):
         )
         self.assertEqual((label, source), ("MSAA Username", "msaa"))
 
-        # Empty/punctuation-only MSAA falls back to Win32 Static
         label, source = wl.resolve_control_label(
             0x102,
             msaa_name=":",
@@ -184,8 +180,6 @@ class ResolveControlLabelTests(unittest.TestCase):
 
     def test_rejects_static_separated_by_interactive_control(self) -> None:
         dlg = 0x300
-        # Even if Static 0x301 is positioned right next to Edit 0x303 by coordinates,
-        # Button 0x302 sits between them in GW_HWNDPREV order -> must reject!
         u32 = _FakeUser32([
             _FakeWindow(dlg, "#32770", "Dialog"),
             _FakeWindow(0x301, "Static", "Tài khoản:", parent=dlg, rect=(10, 10, 80, 20)),
@@ -281,7 +275,6 @@ class ExtractControlStatesTests(unittest.TestCase):
                     style=wl.WS_VISIBLE | wl.ES_PASSWORD,
                     enabled=True,
                 ),
-                # Button with 0x0020 (BS_RIGHTBUTTON) and 0x0800 (BS_BOTTOM) must NOT be treated as password/readonly
                 _FakeWindow(
                     0x803,
                     "Button",

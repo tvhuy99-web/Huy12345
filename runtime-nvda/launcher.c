@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Launch NVDA with valid Windows standard handles. Wine-created GUI processes
- * can inherit invalid handles, which prevents embedded Python from starting.
- */
 #define UNICODE
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
@@ -16,8 +12,6 @@
 static HANDLE diagnosis;
 static const WCHAR *pid_path=L"C:\\winlator-nvda\\nvda.pid";
 
-/* The launcher never writes to public Download. Missing/invalid/off
- * policy means no log; each epoch has an independent bounded spool. */
 static BOOL diagnostic_epoch(char epoch[33]) {
     HANDLE policy=CreateFileW(L"C:\\winlator-nvda\\config\\winlator-diagnostic-control.txt",
         GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
@@ -155,8 +149,7 @@ int main(int argc, char **argv) {
     if(!stopping && !probe) {
         kill_stale_nvda_processes(GetCurrentProcessId());
     }
-    /* Preserve the known working production startup. Only CI probe enables
-       NVDA logging; launcher diagnostics remain independent of the child. */
+
     const WCHAR *options = stopping ? L"--quit" : probe
         ? L"-r -c C:\\winlator-nvda\\config --log-file=C:\\winlator-nvda\\nvda.log --log-level=10"
         : L"-r -c C:\\winlator-nvda\\config --no-logging";

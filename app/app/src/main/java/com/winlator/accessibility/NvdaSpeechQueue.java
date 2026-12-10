@@ -5,7 +5,6 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.*;
 
-/** Speech ordering and cancellation, independent of an installed Android voice. Single-threaded. */
 public final class NvdaSpeechQueue {
     public interface Output {
         boolean utterance(String id,String text,int rate,int pitch,int volume);

@@ -8,7 +8,6 @@ import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** Installs only the bundled runtime; the user's NVDA configuration lives separately. */
 public final class NvdaPackage {
     public static final long MAX_BYTES = 700L * 1024 * 1024;
     private NvdaPackage() {}
@@ -28,14 +27,14 @@ public final class NvdaPackage {
             try (DigestInputStream digest = new DigestInputStream(archive, hash);
                  ZipInputStream zip = new ZipInputStream(digest)) {
                 extract(zip, stage);
-                // Drain the central directory too; the digest covers the whole asset.
+
                 byte[] buffer = new byte[32768]; while (digest.read(buffer) != -1) { }
             }
             if (!sha256.equals(hex(hash.digest()))) throw new IOException("NVDA package checksum mismatch");
             if (!new File(stage,"nvda.exe").isFile() || !new File(stage,"documentation/copying.txt").isFile())
                 throw new IOException("Incomplete NVDA package");
             write(new File(stage,"package.sha256"),sha256);
-            // A damaged runtime is disposable; no user configuration is stored here.
+
             if (target.exists()) delete(target);
             if (!stage.renameTo(target)) throw new IOException("Cannot finish NVDA installation");
             return target;
@@ -87,7 +86,7 @@ public final class NvdaPackage {
         return out.toString();
     }
     private static void delete(File file) throws IOException {
-        // Never follow links in a Wine directory during cleanup.
+
         if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
             if (!file.delete()) throw new IOException("Cannot remove link"); return;
         }

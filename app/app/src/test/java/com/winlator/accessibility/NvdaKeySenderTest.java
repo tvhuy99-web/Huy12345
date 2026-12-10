@@ -93,7 +93,6 @@ public class NvdaKeySenderTest {
         assertEquals(0,keyboard.getModifiersMask().getBits());
     }
 
-
     @Test public void coordinateKeyRemainsPressedForFortyMilliseconds() {
         Output out=new Output();List<Integer> done=new ArrayList<>();
         NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);

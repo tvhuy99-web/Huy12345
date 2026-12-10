@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Integration unit tests for runtime-nvda/winlatorStartup.py (Section 3.2) without Wine/NVDA."""
 import ast
 from collections import deque
@@ -232,7 +231,6 @@ class StartupIntegrationTests(unittest.TestCase):
         obj._touchMenu = types.SimpleNamespace(action=lambda *a: False, pendingWindow=None)
         return obj, ns
 
-    # 1. WFM focus in native_focus_text()
     def test_wfm_focus_reads_listview_0x7e01_and_treeview_0x7e03(self):
         class FakeGUIThreadInfo:
             def __init__(self):
@@ -283,7 +281,6 @@ class StartupIntegrationTests(unittest.TestCase):
             'native_menu_text': lambda: None,
             'control_family': lambda cls: 'listview' if cls == 'SysListView32' else ('treeview' if cls == 'SysTreeView32' else cls.lower()),
         }
-        # Patch len() on buffer via a small subclass of str/object
         class Buf:
             def __init__(self, n):
                 self.value = ''
@@ -305,7 +302,6 @@ class StartupIntegrationTests(unittest.TestCase):
         self.assertEqual(res_tv, 'Documents, thư mục, 2 trên 5')
         self.assertIn(0x7e03, dlg_calls)
 
-    # 2. Isolated optional imports
     def test_import_optional_isolates_missing_module(self):
         nodes = _extract_top_level({'_MODULE_AVAILABILITY', '_import_optional'})
         ns = {'importlib': importlib}
@@ -322,14 +318,12 @@ class StartupIntegrationTests(unittest.TestCase):
         self.assertTrue(avail['winlator_safe_query']['available'])
         self.assertIsNone(avail['winlator_safe_query']['error'])
 
-        # Ensure all 13 optional modules in winlatorStartup.py use _import_optional
         calls = [
             node for node in ast.walk(STARTUP_AST)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == '_import_optional'
         ]
         self.assertEqual(len(calls), 14)
 
-    # 3. BrowseModeNavigator.navigate in _execute
     def test_execute_browse_mode_passes_focus_obj_and_reads_dataclass_attrs(self):
         spoken = []
         fake_ti = types.SimpleNamespace(
@@ -372,7 +366,6 @@ class StartupIntegrationTests(unittest.TestCase):
         self.assertEqual(spoken, ['desktop: unavailable native shell', 'start_menu: unavailable native shell'])
         self.assertEqual(calls, [])
 
-    # 4. SafeQueryExecutor + UIAConfigGuard integration
     def test_safe_query_and_uia_guard_isolate_hanging_provider(self):
         class HangingProvider:
             windowHandle = 100
@@ -407,7 +400,6 @@ class StartupIntegrationTests(unittest.TestCase):
         obj._uiaGuard = guard
         obj._objectBrowser = lambda: ObjectBrowser(user32=user32, win32_reader=reader)
 
-        # A hung provider must not suppress the real Win32 ObjectBrowser fallback.
         self.assertEqual(obj._browse_objects('inspect_controls'), 'reviewed')
         self.assertTrue(guard.is_uia_isolated('hangapp', 'HangWnd'))
         self.assertIn('Fallback', obj._control_messages[-1])
@@ -418,7 +410,6 @@ class StartupIntegrationTests(unittest.TestCase):
         self.assertEqual(obj._browse_objects('inspect_controls'), 'reviewed')
         self.assertTrue(any(k == 'uia.isolated' for k, _ in obj._traces))
 
-        # chooseNVDAObjectOverlayClasses also isolates UIA class for the same target
         class FakeUIAObject:
             role = 'UNKNOWN'
             windowHandle = 100
@@ -452,7 +443,6 @@ class StartupIntegrationTests(unittest.TestCase):
         self.assertEqual(obj._browse_objects('object_activate'), 'unavailable')
         self.assertEqual(clicks, [102])
 
-    # 5. FocusSyncCoordinator & SpeechCoordinator integration
     def test_speech_coordinator_and_focus_sync_integration(self):
         spoken = []
         cancelled = []
@@ -480,12 +470,10 @@ class StartupIntegrationTests(unittest.TestCase):
         obj._speechCoord = sc
         obj._focusSync = fs
 
-        # Natural speech already covered the item -> _feedback suppresses duplicate supplemental speech
         sc.record_natural_speech('Tài liệu. Mục 1.', 200, owner_pid=42, timestamp=now[0])
         obj._feedback({'id': 'f1', 'action': 'down'}, started=now[0] - 0.05)
         self.assertEqual(spoken, [])
 
-        # New supplemental text after natural window / different content -> spoken once, then deduplicated
         now[0] += 1.0
         ns['native_focus_text'] = lambda edit_action=None: 'Ảnh. Mục 2.'
         obj._feedback({'id': 'f2', 'action': 'down'}, started=now[0] - 0.05)
@@ -493,19 +481,16 @@ class StartupIntegrationTests(unittest.TestCase):
         obj._feedback({'id': 'f3', 'action': 'down'}, started=now[0] - 0.01)
         self.assertEqual(spoken, ['Ảnh. Mục 2.'])
 
-        # _external_feedback also respects SpeechCoordinator
         obj._externalKeys.append({'id': 'ext1', 'started': now[0] - 0.01, 'shortcut': 'down'})
         obj._external_feedback('ext1', obj._feedbackSerial, require_key=True)
         self.assertEqual(spoken, ['Ảnh. Mục 2.'])
         self.assertTrue(any(k == 'feedback.suppressed' and 'speech-coordinator' in d for k, d in obj._traces))
 
-        # FocusSyncCoordinator: mismatch must persist >= 150ms before proactive sync
         self.assertFalse(obj._sync_focus())
         self.assertEqual(synced, [])
         now[0] += 0.20
         self.assertTrue(obj._sync_focus())
         self.assertEqual(synced, [('gainFocus', fake_focus_target)])
-        # Immediate second call is blocked by match/cooldown
         self.assertFalse(obj._sync_focus())
         self.assertEqual(len(synced), 1)
 

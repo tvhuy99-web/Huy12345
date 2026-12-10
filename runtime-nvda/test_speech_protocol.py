@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Test real x86/x64 shims against an authenticated, deterministic callback host.
 The host deliberately completes only after repeated status queries. This is
 protocol/ABI coverage, not a claim that an Android audio device was exercised.
@@ -111,7 +110,6 @@ def main():
             config.mkdir(parents=True)
             (config / 'winlator-android-voice.json').write_text(json.dumps(
                 dict(enabled=True, version=1, port=server.server_address[1], token=server.token)))
-            # Mirror production's per-prefix registration, preserving system sapi.dll.
             for arch, bits in (('x64', '64'), ('x86', '32')):
                 shim = prefix / 'drive_c/winlator-nvda/shim' / arch
                 shim.mkdir(parents=True, exist_ok=True)

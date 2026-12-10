@@ -1,6 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Public interface and internal event-ring contract for winlator-native-hooks.
- */
 #ifndef WINLATOR_NATIVE_HOOKS_H
 #define WINLATOR_NATIVE_HOOKS_H
 
@@ -39,7 +36,6 @@ typedef struct {
     wchar_t  text[WINLATOR_HOOK_MAX_TEXT];
 } WinlatorHookEvent;
 
-/* Fixed-size channel owned by foreground receiver; no blocking in hook. */
 #define WINLATOR_HOOK_CAPACITY 64
 #define WINLATOR_HOOK_MAGIC 0x574C4832u
 typedef struct {
@@ -51,7 +47,7 @@ typedef struct {
 static inline void winlator_hook_channel_name(wchar_t name[96],DWORD pid,DWORD tid) {
     swprintf(name,96,L"Local\\WinlatorA11yHook2-%lu-%lu",(unsigned long)pid,(unsigned long)tid);
 }
-/* Exported DLL API */
+
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid);
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install(void);
 __declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void);
@@ -59,7 +55,6 @@ __declspec(dllexport) BOOL WINAPI winlator_native_hooks_poll_event(WinlatorHookE
 __declspec(dllexport) void WINAPI winlator_native_hooks_notify_focus_change(HWND hwnd);
 __declspec(dllexport) uint64_t WINAPI winlator_native_hooks_get_focus_gen(void);
 
-/* Internal helpers shared across hook modules */
 void winlator_hooks_push_event(const WinlatorHookEvent *evt);
 uint64_t winlator_hooks_current_focus_gen(void);
 BOOL winlator_hooks_can_process(void);
@@ -69,7 +64,6 @@ BOOL winlator_hooks_enter_guard(void);
 void winlator_hooks_leave_guard(void);
 void winlator_hooks_copy_utf16_safe(wchar_t *dst, size_t dst_cap, const wchar_t *src, size_t src_len);
 
-/* Sub-module handlers */
 void native_menu_handle_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 void native_menu_reset_state(void);
 
@@ -79,4 +73,4 @@ void native_edit_reset_state(void);
 void native_scintilla_handle_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 void native_scintilla_reset_state(void);
 
-#endif /* WINLATOR_NATIVE_HOOKS_H */
+#endif

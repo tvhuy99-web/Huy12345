@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/win32_dialogs.py."""
 from __future__ import annotations
 
@@ -241,10 +240,10 @@ class ReadDialogSnapshotTests(unittest.TestCase):
         u32 = _FakeDialogUser32(
             [
                 _FakeWnd(dlg, "#32770", "Thông báo"),
-                _FakeWnd(0x101, "Static", "Thông báo", parent=dlg),  # duplicate of title
-                _FakeWnd(0x102, "Static", "---", parent=dlg),        # junk punctuation
+                _FakeWnd(0x101, "Static", "Thông báo", parent=dlg),
+                _FakeWnd(0x102, "Static", "---", parent=dlg),
                 _FakeWnd(0x103, "Static", "Đã hoàn tất sao lưu.", parent=dlg),
-                _FakeWnd(0x104, "Static", "Đã hoàn tất sao lưu.", parent=dlg),  # duplicate
+                _FakeWnd(0x104, "Static", "Đã hoàn tất sao lưu.", parent=dlg),
                 _FakeWnd(0x105, "Static", "Ẩn", parent=dlg, visible=False),
                 _FakeWnd(0x106, "Button", "&OK", parent=dlg, ctrl_id=1),
                 _FakeWnd(0x107, "Button", "&Cancel", parent=dlg, ctrl_id=2),
@@ -281,7 +280,6 @@ class ReadDialogSnapshotTests(unittest.TestCase):
         )
 
         snap = wd.read_dialog_snapshot(dlg, user32=u32)
-        # Ensure GetWindowTextW was NEVER called on the password Edit hwnd
         self.assertNotIn(0x202, u32.get_window_text_calls)
         self.assertEqual(snap.links, ["Xem Điều khoản sử dụng"])
         self.assertEqual(snap.progress["percent"], 60)
@@ -337,7 +335,6 @@ class WizardPageTrackerTests(unittest.TestCase):
         tracker = WizardPageTracker = wd.WizardPageTracker()
         wizard_hwnd = 0x9000
 
-        # Page 1 (NSIS #32770)
         u32_p1 = _FakeDialogUser32(
             [
                 _FakeWnd(wizard_hwnd, "#32770", "App Setup"),
@@ -355,14 +352,12 @@ class WizardPageTrackerTests(unittest.TestCase):
         self.assertIn("App Setup", upd1.speech)
         self.assertIn("Chào mừng đến trình cài đặt App", upd1.speech)
 
-        # User presses Tab on Page 1 -> focus moves to Cancel, same HWND & same page content
         u32_p1.focus_hwnd = 0x9003
         snap1_tab = wd.read_dialog_snapshot(wizard_hwnd, user32=u32_p1)
         upd_tab = tracker.update(snap1_tab)
         self.assertFalse(upd_tab.is_new_page)
         self.assertEqual(upd_tab.speech, "")
 
-        # User clicks Next > -> Page 2 loads in the EXACT SAME #32770 HWND
         u32_p2 = _FakeDialogUser32(
             [
                 _FakeWnd(wizard_hwnd, "#32770", "App Setup"),
@@ -382,13 +377,11 @@ class WizardPageTrackerTests(unittest.TestCase):
             upd2.added_messages,
             ["Thỏa thuận cấp phép", "Vui lòng đọc điều khoản trước khi cài đặt."],
         )
-        # Should NOT repeat unchanged title "App Setup" or "Cancel"
         self.assertNotIn("App Setup", upd2.speech)
         self.assertNotIn("Cancel", upd2.speech)
         self.assertIn("Thỏa thuận cấp phép", upd2.speech)
         self.assertIn("Nút mặc định: I Agree", upd2.speech)
 
-        # User clicks Back -> returns to Page 1 on same HWND -> detected as page change
         upd_back = tracker.update(snap1)
         self.assertTrue(upd_back.is_new_page)
         self.assertIn("Chào mừng đến trình cài đặt App", upd_back.speech)
@@ -405,7 +398,6 @@ class WizardPageTrackerTests(unittest.TestCase):
         self.assertEqual(snap1.dialog_type, "installer")
         tracker.update(snap1)
 
-        # Progress advances to 75% on same TWizardForm HWND
         u32_inno._windows[0xA002].progress_pos = 75
         snap2 = wd.read_dialog_snapshot(inno_hwnd, user32=u32_inno)
         upd2 = tracker.update(snap2)

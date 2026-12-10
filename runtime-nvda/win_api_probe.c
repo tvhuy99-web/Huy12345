@@ -1,9 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Windows vs Wine Accessibility & Runtime API Probe (x86/x64, C11).
- * Outputs a structured JSON report to stdout with DLL load status,
- * core export availability, COM SAPI activation HRESULT, LastError,
- * and per-check execution time in milliseconds.
- */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
@@ -116,12 +110,10 @@ static const DllProbeSpec k_specs[] = {
     { "gdi32.dll", L"gdi32.dll", k_gdi32_exports, sizeof(k_gdi32_exports) / sizeof(k_gdi32_exports[0]) }
 };
 
-/* CLSID_SpVoice: {96749377-3391-11D2-9EE3-00C04F797396} */
 static const GUID k_clsid_spvoice = {
     0x96749377u, 0x3391u, 0x11d2u, { 0x9eu, 0xe3u, 0x00u, 0xc0u, 0x4fu, 0x79u, 0x73u, 0x96u }
 };
 
-/* IID_ISpVoice: {6C44DF74-72B9-4992-A1EC-EF996E0422D4} */
 static const GUID k_iid_ispvoice = {
     0x6c44df74u, 0x72b9u, 0x4992u, { 0xa1u, 0xecu, 0xefu, 0x99u, 0x6eu, 0x04u, 0x22u, 0xd4u }
 };
@@ -200,7 +192,6 @@ int main(void) {
 
     printf("  ],\n");
 
-    /* COM probe: CoCreateInstance(CLSID_SpVoice) */
     LARGE_INTEGER c0, c1;
     SetLastError(0);
     QueryPerformanceCounter(&c0);

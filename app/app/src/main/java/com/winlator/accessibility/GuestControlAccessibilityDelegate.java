@@ -5,7 +5,6 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import com.winlator.R;
 
-/** Keep Android role and event semantics in sync with the current guest state. */
 public final class GuestControlAccessibilityDelegate extends View.AccessibilityDelegate {
     @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(host, info);

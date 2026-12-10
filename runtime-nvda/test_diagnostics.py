@@ -16,8 +16,6 @@ import traceback
 import sys
 import tempfile
 
-# Fail on malformed test or runtime Python before launching Wine or NVDA.
-# compile() validates the full module without importing Windows-only code.
 for script in sorted(Path(__file__).parent.glob('*.py')):
     compile(script.read_bytes(), str(script), 'exec')
 print('PASS: all runtime-nvda Python sources compile', flush=True)
@@ -265,8 +263,6 @@ class DiagnosticTests(unittest.TestCase):
         marker=type('NativeOverlay',(),{});generic=type('ContentGenericClient',(),{'role':0})
         namespace['WinlatorNativeControl']=marker;namespace['native_role']=lambda hwnd:'BUTTON'
         classes=[generic]
-        # Reproduces NVDA: the initial object's native fallback is BUTTON, but the
-        # pending ContentGenericClient class would replace it with literal UNKNOWN.
         obj.chooseNVDAObjectOverlayClasses(types.SimpleNamespace(role=9,IAccessibleChildID=0,windowHandle=42),classes)
         self.assertIs(classes[0],marker)
         self.assertTrue(any(e['kind']=='role.repair' and 'hwnd=42' in e['details'] for e in obj._diagnosticEvents))
@@ -384,7 +380,7 @@ class DiagnosticTests(unittest.TestCase):
         try:
             self.assertEqual(namespace['native_edit_text'](88,'down'),'SECOND')
             self.assertEqual(namespace['native_edit_text'](88,'right'),'E')
-            self.assertNotIn(0xc4,calls) # EM_GETLINE must not marshal cross-process.
+            self.assertNotIn(0xc4,calls)
             self.assertEqual(calls.count(0xd),2)
         finally:
             namespace['_message']=old_message
@@ -527,7 +523,7 @@ class DiagnosticTests(unittest.TestCase):
         old_u32 = namespace.get('USER32')
         try:
             namespace['shortcut_action'] = lambda text: 'shift_tab' if text == 'shift+tab' else text
-            namespace['USER32'] = types.SimpleNamespace(GetWindowLongW=lambda hwnd, idx: 0x10000)  # single-line edit
+            namespace['USER32'] = types.SimpleNamespace(GetWindowLongW=lambda hwnd, idx: 0x10000)
             namespace['native_focus_identity'] = lambda: (66014, 468, 66040)
             namespace['native_window_snapshot'] = lambda: dict(hwnd=66014, dialog=False, controls=[])
             namespace['control_action'] = lambda action: False
@@ -564,20 +560,16 @@ class DiagnosticTests(unittest.TestCase):
                 def GetClassNameW(self, h, buf, n): buf.value = self.classes.get(h, '')
                 def GetWindowLongW(self, h, idx): return self.styles.get(h, 0)
 
-            # 1. Focused normal RichEdit20A
             namespace['native_focus_identity'] = lambda: (66014, 468, 66040)
             namespace['USER32'] = U32({66040: 0x10000}, {66040: 'RichEdit20A'})
             self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, pid=468, password=False))
 
-            # 2. Focused password Edit
             namespace['USER32'] = U32({66040: 0x10020}, {66040: 'Edit'})
             self.assertEqual(namespace['active_editable_prompt'](), dict(hwnd=66040, root=66014, pid=468, password=True))
 
-            # 3. Focused read-only Edit must be ignored
             namespace['USER32'] = U32({66040: 0x10800}, {66040: 'Edit'})
             self.assertIsNone(namespace['active_editable_prompt']())
 
-            # 4. Focus stuck on root WTWindow with sole visible enabled RichEdit20A
             namespace['native_focus_identity'] = lambda: (66014, 468, 66014)
             namespace['USER32'] = U32({66040: 0x10000}, {66040: 'RichEdit20A'})
             namespace['native_inventory'] = lambda root: dict(hwnd=root, controls=[

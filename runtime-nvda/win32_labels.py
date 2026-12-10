@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Win32/MSAA/UIA control label resolution, state extraction, and enrichment.
 
 Implements section 1.5:
@@ -16,10 +15,6 @@ from typing import Any, Iterable, List, Optional, Tuple
 from winlator_safe_query import MASKED_VALUE, Win32ControlInfo
 
 
-# ---------------------------------------------------------------------------
-# Win32 / MSAA Constants
-# ---------------------------------------------------------------------------
-
 GW_HWNDPREV = 3
 GA_PARENT = 1
 GWL_STYLE = -16
@@ -27,13 +22,11 @@ GWL_STYLE = -16
 SMTO_ABORTIFHUNG = 0x0002
 DEFAULT_SEND_TIMEOUT_MS = 1000
 
-# Window styles
 WS_VISIBLE = 0x10000000
 WS_DISABLED = 0x08000000
 WS_TABSTOP = 0x00010000
 WS_GROUP = 0x00020000
 
-# Button styles (low nibble: style & 0xF)
 BS_TYPEMASK = 0x000F
 BS_PUSHBUTTON = 0x0000
 BS_DEFPUSHBUTTON = 0x0001
@@ -45,17 +38,14 @@ BS_AUTO3STATE = 0x0006
 BS_GROUPBOX = 0x0007
 BS_AUTORADIOBUTTON = 0x0009
 
-# Edit styles
 ES_PASSWORD = 0x0020
 ES_READONLY = 0x0800
 
-# Button messages & check states
 BM_GETCHECK = 0x00F0
 BST_UNCHECKED = 0
 BST_CHECKED = 1
 BST_INDETERMINATE = 2
 
-# MSAA STATE_SYSTEM_* flags
 STATE_SYSTEM_UNAVAILABLE = 0x00000001
 STATE_SYSTEM_SELECTED = 0x00000002
 STATE_SYSTEM_FOCUSED = 0x00000004
@@ -85,10 +75,6 @@ _CANONICAL_STATE_ORDER = (
 )
 
 
-# ---------------------------------------------------------------------------
-# Internal Win32 Helpers
-# ---------------------------------------------------------------------------
-
 def _get_user32(user32: Any = None) -> Any:
     if user32 is not None:
         return user32
@@ -107,7 +93,6 @@ def _clean_label(text: Any) -> str:
 def _is_valid_label(text: str) -> bool:
     if not text:
         return False
-    # Reject punctuation-only dividers such as ":", "---", "..."
     return any(ch.isalnum() for ch in text)
 
 
@@ -268,10 +253,6 @@ def _get_groupbox_context(
     return ""
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
 def resolve_control_label(
     hwnd: int,
     msaa_name: str = "",
@@ -307,7 +288,6 @@ def resolve_control_label(
     target_cls = _get_class_name(u32, hwnd)
     target_style = _get_window_style(u32, hwnd)
 
-    # Controls that carry their own label text (Button, CheckBox, RadioButton, Static)
     if target_cls in _OWN_TEXT_CLASSES or _is_static_class(target_cls):
         own_text = _get_window_text(u32, hwnd)
         if _is_valid_label(own_text):
@@ -318,7 +298,6 @@ def resolve_control_label(
                     return f"{group_label}: {own_text}", "win32"
             return own_text, "win32"
 
-    # Walk GW_HWNDPREV within the same parent HWND without crossing interactive controls
     if not hasattr(u32, "GetWindow"):
         return "", "win32"
 
@@ -348,15 +327,12 @@ def resolve_control_label(
                 if group_label and group_label != label_text:
                     return f"{group_label}: {label_text}", "win32"
                 return label_text, "win32"
-            # Skip empty/decorative static and continue searching
             curr = int(u32.GetWindow(curr, GW_HWNDPREV) or 0)
             continue
 
         if _is_groupbox(cls_name, style):
-            # Reached enclosing GroupBox without finding a preceding Static label
             break
 
-        # Any other visible control is an interactive barrier: stop searching
         break
 
     return "", "win32"
@@ -392,7 +368,6 @@ def extract_control_states(
 
     states: List[str] = []
 
-    # 1. enabled / unavailable
     win32_enabled = True
     if u32 and hwnd and hasattr(u32, "IsWindowEnabled"):
         try:
@@ -404,7 +379,6 @@ def extract_control_states(
     else:
         states.append("enabled")
 
-    # 2. readonly (ES_READONLY applies to edit-like controls, or MSAA STATE_SYSTEM_READONLY)
     is_edit_like = (norm_role in _EDIT_ROLES) or (cls_name in _EDIT_CLASSES) or (
         norm_role == "" and cls_name not in _OWN_TEXT_CLASSES and not _is_static_class(cls_name)
     )
@@ -415,7 +389,6 @@ def extract_control_states(
     ):
         states.append("readonly")
 
-    # 3. checked / unchecked / indeterminate (BM_GETCHECK or MSAA checked/mixed)
     is_checkable_role = norm_role in _CHECKABLE_ROLES or (
         cls_name == "button" and (style & BS_TYPEMASK) in (
             BS_CHECKBOX,
@@ -446,7 +419,6 @@ def extract_control_states(
     if check_state is not None:
         states.append(check_state)
 
-    # 4. focused
     win32_focused = False
     if u32 and hwnd and hasattr(u32, "GetFocus"):
         try:
@@ -456,11 +428,9 @@ def extract_control_states(
     if win32_focused or bool(msaa_mask & STATE_SYSTEM_FOCUSED) or ("focused" in msaa_names):
         states.append("focused")
 
-    # 5. selected
     if bool(msaa_mask & STATE_SYSTEM_SELECTED) or ("selected" in msaa_names):
         states.append("selected")
 
-    # 6. protected (ES_PASSWORD on edit-like controls, password role, or STATE_SYSTEM_PROTECTED)
     if (
         (is_edit_like and bool(style & ES_PASSWORD))
         or norm_role == "password"

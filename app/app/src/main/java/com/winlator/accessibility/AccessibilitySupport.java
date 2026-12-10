@@ -9,7 +9,6 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 
-/** Shared semantics for adjustable controls and modal focus restoration. */
 public final class AccessibilitySupport {
     private AccessibilitySupport() {}
 

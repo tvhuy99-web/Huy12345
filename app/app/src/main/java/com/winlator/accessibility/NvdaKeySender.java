@@ -4,7 +4,6 @@ import android.os.Handler;
 import com.winlator.xserver.XKeycode;
 import java.util.*;
 
-/** Sends real X keyboard events, with ordered chords and owned-key release on every exit. */
 public final class NvdaKeySender {
     public interface Sink {boolean pressed(XKeycode key);void press(XKeycode key);void release(XKeycode key);}
     private final Handler handler;private final Sink sink;
@@ -26,7 +25,7 @@ public final class NvdaKeySender {
                     NvdaDiagnosticLog.record(released?"keys.delivered":"keys.failed",NvdaDiagnosticLog.shortcut(shortcut.canonical()));
                     if(request==generation) {if(released)delivered.run();else failed.run();}next();
                 };
-                // Restore established dwell for applications polling input state.
+
                 handler.postDelayed(release,40);
             }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);release=null;releaseOwned();busy=false;if(request==generation)failed.run();next();}
         });next();return true;

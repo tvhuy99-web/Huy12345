@@ -2,7 +2,6 @@ package com.winlator.accessibility;
 
 import java.util.ArrayList;
 
-/** Classifies a complete one- or two-finger path without committing to an early pivot. */
 final class NvdaSwipePath {
     private static final int MAX_POINTS = 512;
     private final ArrayList<float[]> points = new ArrayList<>();
@@ -44,9 +43,7 @@ final class NvdaSwipePath {
         float[] start = points.get(from), end = points.get(to);
         float dx = end[0]-start[0], dy = end[1]-start[1];
         float length = (float)Math.hypot(dx,dy);
-        // A long rounded one-finger corner needs proportionally more room
-        // than a short stroke. Retain the stricter two-finger agreement and
-        // straight-stroke checks; do not accept a third substantial reversal.
+
         float deviation=distance*.75f;
         if(turn) deviation=Math.max(deviation,length*.28f);
         float peak = 0;
@@ -54,14 +51,13 @@ final class NvdaSwipePath {
             float[] p = points.get(i);
             float x = p[0]-start[0], y = p[1]-start[1];
             float progress = along(direction,x,y);
-            // Allow natural finger wobble and rounded corners, while still rejecting a real third leg.
+
             if (peak-progress > distance*.65f || progress < -distance*.65f
                     || Math.abs(dx*y-dy*x)/length > deviation) return false;
             peak = Math.max(peak,progress);
         }
         if (start.length == 6) {
-            // Check both stable pointer traces, not just their centroid. A pinch
-            // or two fingers moving in opposing directions must not invent a turn.
+
             for (int i=2; i<=4; i+=2) {
                 float x = end[i]-start[i], y = end[i+1]-start[i+1];
                 float progress = along(direction,x,y);
@@ -82,7 +78,6 @@ final class NvdaSwipePath {
         return true;
     }
 
-    /** Bounded relative stroke shape, never screen coordinates or input text. */
     String relativeShape(float density) {
         if(points.isEmpty())return "empty";
         int last=points.size()-1, samples=Math.min(12,points.size());
@@ -102,8 +97,7 @@ final class NvdaSwipePath {
         float[] start = points.get(0), end = points.get(last);
         String best = null;
         float score = 0;
-        // Based on Abcd-huy's best-pivot approach, with additional checks on
-        // each full leg to retain Winlator's rejection of three-leg gestures.
+
         float legMin = distance*.85f;
         for (int i=1; i<last; i++) {
             float[] pivot = points.get(i);

@@ -1,9 +1,0 @@
-# Speech callback protocol and native hook integration
-
-Android speech uses authenticated protocol 2 with connection-scoped owners, sequence IDs and callback-derived states. No estimated successful completion. Legacy clients are supported. Real device latency and SAPI Pause/Resume, full token/event/stream and advanced SSML semantics remain unverified or incomplete.
-
-SpVoice is now registered per Wine prefix and architecture during container setup when NVDA autostart is enabled. The previous InprocServer32 and ThreadingModel are saved; set winlator-nvda/config/winlator-sapi-override.flag to off and restart the container to restore them. No system sapi.dll replacement. If the speech endpoint is unavailable, the bridge attempts the saved native server. Per-user COM overrides may take precedence. The Wine protocol fixture activates both ISpVoice and Automation IDispatch using CoCreateInstance and CLSIDFromProgID, and requires the host to receive the utterance.
-
-Native hook hosts now install only on the foreground UI thread of matching architecture, respecting process exclusions and kill switch. The target publishes bounded events into a receiver-owned shared mapping using a non-waiting lock. Hosts validate PID/thread and send records to the NVDA process over stdout. NVDA validates current foreground, HWND and age, suppresses protected contents and uses events only as fallback when ordinary speech has not occurred. No global hook or independent screen reader. The source audit is not proof of delivery; the Wine probe now requires separate x86 and x64 foreground menu fixtures to produce actual NVDA receipt diagnostics. Edit and Scintilla semantics and real-phone latency remain to be verified.
-
-Release gates retain mandatory Windows runtime, Android unit tests, package/checksum and signing checks.

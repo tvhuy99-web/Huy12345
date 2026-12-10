@@ -48,7 +48,6 @@ def prepare(installer=None):
         if len(candidates) != 1:
             raise RuntimeError('Unexpected official package layout')
         tree = candidates[0].parent
-        # This is the same executable selection used by NVDA createPortableCopy.
         shutil.copyfile(tree / 'nvda_noUIAccess.exe', tree / 'nvda.exe')
         required = ['nvda.exe', 'python313.dll', 'documentation/copying.txt',
                     'synthDrivers/espeak-ng-data/vi_dict', 'locale/vi/LC_MESSAGES/nvda.mo']

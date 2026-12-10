@@ -3,7 +3,6 @@ package com.winlator.accessibility;
 import org.json.JSONObject;
 import java.util.*;
 
-/** A complete per-environment profile. Only differences from defaults are persisted. */
 public final class NvdaGestureBindings {
     public static final String EXTRA="nvda_gestures";
     public static final String[] DIRECTIONS={"up","down","left","right"};
@@ -61,7 +60,7 @@ public final class NvdaGestureBindings {
         catch(Exception e) {throw new IllegalArgumentException("Invalid JSON",e);}
     }
     public String action(String id) {return overrides.containsKey(id)?overrides.get(id):DEFAULTS.getOrDefault(id,"none");}
-    /** Restore configured taps. Known destructive keys require explicit opt-in. */
+
     boolean allowCancelledTap(int fingers,String kind,NvdaShortcut effective,boolean allowRisky) {
         if(fingers<3||fingers>4||!Arrays.asList("tap","double","triple").contains(kind))return false;
         String action=action(id(fingers,kind));
@@ -106,7 +105,7 @@ public final class NvdaGestureBindings {
         for(String id:DEFAULTS.keySet())if(!"none".equals(action(id)))result.add(id);
         return result;
     }
-    /** Shared concise spoken label, with notes as display text only. */
+
     public String entryLabel(String id) {
         String gesture=gestureLabel(id);
         String[] counts={"một","hai","ba","bốn"};

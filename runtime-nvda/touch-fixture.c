@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: MIT. A real Win32 UI, only built by the test workflow. */
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
@@ -13,9 +12,9 @@ static HWND list, edit, check, combo, radio, slider;
 static int close_in_progress, close_attempts, close_result;
 static void snapshot(HWND window) {
     WCHAR text[80]={0};
-    if(!editor_mode && edit)GetWindowTextW(edit,text,80); /* Read multiline through actual Edit API only. */
+    if(!editor_mode && edit)GetWindowTextW(edit,text,80);
     char utf8[400]={0}; WideCharToMultiByte(CP_UTF8,0,text,-1,utf8,sizeof(utf8),NULL,NULL);
-    /* Fixture input is a fixed test string, never user data. */
+
     FILE *out=fopen("C:\\winlator-nvda\\touch-fixture.json.tmp","w");
     if (!out) return;
     fprintf(out,"{\"selected\":%d,\"focus\":%d,\"activated\":%d,\"checked\":%d,\"text\":\"%s\",\"lastKey\":%d,\"controlSeen\":%d,\"closeAttempts\":%d,\"closeResult\":%d}",
@@ -25,10 +24,7 @@ static void snapshot(HWND window) {
     MoveFileExW(L"C:\\winlator-nvda\\touch-fixture.json.tmp",L"C:\\winlator-nvda\\touch-fixture.json",MOVEFILE_REPLACE_EXISTING);
     (void)window;
 }
-/* Use the real system dialog manager rather than a hand-built owned
- * popup. The editor-only fixture has one Edit control, so unrelated
- * custom classes/common controls cannot interfere with its lifetime.
- * The modal is opened outside the owner window procedure. */
+
 #define WM_CONFIRM_REQUEST (WM_APP+31)
 static int exit_status;
 static void close_trace(const char *phase) {

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """NVDA native object overlay, per-app UIA timeout guard, and Browse Mode navigator.
 
 Implements:
@@ -38,10 +37,6 @@ from win32_xproc import SMTO_ABORTIFHUNG, Win32API, _decode_utf16_z
 from winlator_safe_query import MASKED_VALUE
 
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
 ROLE_UNKNOWN_VALUES = (None, "", 0, "unknown", "Role.UNKNOWN")
 DEFAULT_UIA_TIMEOUT_THRESHOLD = 2
 
@@ -65,10 +60,6 @@ _ELEMENT_METHOD_MAP: Dict[str, Tuple[str, str]] = {
     "paragraph": ("nextParagraph", "previousParagraph"),
 }
 
-
-# ---------------------------------------------------------------------------
-# Lightweight Win32 Helpers (NO VirtualAllocEx)
-# ---------------------------------------------------------------------------
 
 def _is_unknown_role(role: Any) -> bool:
     if role in ROLE_UNKNOWN_VALUES:
@@ -124,10 +115,6 @@ def _is_password_protected(obj: Any, style: int) -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# 4.1: should_apply_overlay & WinlatorNativeOverlay
-# ---------------------------------------------------------------------------
-
 def should_apply_overlay(
     obj: Any,
     cls_list: Sequence[type],
@@ -141,7 +128,6 @@ def should_apply_overlay(
     if hwnd <= 0:
         return False
 
-    # Never replace child IAccessible items (childID != 0) with HWND-level data.
     child_id = int(getattr(obj, "IAccessibleChildID", 0) or 0)
     if child_id != 0:
         return False
@@ -328,10 +314,6 @@ class WinlatorNativeOverlay:
         return bool(snap.get("actionable", False))
 
 
-# ---------------------------------------------------------------------------
-# 4.2: UIAConfigGuard (Per-process + Window-class UIA Timeout Isolation)
-# ---------------------------------------------------------------------------
-
 @dataclass
 class UIATargetHealth:
     consecutive_failures: int = 0
@@ -396,10 +378,6 @@ class UIAConfigGuard:
     def get_isolated_targets(self) -> List[Tuple[str, str]]:
         return [k for k, v in self._targets.items() if v.isolated]
 
-
-# ---------------------------------------------------------------------------
-# 4.5: BrowseModeNavigator (VirtualBuffer / treeInterceptor Navigation)
-# ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class BrowseNavResult:

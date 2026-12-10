@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/nvda_navigator.py."""
 from __future__ import annotations
 
@@ -162,7 +161,6 @@ class ObjectNavigationTests(unittest.TestCase):
         self.assertTrue(r_next.ok)
         self.assertTrue(r_next.protected)
         self.assertIs(api.getNavigatorObject(), pw_edit)
-        # Sensitive password value must NEVER appear in message
         self.assertNotIn("TOP_SECRET_PW", r_next.message)
         self.assertIn("Mật khẩu", r_next.message)
 
@@ -174,7 +172,6 @@ class ObjectNavigationTests(unittest.TestCase):
         self.assertTrue(r_prev.ok)
         self.assertIs(api.getNavigatorObject(), btn_prev)
 
-        # Boundary: no previous from first child
         r_prev_none = nav.nav_previous(api_mod=api, control_types=self.ct, ui_mod=self.ui)
         self.assertFalse(r_prev_none.ok)
 
@@ -229,7 +226,6 @@ class ScreenReadingUtilitiesTests(unittest.TestCase):
         self.assertTrue(res.ok)
         self.assertEqual(called, ["status"])
 
-        # Fallback to Win32 msctls_statusbar32
         class _FakeStatusUser32:
             def GetForegroundWindow(self):
                 return 0x100
@@ -329,7 +325,6 @@ class ScreenReadingUtilitiesTests(unittest.TestCase):
         self.assertTrue(r_say.ok)
         self.assertEqual(say_calls, [1])
 
-        # Protected password field: MUST block makeTextInfo and sayAll completely
         pw = _MockObj(
             "Mật khẩu",
             _MockRole.EDITABLETEXT,
@@ -357,7 +352,6 @@ class ScreenReadingUtilitiesTests(unittest.TestCase):
         self.assertTrue(r_pw_say.protected)
 
 
-
 class ExecuteNavigatorActionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.ct = _make_control_types()
@@ -373,7 +367,6 @@ class ExecuteNavigatorActionTests(unittest.TestCase):
 
         api = _MockAPI(nav_obj=first_btn)
 
-        # ok=True case
         res_ok = nav.execute_navigator_action(
             "nav_next",
             api_mod=api,
@@ -386,7 +379,6 @@ class ExecuteNavigatorActionTests(unittest.TestCase):
         self.assertIs(res_ok["protected"], False)
         self.assertEqual(self.ui_msgs, [])
 
-        # ok=False case: move back to first_btn, then nav_previous hits boundary
         api.setNavigatorObject(first_btn)
         res_fail = nav.execute_navigator_action(
             "nav_previous",

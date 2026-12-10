@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """CI-only NVDA add-on. Never copied to APK assets or the portable package."""
 import ctypes
 import os
@@ -22,8 +21,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._original_input = ctypes.windll.user32.SendInput
 
         def check():
-            # Block our bridge's legacy injection, not NVDA's own caret scripts.
-            # EditableText deliberately replays an intercepted physical arrow before reading it.
             frame = sys._getframe(1); bridge = False
             for unused in range(16):
                 if frame is None: break

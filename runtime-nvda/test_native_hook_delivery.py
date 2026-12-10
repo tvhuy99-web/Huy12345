@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """Require an actual native event received by bundled NVDA across processes."""
 import json
 from pathlib import Path
@@ -16,8 +15,6 @@ def exercise_native_hook_delivery(env, prefix, output):
         subprocess.run([compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-static', '-static-libgcc', str(RUNTIME / 'native_hook_fixture.c'),
                         '-o', str(exe)], check=True, timeout=60)
-        # Xvfb has no window manager. Give the actual foreground fixture X focus
-        # before expecting same-bitness hook delivery; never synthesize journal events.
         pid_path = prefix / f'native-hook-pid-{arch}.txt'
         found = False
         edit_found = False

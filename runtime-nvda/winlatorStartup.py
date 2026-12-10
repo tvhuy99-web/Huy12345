@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """Local, session-bound touch commands. Bounded diagnostic telemetry is collected locally; explicit exports are initiated on Android."""
 import ctypes
 import faulthandler
@@ -182,7 +181,7 @@ KERNEL32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry
 
 
 def open_observed_process(pid):
-    handle = KERNEL32.OpenProcess(0x101000, False, pid)  # Query limited information and synchronize; no termination.
+    handle = KERNEL32.OpenProcess(0x101000, False, pid)
     if not handle:
         return None
     times = [wintypes.FILETIME() for unused in range(4)]
@@ -322,7 +321,7 @@ def wfm_text(text):
     if kind.value.lower() != 'edit':
         raise RuntimeError('Select the address or search field before typing')
     value = ctypes.create_unicode_buffer(text)
-    _message(info.focus, 0xC2, 1, ctypes.addressof(value))  # EM_REPLACESEL, Win32 marshals the text.
+    _message(info.focus, 0xC2, 1, ctypes.addressof(value))
     return True
 
 
@@ -353,7 +352,7 @@ def native_menu_text():
             break
         if not USER32.IsWindowVisible(popup):
             continue
-        menu = _message(popup, 0x1e1)  # MN_GETHMENU: handle, never a cross-process pointer.
+        menu = _message(popup, 0x1e1)
         count = USER32.GetMenuItemCount(menu)
         if not 0 < count <= 256:
             inaccessible = True
@@ -407,7 +406,6 @@ def control_family(kind):
     return family
 
 
-
 def recover_legacy_text(text):
     """Conservative display repair for known GBK-as-Latin1 signatures, never a code-page change.
     Latin accents alone are not evidence. Keep originals in diagnostics and never rewrite input/files.
@@ -415,8 +413,6 @@ def recover_legacy_text(text):
     if not isinstance(text, str) or len(text) > 8000:
         return text
     def utf8_piece(value):
-        # Wine's ANSI decoder can mix CP1252 symbols with literal undefined C1 bytes.
-        # Require multiple UTF-8 lead-byte signatures and a strict reversible decode.
         try:
             raw = b''.join(bytes([ord(c)]) if ord(c) <= 255 else c.encode('cp1252') for c in value)
             if sum(0xc2 <= byte <= 0xf4 for byte in raw) < 2:
@@ -430,7 +426,6 @@ def recover_legacy_text(text):
     recovered = utf8_piece(text)
     if recovered != text:
         return recovered
-    # C1 bytes such as 0x85 may be part of a broken UTF-8 sequence, not whitespace.
     text = ''.join(utf8_piece(part) for part in re.split(r'([ \t\r\n]+)', text))
     if not re.search(r'[ÐÓÊÎÏÒÔÖ¿¼½µ¶±×£¢¬ÂÃÅÆÇËÌÍÑÕÙÚÛÝÞ]{2}', text):
         return text
@@ -448,7 +443,6 @@ def recover_legacy_text(text):
     if candidate != text:
         return candidate
     return ''.join(piece(part) if not part.isspace() else part for part in re.split(r'(\s+)', text))
-
 
 
 def native_role(hwnd):
@@ -490,7 +484,6 @@ def focus_native_control(target, root, report=None):
         return result(False, 'window-changed', foreground=int(foreground or 0))
     if not USER32.IsWindowEnabled(target) or not USER32.IsWindowVisible(target):
         return result(False, 'target-unavailable')
-    # Attaching queues can reset key state. Never do it during a physical modifier chord.
     held = [key for key in (0x10, 0x11, 0x12, 0x5b, 0x5c) if USER32.GetAsyncKeyState(key) & 0x8000]
     if held:
         return result(False, 'modifiers-held', virtualKeys=held)
@@ -564,7 +557,7 @@ def active_editable_prompt():
         if control_family(kind.value) != 'edit':
             return None
         style = USER32.GetWindowLongW(focus_hwnd, -16)
-        if style & 0x800:  # ES_READONLY
+        if style & 0x800:
             return None
         return dict(hwnd=int(focus_hwnd), root=int(root), pid=pid, password=bool(style & 0x20))
     inv = native_inventory(root)
@@ -604,8 +597,7 @@ def send_targeted_edit(payload, report=None):
     if native_focus_identity() != (root, pid, hwnd) or active_editable_prompt() != expected:
         return False, 'edit-target-changed'
     if enter == '2':
-        # Replace the current selection/value in the validated edit, not append digits.
-        _message(hwnd, 0xb1, 0, -1)  # EM_SETSEL, select all.
+        _message(hwnd, 0xb1, 0, -1)
         if native_focus_identity() != (root, pid, hwnd) or active_editable_prompt() != expected:
             return False, 'edit-target-changed'
     if value:
@@ -699,12 +691,9 @@ def native_edit_text(hwnd, action=None):
     base = _message(hwnd, 0xbb, line)
     if base < 0 or base >= 65536:
         return 'Chưa đọc được dòng hiện tại.'
-    line_length = _message(hwnd, 0xc1, base)  # EM_LINELENGTH: scalar character index.
+    line_length = _message(hwnd, 0xc1, base)
     if line_length < 0:
         return 'Chưa đọc được dòng hiện tại.'
-    # Wine's cross-process WM_GETTEXT marshalling must not truncate a live
-    # Edit document. Reserve the complete bounded text plus terminator, then
-    # expose only the requested line. Refuse oversized/changed documents.
     total = _message(hwnd, 0xe)
     if total < 0 or total > 65536 or base > total:
         return 'Chưa đọc được dòng hiện tại.'
@@ -717,7 +706,6 @@ def native_edit_text(hwnd, action=None):
         return 'Chưa đọc được dòng hiện tại.'
     raw = ctypes.string_at(ctypes.addressof(value), copied * 2)
     line_raw = raw[base*2:(base+min(line_length,1024))*2]
-    # Work in UTF-16 code units, not Python code points.
     for offset in range(0, len(line_raw), 2):
         if line_raw[offset:offset+2] in (b'\r\x00', b'\n\x00'):
             line_raw = line_raw[:offset]
@@ -764,7 +752,6 @@ def game_list_sample(identity, budget_ms=150):
     if USER32.GetAncestor(focus, 2) != root or not USER32.IsWindowVisible(focus):
         return None
     style = USER32.GetWindowLongW(focus, -16)
-    # Owner-drawn lists without strings return item data, not text.
     if style & 0x2000 or (style & 0x30 and not style & 0x40):
         return None
     deadline = time.monotonic() + budget_ms / 1000.0
@@ -774,17 +761,14 @@ def game_list_sample(identity, budget_ms=150):
             raise TimeoutError('Game sample budget exhausted')
         return _message(focus, message, wparam, lparam, timeout=min(50, remaining))
     try:
-        count = read(0x18B)  # LB_GETCOUNT
-        index = read(0x188)  # LB_GETCURSEL
+        count = read(0x18B)
+        index = read(0x188)
     except OSError:
         return None
     if count < 0 or index >= count:
         return None
     item = None
     if index >= 0 or (index == -1 and count == 1):
-        # An unselected one-row speech surface has exactly one possible
-        # payload. It is NOT a selected first item. Only a real change in
-        # that payload after a key may be announced.
         row = index if index >= 0 else 0
         try:
             length = read(0x18A, row)
@@ -792,8 +776,6 @@ def game_list_sample(identity, budget_ms=150):
             return None
         if not 0 <= length <= 2048:
             return None
-        # LB_GETTEXT has no capacity parameter; allow substantial headroom
-        # instead of a length-sized allocation that races changing content.
         value = ctypes.create_unicode_buffer(32769)
         try:
             copied = read(0x189, row, ctypes.addressof(value))
@@ -807,7 +789,6 @@ def game_list_sample(identity, budget_ms=150):
     snapshot = native_window_snapshot()
     if time.monotonic() >= deadline or snapshot['hwnd'] != root or snapshot['kind'] != 'WTWindow' or native_focus_identity() != identity:
         return None
-    # Only actual static labels; never combine a window title with old text.
     labels = {c['hwnd']: recover_legacy_text(c['text']).strip()
               for c in snapshot['controls'] if c['family'] == 'static'}
     return dict(identity=identity, count=count, item=item, labels=labels,
@@ -823,13 +804,10 @@ def game_content_change(before, after):
         title = after['title'].strip(' .。').casefold()
         if not value or value in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
             return False
-        # Ignore a title and title+version banner.
         return not (title and (value == title or re.fullmatch(re.escape(title)+r'\s*[v版本]?\s*\d+(?:\.\d+)*', value)))
     item = after['item']
     if item is not None and item != before['item'] and useful(item[1]):
         return item[1]
-    # Existing visible label changed; don't substitute a new window title,
-    # a collection of unrelated controls or an ambiguous set of changes.
     changed = [value for hwnd, value in after['labels'].items()
                if hwnd in before['labels'] and before['labels'][hwnd] != value and useful(value)]
     return changed[0] if len(changed) == 1 else None
@@ -870,7 +848,6 @@ def native_focus_text(edit_action=None):
         if index < 0:
             return 'Danh sách. Chưa chọn mục nào.'
         length = _message(info.focus, 0x18A if kind == 'listbox' else 0x149, index)
-        # LB_GETTEXT has no capacity parameter. Never call it with an undersized buffer.
         if length < 0 or length > 1024:
             return 'Mục được chọn có nội dung quá dài để đọc qua cầu nối.'
         value = ctypes.create_unicode_buffer(length + 1)
@@ -918,7 +895,6 @@ def native_focus_text(edit_action=None):
     if kind == 'msctls_trackbar32':
         USER32.GetWindowTextW(info.focus, name, len(name))
         return f'{name.value or "Thanh trượt"}. Giá trị {_message(info.focus, 0x400)}.'
-    # NVDA handles editors, documents, custom controls and protected values itself.
     return None
 
 
@@ -943,7 +919,6 @@ def send_text(text):
             raise OSError('Windows rejected text input')
 
 
-# All handles come from the current desktop. Calls are bounded or verified.
 USER32.EnumWindows.argtypes = [ENUM_WND_PROC, wintypes.LPARAM]
 USER32.IsWindowVisible.argtypes = [wintypes.HWND]
 USER32.IsWindowEnabled.argtypes = [wintypes.HWND]
@@ -977,7 +952,6 @@ def runtime_windows():
         USER32.GetWindowTextW(hwnd, title, len(title)); USER32.GetClassNameW(hwnd, kind, len(kind))
         owner = USER32.GetWindow(hwnd, 4)
         if title.value and kind.value not in ('Progman', 'Shell_TrayWnd', '#32769'):
-            # Prefer a modal dialog over the disabled window which owns it.
             if USER32.IsWindowEnabled(hwnd) and not (owner and USER32.IsWindowVisible(owner) and USER32.IsWindowEnabled(owner)):
                 windows.append((hwnd, title.value, kind.value))
         return True
@@ -1314,8 +1288,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._observedExternalKeys = deque(maxlen=128)
         self._objects = []
         self._objectRoot = None
-        # Create a fresh browser per bounded survey: a timed-out worker must not
-        # mutate the next survey or its selected object.
         self._objectBrowser = globals().get('ObjectBrowser')
         uia_cls = globals().get('UIAConfigGuard')
         self._uiaGuard = uia_cls() if uia_cls is not None else None
@@ -1372,7 +1344,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._faultFile = None
 
     def _refresh_diagnostic_policy(self):
-        # Small control mailbox, not a journal. Missing/invalid policy is OFF.
         enabled = False
         epoch = ''
         try:
@@ -1460,8 +1431,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         clsList.insert(0, WinlatorNativeControl)
                     self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
                     return
-            # ContentGenericClient declares a literal UNKNOWN role, even when the initial
-            # IAccessible object's Window fallback already reports a native button role.
             unknown = obj.role == controlTypes.Role.UNKNOWN or any(cls.__dict__.get('role') == controlTypes.Role.UNKNOWN for cls in clsList)
             if unknown and getattr(obj, 'IAccessibleChildID', 0) == 0:
                 hwnd = getattr(obj, 'windowHandle', 0)
@@ -1514,10 +1483,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 USER32.GetClassNameW(info.focus, kind, len(kind))
                 if 'edit' in kind.value.lower():
                     return bool(USER32.GetWindowLongW(info.focus, -16) & 0x20)
-            # Never add MSAA/COM queries before sending keys or speech. Wine may stall them.
             return self._diagnosticProtected is not False
         except Exception:
-            return True  # Unknown password state must not expose spoken characters.
+            return True
 
     def _trace_context(self, reason, obj=None, windows=False):
         if not getattr(self, '_diagnosticEnabled', True):
@@ -1539,14 +1507,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                            focus=describe(info.focus, not self._protected_focus()),
                            active=int(info.active or 0), menu=int(info.menuOwner or 0))
             if obj is not None:
-                # Diagnostics must never fetch live COM properties (name,
-                # role or states) from a foreign provider merely to log them.
                 classes = type(obj).__mro__
                 modules = {cls.__module__ for cls in classes}
                 backend = ('UIA' if any(m.startswith('NVDAObjects.UIA') for m in modules)
                     else 'IAccessible/MSAA' if any(m.startswith('NVDAObjects.IAccessible') for m in modules)
                     else 'Win32/other')
-                # IA2 is recorded only if the actual class hierarchy identifies it.
                 ia2_class = any('IAccessible2' in cls.__name__ or 'IA2' in cls.__name__ for cls in classes)
                 context['nvda'] = dict(api=type(obj).__name__, backend=backend, ia2ClassEvidence=ia2_class,
                     protected=self._diagnosticProtected)
@@ -1630,7 +1595,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         summary = dict(pid=os.getpid(), cpuOneCorePercent=None, workingSetKiB=None)
         if previous and now > previous[0]:
             summary['cpuOneCorePercent'] = round(max(0, cpu-previous[1])*100/(now-previous[0]), 1)
-        # Query only our own process, never the game's memory. Optional on Wine.
         try:
             class ProcessMemoryCounters(ctypes.Structure):
                 _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD)] + [
@@ -1672,7 +1636,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         self._trace('diagnostic.summary.error', type(error).__name__)
                     self._flush_diagnostics()
             except Exception:
-                # Diagnostic disk I/O must never stop key or speech processing.
                 pass
             self._diagnosticStop.wait(.2 if self._diagnosticEnabled else .5)
 
@@ -1701,8 +1664,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                             sc.record_natural_speech(spoken_str, int(_focus or 0), int(_pid or 0))
                     except Exception:
                         pass
-                # Attribute a natural speech event to at most one recent
-                # route. This is a correlation, not proof of key delivery.
                 with self._requestLock:
                     latest = self._externalKeys[-1] if self._externalKeys else None
                     self._naturalSpeechOwner = (latest['id'] if latest
@@ -1772,7 +1733,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if now-at >= .15:
                     self._nativeHookPending = None
                     if ep == pid and now-at < .5 and USER32.IsWindow(hwnd) and USER32.GetAncestor(hwnd,2)==root and (typ == 1 or hwnd == focus) and not self._protected_focus():
-                        # Never override normal NVDA speech or expose protected text.
                         if self._lastNaturalSpeech < at-.12 and self._lastSpeech < at-.12:
                             self._bridgeSpeech += 1
                             try:
@@ -1851,7 +1811,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def _trace_error(self, kind, error, **context):
         if not getattr(self, '_diagnosticEnabled', True):
             return
-        # Record locations/codes without exception messages, arguments or local paths.
         context.update(type=type(error).__name__, errno=getattr(error, 'errno', None),
                        winerror=getattr(error, 'winerror', None),
                        frames=[dict(file=os.path.basename(row.filename), line=row.lineno, function=row.name)
@@ -1900,7 +1859,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._trace('reply', 'id=' + request.get('id','') + '; ok=' + str(bool(ok)) + '; effect=' + effect + '; processingMs=' + str(elapsed))
         phase = 'route acknowledgement; X outcome logged separately' if effect == 'external' else 'after ' + request.get('action','')
         if request.get('_keyChannel'):
-            # Do not enumerate windows or wait for disk diagnostics on the key path.
             self._trace('context', phase + '; id=' + request.get('id', ''))
         else:
             self._trace_context(phase, windows=False)
@@ -1927,7 +1885,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 os.replace(path + '.tmp', path)
                 return True
             except OSError:
-                # Do not include exception text: file paths can contain private user content.
                 return False
 
     def _game_observation_current(self, key, serial):
@@ -1959,7 +1916,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         try:
             handle = int(getattr(obj, 'windowHandle', 0) or 0)
         except Exception:
-            return  # Event hint is optional; timer remains authoritative.
+            return
         if handle not in (key['focus'][0], key['focus'][2]):
             return
         now = time.monotonic()
@@ -2002,8 +1959,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             sample = game_list_sample(key['focus'])
             if not self._game_observation_current(key, serial):
                 return
-            # The natural speech may arrive before or during observation.
-            # Do not cancel it. Role-only announcements are not content.
             if (self._lastNaturalSpeech > key['started'] and self._naturalSpeechFocus == key['focus']
                     and self._lastSpeech == self._lastNaturalSpeech):
                 natural = self._speechText.strip(' .。').casefold()
@@ -2024,23 +1979,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
             text = game_content_change(key['gameSample'], sample)
             if not text and saw_reset and not key.get('_singleItemRepeated') and sample['item'] is not None:
-                # The list temporarily cleared or refreshed after the key, then
-                # repopulated with the same text (e.g. re-reading coordinates).
                 text = game_content_change(dict(key['gameSample'], item=None), sample)
             if text:
                 self._bridgeSpeech += 1
                 try:
-                    ui.message(text)  # append; never cancel game speech
+                    ui.message(text)
                 finally:
                     self._bridgeSpeech -= 1
                 self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt)
                             + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
             else:
-                # A plain arrow is also a request to navigate/read the current
-                # selected row. A one-row list cannot move to another item.
-                # Wait for a stable live sample, giving actual updates and
-                # natural speech priority. Never guess an unselected row,
-                # repeat an Enter/custom key, or reuse a cached speech string.
                 before = key['gameSample']
                 repeatable = (key['shortcut'].lower() in ('up', 'down', 'left', 'right')
                               and sample['count'] == 1 and sample['item'] is not None
@@ -2050,7 +1998,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     now = time.monotonic()
                     stable_since = key.setdefault('_singleItemStableSince', now)
                     if now-stable_since >= .5:
-                        # Use the same banner/empty/role filter as changed content.
                         current = game_content_change(dict(before, item=None), sample)
                         if current and self._game_observation_current(key, serial) and not self._protected_focus():
                             key['_singleItemRepeated'] = True
@@ -2063,8 +2010,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                         + '; source=game-single-selected-item; unchanged=true; attempt=' + str(attempt))
                 elif not repeatable:
                     key.pop('_singleItemStableSince', None)
-                # Retain the original observation window so late real changes
-                # are still spoken. The unchanged row is read at most once.
                 if attempt < max_attempts:
                     next_reset = saw_reset or (sample['count'] == 0 and before['count'] > 0)
                     self._schedule_game_observation(key, serial, attempt + 1, next_reset, poll_ms)
@@ -2100,8 +2045,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._observedExternalKeys.append(trigger)
         natural_start = key['started'] if key else started
         try:
-            # For the game's list/speech surface compare actual before/after
-            # content, including custom keys. Do not synthesize a focus read.
             if key and key.get('gameSample') is not None:
                 self._game_list_feedback(key, serial)
                 return
@@ -2110,8 +2053,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=custom-key-natural-only')
                 return
             snapshot = native_window_snapshot()
-            # WTWindow often exposes a speech surface, not a reliable new
-            # selection. Preserve natural speech instead of reading stale rows.
             if key and snapshot.get('kind') == 'WTWindow' and not snapshot['dialog']:
                 self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=game-no-safe-baseline')
                 return
@@ -2157,7 +2098,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=natural-speech-for-current-focus')
                     self._trace_context('natural speech after X; trigger=' + trigger)
                     return
-                # Bridge-generated reads cannot count as natural speech.
                 self._bridgeSpeech += 1
                 try:
                     control_read = control_action('focus')
@@ -2169,8 +2109,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if edit_action in ('tab', 'shift_tab') and snapshot['hwnd']:
                     root_hwnd, _pid, focus_hwnd = native_focus_identity()
                     same_focus = bool(key and key.get('focus') == (root_hwnd, _pid, focus_hwnd))
-                    # Never apply Tab fallback to a replacement window or to
-                    # an observation superseded by a newer routed key.
                     with self._requestLock:
                         latest = bool(key and self._externalKeys and self._externalKeys[-1]['id'] == trigger
                                       and (not key.get('keyChannel') or self._latestKeyId == trigger))
@@ -2260,7 +2198,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if request.get('_wfmRoot') and USER32.GetForegroundWindow() != request['_wfmRoot']:
                 self._reply(request, True, effect)
                 return
-            # Let normal NVDA speech finish. Fill in missing Wine focus/selection events only.
             text = native_focus_text()
             sc = getattr(self, '_speechCoord', None)
             if direct and text:
@@ -2320,7 +2257,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         version = ctypes.create_unicode_buffer(64)
         USER32.GetWindowTextW(marker, version, len(version))
         if version.value != 'WFM-NVDA-3':
-            return False  # Legacy protocol remains supported for a running old environment.
+            return False
         if self._wfmPending:
             self._reply(request, False, 'busy'); return True
         if action not in ('enter', 'backspace'):
@@ -2332,7 +2269,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not USER32.PostMessageW(root, 0x8000+0x4f, (token<<8)|WFM_ACTIONS[action], deadline):
             self._wfmPending = None; self._reply(request, False, 'rejected'); return True
         self._trace('operation.submitted', 'id=' + request['id'] + '; token=' + str(token) + '; action=' + action)
-        # A submitted operation is not a completed operation. Android can now reject new WFM keys as busy.
         self._reply(request, True, 'pending')
         wx.CallLater(30, self._wfm_poll, pending)
         return True
@@ -2344,7 +2280,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         text = ctypes.create_unicode_buffer(96)
         hwnd = USER32.GetDlgItem(pending['root'], 0x7e04)
         if hwnd:
-            USER32.GetWindowTextW(hwnd, text, len(text))  # Stored static caption, no synchronous WM_GETTEXT.
+            USER32.GetWindowTextW(hwnd, text, len(text))
         parts = text.value.split('|')
         if len(parts) == 3 and parts[0] == str(pending['token']) and parts[1] in ('done', 'expired'):
             self._wfmPending = None
@@ -2354,7 +2290,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 ui.message('Thao tác đã hết hạn trước khi thực hiện.'); return
             if parts[2] == '0':
                 ui.message('Trình quản lý tệp chưa thực hiện được thao tác.'); return
-            # Read the real selection only while this is still the foreground window.
             if USER32.GetForegroundWindow() == pending['root']:
                 try:
                     text = native_focus_text()
@@ -2425,7 +2360,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         now = time.monotonic()
         for key, watch in list(self._launchWatch.items()):
             processes = watch['processes']
-            # Follow descendants only when creation times establish the parent identity.
             for unused in range(8):
                 added = False
                 for row in rows:
@@ -2526,8 +2460,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             sq = getattr(self, '_safeQuery', None)
             guard = getattr(self, '_uiaGuard', None)
             if sq is not None:
-                # native_inventory itself has a 150 ms enumeration budget. Allow
-                # time for scheduling overhead without making provider calls unbounded.
                 inv_res = sq.execute(native_inventory, root, timeout=.35)
                 if getattr(self, '_diagnosticEnabled', True):
                     self._trace('safequery.result', 'operation=native_inventory; status=%s; elapsedMs=%.2f' % (inv_res.status, getattr(inv_res, 'elapsed', 0)*1000))
@@ -2540,7 +2472,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._trace('accessibility.inventory', json.dumps(inventory, ensure_ascii=False))
             self._objects = [dict(native=row, label=recover_legacy_text(row['text']) or getattr(controlTypes.Role, row['role'], controlTypes.Role.UNKNOWN).displayString)
                              for row in inventory['controls'] if row['visible'] and row['role'] != 'UNKNOWN']
-            # Read NVDA's active API object (IAccessible/UIA when available). Do not assume HWNDs are all elements.
             if len(self._objects) < 96:
                 started = time.monotonic()
                 try:
@@ -2586,10 +2517,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('accessibility.provider', 'api=' + type(foreground).__name__ + '; children=' + str(len(children)) + '; usable=' + str(len(self._objects)))
                 except Exception as error:
                     self._trace('accessibility.provider.error', type(error).__name__)
-            # Preserve the established native inventory order and NVDA provider
-            # entries. Use the richer ObjectBrowser only when they yielded no
-            # controls; it accepts keyword-only pid, not an NVDA object, and
-            # returns a BrowseResult rather than exposing mutable public items.
             browser_factory = getattr(self, '_objectBrowser', None)
             if not self._objects and browser_factory is not None:
                 try:
@@ -2663,7 +2590,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._control_message('Chưa có thao tác kích hoạt cho thành phần này.'); return 'unavailable'
                 focus_native_control(target, root, lambda details:self._trace('accessibility.focus.detail', json.dumps(details)))
                 if not USER32.PostMessageW(target, 0xf5, 0, 0):
-                    return 'unavailable'  # BM_CLICK: real native button, no guessed key.
+                    return 'unavailable'
             else:
                 obj = entry['obj']
                 if controlTypes.State.UNAVAILABLE in obj.states:
@@ -2684,14 +2611,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         entry = self._objects[self._objectIndex]
         source = 'Win32' if 'native' in entry else ('ObjectBrowser' if 'browsed' in entry else 'NVDA')
         self._trace('accessibility.browse', 'index=' + str(self._objectIndex) + '; count=' + str(count) + '; source=' + source)
-        # This is a review cursor, never pretend it moved the application's keyboard focus.
         self._control_message('Thành phần ' + str(self._objectIndex+1) + ' trên ' + str(count) + '. ' + entry['label'] + ('. Không khả dụng.' if entry.get('native', {}).get('enabled', entry.get('enabled')) is False else ''))
 
         return 'reviewed'
 
     def _execute(self, request):
         action = request['action']
-        # A newer explicit command supersedes a delayed automatic observation.
         if action != 'external_feedback':
             self._feedbackSerial += 1
         if action == 'close_window':
@@ -2807,9 +2732,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if effect == 'pending':
                 self._feedbackTimer = wx.CallLater(250, self._shell_feedback, request)
                 return
-            # shell_action already speaks the explicit limitation when the native
-            # shell is absent. Do not cancel that feedback by silently opening a
-            # virtual shell; retain the same native-shell contract as main.
             self._reply(request, True, effect)
             return
         if action == 'nvda_menu':
@@ -2855,8 +2777,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if root:
                 if self._wfm_start(request, root, action):
                     return
-                # Only predefined integer actions cross processes. WFM changes its own real
-                # control state on its GUI thread and reports the observed result.
                 result = _message(root, 0x8000 + 0x4e, WFM_ACTIONS[action], 2, timeout=1600)
                 if result not in (1, 2, 3):
                     if external:
@@ -2871,11 +2791,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._reply(request,True,'external'); return
             gesture = keyboardHandler.KeyboardInputGesture.fromName(KEYS[action])
             if action in ('window', 'read_all'):
-                # These are NVDA commands, not key presses for the Windows application.
                 inputCore.manager.executeGesture(gesture)
             else:
-                # Do not query MSAA / run an asynchronous NVDA script before delivering a key.
-                # Wine's COM focus queries can stall; ordinary Windows keys must still arrive.
                 speech.cancelSpeech()
                 gesture.send()
             if action in NAVIGATION:
@@ -2988,7 +2905,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     identity = native_focus_identity()
                     request['_closeTarget'] = identity[:2]
                 if action != 'close_window' and self._foreign_foreground():
-                    # No NVDA/MSAA/wx calls here: a slow gainFocus callback must not block physical keys.
                     self._reply(request, True, 'external')
                 elif self._wfmPending:
                     self._reply(request, False, 'busy')

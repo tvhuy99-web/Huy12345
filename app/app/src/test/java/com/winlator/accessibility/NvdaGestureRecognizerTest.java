@@ -143,7 +143,7 @@ public class NvdaGestureRecognizerTest {
             ids[i]=10+i;xy[i*2]=200+i*70;xy[i*2+1]=200;
             event(start+i*60,i==0?MotionEvent.ACTION_DOWN:MotionEvent.ACTION_POINTER_DOWN|(i<<8),
                 java.util.Arrays.copyOf(ids,i+1),java.util.Arrays.copyOf(xy,(i+1)*2));
-            // The first finger starts moving while the rest of the hand is still joining.
+
             xy[0]+=displacement[0]*.22f;xy[1]+=displacement[1]*.22f;
             event(start+i*60+15,MotionEvent.ACTION_MOVE,java.util.Arrays.copyOf(ids,i+1),java.util.Arrays.copyOf(xy,(i+1)*2));
         }
@@ -265,7 +265,7 @@ public class NvdaGestureRecognizerTest {
         event(20,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
         event(40,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
         event(45,MotionEvent.ACTION_CANCEL,new int[]{1,2,3},100,100,200,100,300,100);
-        // The app cannot infer an unseen fourth contact or direction from a cancelled session.
+
         event(60,MotionEvent.ACTION_POINTER_DOWN|(3<<8),new int[]{1,2,3,4},100,100,200,100,300,100,400,100);
         event(100,MotionEvent.ACTION_MOVE,new int[]{1,2,3,4},100,200,200,200,300,200,400,200);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
@@ -440,7 +440,7 @@ public class NvdaGestureRecognizerTest {
         event(150,MotionEvent.ACTION_MOVE,new int[]{7,19},200,100,280,300);
         event(160,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},200,100,280,300);
         event(170,MotionEvent.ACTION_UP,new int[]{7},200,100);
-        // Existing pinch classification may win, but never a common arrow/turn.
+
         assertTrue(commands.isEmpty()||commands.equals(List.of("2:pinch_out")));
     }
 
@@ -551,8 +551,7 @@ public class NvdaGestureRecognizerTest {
     @Test public void longRoundedCornersAllowProportionalDriftInAllEightPerpendicularDirections() {
         String[] names={"up","down","left","right"};
         float[][] vectors={{0,-1},{0,1},{-1,0},{1,0}};
-        // Synthetic curved strokes sized like the rejected ~350dp phone gestures.
-        // The exported log does not contain their original intermediate samples.
+
         float[][] shape={{0,0},{120,0},{240,20},{320,100},{340,200},{310,300},{307,356}};
         for(int a=0;a<4;a++)for(int b=0;b<4;b++)if(a/2!=b/2) {
             detector.cancel();commands.clear();
@@ -704,7 +703,7 @@ public class NvdaGestureRecognizerTest {
         event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,200,180,200);
         event(80,MotionEvent.ACTION_MOVE,new int[]{7,19},220,200,300,200);
         event(110,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},220,200,300,200);
-        // Remaining finger drifts downward as it lifts; the shared right swipe still wins.
+
         event(140,MotionEvent.ACTION_MOVE,new int[]{7},220,340);
         event(150,MotionEvent.ACTION_UP,new int[]{7},220,350);
         assertEquals(List.of("2:right"),commands);

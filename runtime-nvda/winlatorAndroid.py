@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """NVDA synthesizer using the authenticated Android TTS host on this device."""
 import json
 import os
@@ -72,8 +71,6 @@ class SynthDriver(synthDriverHandler.SynthDriver):
         self._closed = threading.Event()
         self._out = queue.Queue(maxsize=32)
         self._connected = False
-        # Keep socket ownership in the speech worker after initial connection.
-        # Wine can fail when a different thread closes a socket during select.
         self._connection = self._connect()
         self._connected = True
         self._thread = threading.Thread(target=self._run, name='WinlatorAndroidSpeech', daemon=True)
@@ -149,7 +146,7 @@ class SynthDriver(synthDriverHandler.SynthDriver):
                 with self._lock:
                     self._connected = False
                     self._epoch += 1
-                    self._clear()  # Never replay stale window text on reconnect.
+                    self._clear()
                     epoch = self._epoch
                 if self._connection:
                     self._connection.close()
@@ -196,7 +193,6 @@ class SynthDriver(synthDriverHandler.SynthDriver):
                 text = []
         if text:
             parts.append({'text': ' '.join(text)})
-        # Bound each packet while retaining indexes on the final piece of its text.
         packet = []; size = 0
         for part in parts:
             value = part['text']
@@ -239,7 +235,5 @@ class SynthDriver(synthDriverHandler.SynthDriver):
         with self._lock:
             self._connected = False
             self._clear()
-        # Let the worker close its own socket after its bounded network call.
-        # Do not close or shut it down concurrently with select or receive.
         self._thread.join(timeout=.7)
         super().terminate()

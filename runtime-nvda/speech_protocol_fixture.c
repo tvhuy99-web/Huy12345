@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Exercise the shipped DLL ABI against a controlled callback-status host.
- * This fixture never treats elapsed text length as speech completion.
- */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -38,7 +34,7 @@ int main(int argc,char **argv) {
     CHECK(argc==4);
     HMODULE nvda=LoadLibraryA(argv[1]);
     HMODULE tolk=LoadLibraryA(argv[2]);
-    CHECK(nvda && tolk); /* SAPI must be loaded by COM, not this fixture. */
+    CHECK(nvda && tolk);
     NvdaSpeak speak=FN(nvda,"nvdaController_speakText",NvdaSpeak);
     NvdaStatus status=FN(nvda,"nvdaController_isSpeaking",NvdaStatus);
     NvdaCancel cancel=FN(nvda,"nvdaController_cancelSpeech",NvdaCancel);

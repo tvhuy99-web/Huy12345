@@ -15,7 +15,6 @@ import java.io.BufferedReader;
 import java.io.FileReader;
 import java.util.Locale;
 
-/** Low-frequency, epoch-bound optional measurements. No process-tree scanning. */
 final class NvdaResourceDiagnostics {
     private final Context context;
     private final String epoch;
@@ -77,7 +76,7 @@ final class NvdaResourceDiagnostics {
         if(pid<=0)return null;
         try(BufferedReader reader=new BufferedReader(new FileReader("/proc/"+pid+"/stat"))){
             return ProcStat.parse(reader.readLine(),pid);
-        }catch(Exception ignored){return null;} // Android may deny access even for child processes.
+        }catch(Exception ignored){return null;}
     }
     static String describe(ProcStat value,ProcStat before,long delta,long ticks,long page){
         if(value==null)return "state=unavailable_or_not_running";

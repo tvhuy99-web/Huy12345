@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Standard NVDA object navigation (3.3) and screen-reading utilities (3.4).
 
 Provides:
@@ -29,10 +28,6 @@ class NavigatorResult:
     effect: str = ""
 
 
-# ---------------------------------------------------------------------------
-# Lazy NVDA Module Loaders (safe outside NVDA runtime)
-# ---------------------------------------------------------------------------
-
 def _load_module(name: str, override: Any = None) -> Any:
     if override is not None:
         return override
@@ -52,10 +47,6 @@ def _emit_ui_message(message: str, ui_mod: Any = None, speak: bool = True) -> No
         except Exception:
             pass
 
-
-# ---------------------------------------------------------------------------
-# Protection & Object Formatting Helpers
-# ---------------------------------------------------------------------------
 
 def _get_protected_state_token(control_types: Any) -> Any:
     if control_types is None:
@@ -127,7 +118,6 @@ def _format_states(states: Any, control_types: Any = None) -> str:
     return ", ".join(labels)
 
 
-
 def _describe_object(obj: Any, control_types: Any = None) -> tuple[str, bool]:
     if obj is None:
         return "", False
@@ -164,10 +154,6 @@ def _is_unavailable(obj: Any, control_types: Any = None) -> bool:
         return True
     return any(str(s).strip().lower() in ("unavailable", "state.unavailable") for s in states)
 
-
-# ---------------------------------------------------------------------------
-# Section 3.3: Standard NVDA Object Navigation
-# ---------------------------------------------------------------------------
 
 def nav_current(
     *,
@@ -469,10 +455,6 @@ def nav_activate(
     _emit_ui_message(msg, ui_mod, speak=speak)
     return NavigatorResult(ok=True, message=msg, obj=nav, protected=protected, effect="nav_activate")
 
-
-# ---------------------------------------------------------------------------
-# Section 3.4: Screen Reading Utilities
-# ---------------------------------------------------------------------------
 
 def _find_statusbar_text_win32(user32: Any) -> str:
     if user32 is None or not hasattr(user32, "GetForegroundWindow"):

@@ -1,8 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Lightweight NVDA Controller Client v1/v2/v3 shim for Winlator/Wine.
- * Forwards game speech calls (nvdaController_speakText / cancelSpeech / speakSsml)
- * directly to the authenticated Android TTS host (NvdaAndroidSpeech) over 127.0.0.1.
- */
 #define WS_SOURCE "nvda_controller"
 #include "winlator_speech_common.h"
 #include <ctype.h>
@@ -397,7 +392,7 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
                         first_segment = FALSE;
                         seg_len = 0;
                     }
-                    /* NVDA calls mark callbacks only in synchronous SSML mode. */
+
                     if(wait)shim_invoke_mark_callback(mark_name, gen);
                 }
             } else if (!is_closing && name_len == 5 && _wcsnicmp(ssml + name_start, L"break", 5) == 0) {
@@ -460,7 +455,6 @@ unsigned long __stdcall nvdaController_setOnSsmlMarkReachedCallback(onSsmlMarkRe
     return 0UL;
 }
 
-/* NVDA Controller Client v3 uses RPC boolean* (one byte) and a status code. */
 unsigned long __stdcall nvdaController_isSpeaking(unsigned char *speaking) {
     if(!speaking)return ERROR_INVALID_PARAMETER;
     *speaking=0;

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Win32 system dialog reader, classifier, speech formatter, and multi-page wizard tracker.
 
 Implements sections 2.4 and 2.5:
@@ -29,10 +28,6 @@ from win32_labels import (
     resolve_control_label,
 )
 
-
-# ---------------------------------------------------------------------------
-# Win32 Constants
-# ---------------------------------------------------------------------------
 
 BS_DEFSPLITBUTTON = 0x000D
 BS_DEFCOMMANDLINK = 0x000F
@@ -179,10 +174,6 @@ _PROGRESS_CLASSES = frozenset({"msctls_progress32", "tprogressbar"})
 _LINK_CLASSES = frozenset({"syslink"})
 
 
-# ---------------------------------------------------------------------------
-# Data Models
-# ---------------------------------------------------------------------------
-
 @dataclass
 class DialogSnapshot:
     """Bounded, privacy-safe snapshot of a Win32 system dialog."""
@@ -221,10 +212,6 @@ class WizardPageUpdate:
     speech: str = ""
 
 
-# ---------------------------------------------------------------------------
-# Low-level Helpers
-# ---------------------------------------------------------------------------
-
 def _get_user32(user32: Any = None) -> Any:
     if user32 is not None:
         return user32
@@ -244,7 +231,6 @@ def _clean_button_text(text: Any) -> str:
     raw = _clean_text(text)
     if not raw:
         return ""
-    # Convert Win32 mnemonic prefix &X -> X while keeping && as &
     out = []
     i = 0
     while i < len(raw):
@@ -399,10 +385,6 @@ def _enum_child_hwnds(user32: Any, root_hwnd: int, max_scan: int = 256) -> List[
     return children
 
 
-# ---------------------------------------------------------------------------
-# Dialog Classification (2.4)
-# ---------------------------------------------------------------------------
-
 def classify_dialog(
     hwnd: int,
     class_name: str,
@@ -447,7 +429,6 @@ def classify_dialog(
     has_syslink = any(c in _LINK_CLASSES for c in classes) or any(r == "syslink" for r in roles)
     has_checkbox = any(r == "checkbox" for r in roles)
 
-    # 1. Installer (Inno Setup / MSI / NSIS / InstallShield / Wizard)
     if cls_low in ("twizardform", "tinnosetupldrwindow", "msidialogcloseclass", "msidialognocloseclass"):
         return "installer"
     if any(kw in title_low for kw in _INSTALLER_TITLE_KEYWORDS) and (
@@ -462,13 +443,11 @@ def classify_dialog(
     ):
         return "installer"
 
-    # 2. PropertySheet
     if has_tab:
         return "property_sheet"
     if 12321 in ctrl_ids or any(bt in ("apply", "áp dụng") for bt in button_texts):
         return "property_sheet"
 
-    # 3. Open / Save File Dialog
     has_file_labels = any(
         any(kw in txt for kw in _OPEN_SAVE_LABEL_KEYWORDS)
         for txt in all_texts
@@ -481,7 +460,6 @@ def classify_dialog(
     ):
         return "open_save"
 
-    # 4. Confirm / Error Dialog vs MessageBox
     has_confirm_error_signal = (
         any(kw in title_low for kw in _CONFIRM_ERROR_KEYWORDS)
         or any(bt in _CONFIRM_ACTION_BUTTONS for bt in button_texts)
@@ -505,10 +483,6 @@ def classify_dialog(
 
     return "generic_dialog"
 
-
-# ---------------------------------------------------------------------------
-# Dialog Snapshot Reader & Formatter (2.4)
-# ---------------------------------------------------------------------------
 
 def _read_progressbar(user32: Any, hwnd: int, timeout_ms: int) -> Optional[Dict[str, Any]]:
     pos = _send_scalar_message(user32, hwnd, PBM_GETPOS, 0, 0, timeout_ms=timeout_ms)
@@ -572,7 +546,6 @@ def read_dialog_snapshot(
     default_ctrl_id = 0
     limited = False
 
-    # Check DM_GETDEFID on dialog hwnd
     def_res = _send_scalar_message(u32, hwnd, DM_GETDEFID, 0, 0, timeout_ms=timeout_ms)
     if def_res is not None and ((def_res >> 16) & 0xFFFF) == DC_HASDEFID:
         default_ctrl_id = def_res & 0xFFFF
@@ -601,7 +574,6 @@ def read_dialog_snapshot(
         is_combo = c_cls_low in _COMBO_CLASSES
 
         if is_edit:
-            # NEVER read Edit or ES_PASSWORD text/value!
             role = "password" if (c_style & ES_PASSWORD) else "edit"
             label, _ = resolve_control_label(child, user32=u32)
             states = extract_control_states(child, role, user32=u32)
@@ -793,10 +765,6 @@ def format_dialog_speech(snapshot: DialogSnapshot) -> str:
     return ". ".join(p.rstrip(". ") for p in parts if p).strip() + ("." if parts else "")
 
 
-# ---------------------------------------------------------------------------
-# Multi-Page Installer / Wizard Tracker (2.5)
-# ---------------------------------------------------------------------------
-
 def _compute_page_signature(snapshot: DialogSnapshot) -> str:
     """Compute a stable page content hash excluding focus-only changes."""
     payload_parts: List[str] = [
@@ -864,7 +832,6 @@ class WizardPageTracker:
 
         prev_sig, prev_snap = prev_entry
         if sig == prev_sig:
-            # Same page (e.g. only focus moved between controls) -> do NOT re-read page
             return WizardPageUpdate(
                 hwnd=hwnd,
                 is_first_page=False,

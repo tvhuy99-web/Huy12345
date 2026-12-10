@@ -18,7 +18,6 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Compact Android settings, accessible with TalkBack before entering the environment. */
 public final class NvdaGestureSettingsDialog {
     private final Context context;
     private final Container container;

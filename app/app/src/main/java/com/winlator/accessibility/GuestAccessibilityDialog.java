@@ -23,7 +23,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** Accessible Android projection of REAL controls read from the running Wine guest. */
 public final class GuestAccessibilityDialog implements GuestBridge.Listener, AutoCloseable {
     private final XServerDisplayActivity activity;
     private final GuestBridge bridge;
@@ -209,7 +208,7 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
     }
     private void edit(GuestSnapshot.Node node) {
         if (!canEdit(node)) return;
-        // Capture this revision now; submitting after the guest changes must be rejected.
+
         long revision = snapshot.revision;
         EditText input = new EditText(activity); input.setSingleLine(false);
         input.setHint(node.name.isEmpty() ? activity.getString(R.string.guest_role_edit) : node.name);

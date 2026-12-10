@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """Safe accessibility query executor, TTL cache, and canonical Win32 control model.
 
 Provides:
@@ -83,7 +82,7 @@ class Win32ControlInfo:
         if isinstance(self.position, dict):
             return dict(self.position)
         if isinstance(self.position, (tuple, list)):
-            return tuple(self.position)  # type: ignore[return-value]
+            return tuple(self.position)
         return self.position
 
     def _normalized_position(self) -> Optional[Dict[str, int]]:
@@ -527,8 +526,6 @@ class SafeQueryExecutor:
 
     def _ensure_worker_locked(self) -> Optional[_WorkerHandle]:
         if self._active_worker is None or self._active_worker.retired or not self._active_worker.thread.is_alive():
-            # Python cannot safely terminate a thread inside a blocked COM call.
-            # Count quarantined workers until their cleanup actually finishes.
             if len(self._retired_workers) >= self.max_workers:
                 return None
             worker = _WorkerHandle(

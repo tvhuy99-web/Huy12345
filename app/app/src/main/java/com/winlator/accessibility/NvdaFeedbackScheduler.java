@@ -2,7 +2,6 @@ package com.winlator.accessibility;
 
 import android.os.Handler;
 
-/** Observe the latest delivered key without replaying keys or building a speech backlog. */
 public final class NvdaFeedbackScheduler {
     public interface Reader {void read(String triggerId,Runnable completed);}
     private final Handler handler;private final Reader reader;
@@ -32,7 +31,7 @@ public final class NvdaFeedbackScheduler {
         inFlight=null;
         if(latest!=null)handler.post(start);
     }
-    /** Drop only unsent observations. The outstanding read releases its slot on completion. */
+
     public void discardPending() {
         latest=null;handler.removeCallbacks(start);
     }

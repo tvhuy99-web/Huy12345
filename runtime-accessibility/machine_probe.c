@@ -1,4 +1,3 @@
-/* Read-only Windows compatibility probe. No game access or identifier changes. */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

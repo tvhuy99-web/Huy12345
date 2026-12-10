@@ -1,6 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Foreground-only same-bitness accessibility receiver; no global hook.
- */
 #include "winlator_native_hooks.h"
 #include "hook_exclusions.h"
 #include <stdio.h>

@@ -148,7 +148,6 @@ class _FakeUser32:
 
         encoded = (self.text_to_write + "\x00").encode("utf-16-le")
         if msg == xproc.LVM_GETITEMTEXTW:
-            # Read pszText pointer from LVITEMW_64 or LVITEMW_32 depending on host
             cls = xproc.LVITEMW_64 if xproc.detect_current_arch() == "x64" else xproc.LVITEMW_32
             base, off = self.k32._locate(lparam)
             item = cls.from_buffer_copy(bytes(self.k32.memory[base][off : off + ctypes.sizeof(cls)]))
@@ -537,7 +536,6 @@ class TestCrossProcessReader(unittest.TestCase):
             target_arch_fn=lambda pid: cur_arch,
         )
 
-        # 3 consecutive timeouts should trip the breaker
         for _ in range(3):
             with self.assertRaises(TimeoutError):
                 reader.read_listview_item_text(0x300, item=0)
@@ -550,7 +548,6 @@ class TestCrossProcessReader(unittest.TestCase):
         self.assertEqual(stats["tripped_pids"], [4242])
         self.assertIn(4242, xproc.RemoteMemoryGuard.stats()["tripped_pids"])
 
-        # 4th call during cooldown must fail fast without allocating or sending
         now[0] = 102.0
         with self.assertRaises(TimeoutError) as ctx:
             reader.read_listview_item_text(0x300, item=0)
@@ -559,7 +556,6 @@ class TestCrossProcessReader(unittest.TestCase):
         self.assertEqual(len(u32.send_calls), 3)
         self.assertEqual(reader.stats()["leaked_count"], 3)
 
-        # Different pid remains unaffected
         u32_other = _FakeUser32(k32, pid=5555, timeout=False)
         u32_other.text_to_write = "Other PID"
         reader._api = xproc.Win32API(kernel32=k32, user32=u32_other)
@@ -579,7 +575,6 @@ class TestCrossProcessReader(unittest.TestCase):
             target_arch_fn=lambda pid: cur_arch,
         )
 
-        # 2 timeouts -> success resets consecutive counter
         for _ in range(2):
             with self.assertRaises(TimeoutError):
                 reader.read_listview_item_text(0x300, item=0)
@@ -589,14 +584,12 @@ class TestCrossProcessReader(unittest.TestCase):
         self.assertEqual(reader.stats()["by_pid"][4242]["consecutive_timeouts"], 0)
         self.assertEqual(reader.stats()["tripped_pids"], [])
 
-        # Now 3 timeouts trip the breaker
         u32.timeout = True
         for _ in range(3):
             with self.assertRaises(TimeoutError):
                 reader.read_listview_item_text(0x300, item=0)
         self.assertEqual(reader.stats()["tripped_pids"], [4242])
 
-        # Advance past cooldown -> target responds -> circuit closes
         now[0] = 15.1
         u32.timeout = False
         u32.text_to_write = "Healthy Again"

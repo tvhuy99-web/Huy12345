@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/nvda_focus_speech.py."""
 from __future__ import annotations
 
@@ -30,27 +29,22 @@ class FocusSyncCoordinatorTests(unittest.TestCase):
             clock=clk,
         )
 
-        # Initial natural gainFocus
         self.assertTrue(coord.record_gain_focus(0x100, 0x101, pid=42))
         self.assertEqual(coord.foreground_hwnd, 0x100)
         self.assertEqual(coord.focus_hwnd, 0x101)
         self.assertEqual(coord.pid, 42)
         self.assertEqual(coord.last_gain_focus_at, 10.0)
 
-        # Win32 focus moves to 0x102, but only 50ms has passed -> wait for natural gainFocus
         clk.advance(0.05)
         coord.observe_win32_state(0x100, 0x102, pid=42)
         self.assertFalse(coord.needs_sync(current_foreground_hwnd=0x100))
 
-        # At 140ms total since natural gainFocus / 90ms since mismatch -> still False
         clk.advance(0.09)
         self.assertFalse(coord.needs_sync(current_foreground_hwnd=0x100))
 
-        # At 220ms total (>= 150ms since both gainFocus and mismatch), target still foreground -> True
         clk.advance(0.08)
         self.assertTrue(coord.needs_sync(current_foreground_hwnd=0x100))
 
-        # If foreground moved away to 0x200 -> False
         self.assertFalse(coord.needs_sync(current_foreground_hwnd=0x200))
 
     def test_natural_gain_focus_cancels_pending_sync(self) -> None:
@@ -60,7 +54,6 @@ class FocusSyncCoordinatorTests(unittest.TestCase):
         coord.observe_win32_state(0x100, 0x105, pid=11)
         self.assertFalse(coord.needs_sync(current_foreground_hwnd=0x100))
 
-        # Natural gainFocus arrives at 80ms -> sync is no longer needed even after 200ms
         clk.advance(0.08)
         self.assertTrue(coord.record_gain_focus(0x100, 0x105, pid=11))
         clk.advance(0.20)
@@ -76,15 +69,12 @@ class FocusSyncCoordinatorTests(unittest.TestCase):
         )
 
         self.assertTrue(coord.record_gain_focus(0x100, 0x101, pid=55))
-        # Duplicate within 100ms -> rejected
         clk.advance(0.04)
         self.assertFalse(coord.record_gain_focus(0x100, 0x101, pid=55))
 
-        # After 100ms -> accepted again
         clk.advance(0.08)
         self.assertTrue(coord.record_gain_focus(0x100, 0x101, pid=55))
 
-        # Proactive sync loop protection
         clk.advance(0.20)
         coord.observe_win32_state(0x100, 0x109, pid=55)
         self.assertFalse(coord.needs_sync(current_foreground_hwnd=0x100))
@@ -92,7 +82,6 @@ class FocusSyncCoordinatorTests(unittest.TestCase):
         self.assertTrue(coord.needs_sync(current_foreground_hwnd=0x100))
 
         coord.record_proactive_sync(0x100, 0x109, pid=55)
-        # Immediately after proactive sync -> must not loop
         self.assertFalse(coord.needs_sync(current_foreground_hwnd=0x100))
 
 
@@ -104,7 +93,6 @@ class SpeechCoordinatorTests(unittest.TestCase):
         sc.record_natural_speech("Nút Đồng ý, khả dụng", focus_hwnd=0x501, owner_pid=77)
         clk.advance(0.1)
 
-        # Redundant supplement already covered by natural speech
         self.assertFalse(
             sc.should_speak_supplement(
                 "Nút Đồng ý",
@@ -114,7 +102,6 @@ class SpeechCoordinatorTests(unittest.TestCase):
             )
         )
 
-        # Un-updated data must not be spoken
         self.assertFalse(
             sc.should_speak_supplement(
                 "Nội dung mới",
@@ -131,10 +118,8 @@ class SpeechCoordinatorTests(unittest.TestCase):
 
         sc.record_natural_speech("Cửa sổ A", focus_hwnd=0x601, owner_pid=10)
         clk.advance(0.2)
-        # User switched to Window B
         sc.record_natural_speech("Cửa sổ B", focus_hwnd=0x602, owner_pid=20)
 
-        # Late supplement from Window A (hwnd=0x601) must be dropped
         self.assertFalse(
             sc.should_speak_supplement(
                 "Mục trong cửa sổ A",
@@ -144,7 +129,6 @@ class SpeechCoordinatorTests(unittest.TestCase):
             )
         )
 
-        # Late supplement from previous PID even if hwnd wasn't checked
         self.assertFalse(
             sc.should_speak_supplement(
                 "Thông báo cũ",
@@ -158,11 +142,9 @@ class SpeechCoordinatorTests(unittest.TestCase):
         clk = _FakeClock(70.0)
         sc = fs.SpeechCoordinator(clock=clk)
 
-        # SysListView32 stays on hwnd=0x701 while user navigates items
         sc.record_natural_speech("Danh sách tệp", focus_hwnd=0x701, owner_pid=33)
         clk.advance(0.05)
 
-        # Item 1 -> new content on same hwnd -> speak!
         self.assertTrue(
             sc.should_speak_supplement(
                 "report.pdf, 1 của 5",
@@ -172,7 +154,6 @@ class SpeechCoordinatorTests(unittest.TestCase):
             )
         )
 
-        # Poll repeats Item 1 (unchanged) -> suppress!
         clk.advance(0.05)
         self.assertFalse(
             sc.should_speak_supplement(
@@ -183,7 +164,6 @@ class SpeechCoordinatorTests(unittest.TestCase):
             )
         )
 
-        # User presses Down arrow -> Item 2 on SAME hwnd -> speak!
         clk.advance(0.05)
         self.assertTrue(
             sc.should_speak_supplement(
@@ -194,7 +174,6 @@ class SpeechCoordinatorTests(unittest.TestCase):
             )
         )
 
-        # Slow-updating game text on same hwnd after 900ms -> speak!
         clk.advance(0.90)
         self.assertTrue(
             sc.should_speak_supplement(

@@ -32,7 +32,6 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
         assert reply['effect']=='external',reply
         if target is not None:
             subprocess.run(['xdotool','windowfocus','--sync',target],env=env,stdout=output,stderr=output,timeout=5,check=True)
-        # Equivalent X key events to the Android X server route. No Win32 SendInput.
         names={'control':'ctrl','windows':'super','up':'Up','down':'Down','left':'Left','right':'Right','tab':'Tab','enter':'Return','escape':'Escape','home':'Home','end':'End'}
         keys='+'.join(names.get(part,part.upper() if part.startswith('f') and part[1:].isdigit() else part) for part in value.split('+'))
         subprocess.run(['xdotool','key','--clearmodifiers',keys],env=env,stdout=output,stderr=output,timeout=5,check=True)
@@ -63,8 +62,6 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
             subprocess.run(['xdotool','type','--clearmodifiers','--delay','40','Custom shortcut 123'],env=env,stdout=output,stderr=output,timeout=8,check=True)
             wait(lambda:snapshot()['text']=='Custom shortcut 123')
             physical('control+a')
-            # Bare Win32 Edit does not supply an application Ctrl+A handler. Select
-            # using its native Shift+Home behavior before asserting Ctrl+C contents.
             physical('shift+home');physical('control+c')
             wait(lambda:snapshot()['lastKey']==67 and snapshot()['controlSeen']==1)
             request=dict(id=str(uuid.uuid4()),operation='clipboard');temporary=config/'winlator-test-inspect.tmp'
@@ -128,8 +125,6 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
         assert observed.get('nativeFocusText')=='SECOND_LINE',observed
         def fresh_editor_journal():
             rows=json.loads((config/'winlator-diagnostics.json').read_text())['events']
-            # The asynchronous journal must contain the completed observation,
-            # not just an earlier snapshot, before asserting absent stale speech.
             if any(row['kind'] in ('feedback.observed','feedback.suppressed','feedback.passthrough','feedback.unavailable')
                    and 'trigger='+editor_key['id'] in row['details'] for row in rows):
                 return rows
@@ -162,8 +157,6 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
 
         owner=wait(lambda:visible_windows(owner_title))[-1]
         physical('escape', target=focus_confirmation())
-        # Require the real modal to disappear and the original document to
-        # survive. Xvfb has no window manager to restore owner focus reliably.
         def cancelled():
             assert fixture.poll() is None, ('Fixture exited during Cancel', fixture.returncode, snapshot())
             state=snapshot()
@@ -193,10 +186,8 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
         windows=subprocess.check_output(['xdotool','search','--onlyvisible','--name','^ÓïÒô¿âÅäÖÃ$'],env=env,text=True).splitlines()
         assert windows,'No X window for the custom root-focus fixture'
         subprocess.run(['xdotool','windowfocus','--sync',windows[-1]],env=env,stdout=output,stderr=output,timeout=5,check=True)
-        # Each fixture starts with no held synthetic keys from the preceding Alt+F4 test.
         for modifier in ('Control_L','Control_R','Alt_L','Alt_R','Shift_L','Shift_R','Super_L','Super_R'):
             subprocess.run(['xdotool','keyup',modifier],env=env,stdout=output,stderr=output,timeout=5,check=True)
-        # This fixture intentionally ignores Tab, like the root-only-focus symptom in the phone log.
         physical('tab');wait(lambda:snapshot()['lastKey']==9);assert snapshot()['focus']==0,snapshot()
         command('inspect_controls');command('object_activate');wait(lambda:snapshot()['focus']==101)
         physical('down');wait(lambda:snapshot()['selected']==1)
@@ -208,8 +199,6 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
         print('PASS: WTWindow root-only focus ignores Tab but real controls remain reviewable/activatable; known broken Chinese title is recovered',flush=True)
     except AssertionError as error:
         if not editor_only and ('Fixture exited during Cancel' in str(error) or 'Fixture crashed during OK' in str(error)):
-            # Diagnostic comparison only. It never replaces the required
-            # enabled-hook run and never turns an original failure into PASS.
             flag=config/'winlator-disable-native-hooks.flag'
             original=flag.read_bytes() if flag.exists() else None
             try:

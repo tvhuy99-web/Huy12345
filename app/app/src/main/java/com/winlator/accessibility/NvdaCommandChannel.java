@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
-/** Independent key/control mailboxes; one outstanding request per mailbox, session-bound. */
 public final class NvdaCommandChannel {
     private final File config;
     private final Object controlLock=new Object(),keyLock=new Object();
@@ -59,7 +58,7 @@ public final class NvdaCommandChannel {
             .put("created",now/1000.0).put("action",action).put("text",text);
         try(OutputStream out=new FileOutputStream(temporary)) {out.write(command.toString().getBytes(StandardCharsets.UTF_8));}
         if(!temporary.renameTo(target)) {temporary.delete();throw new IOException("Cannot publish NVDA command");}
-        // Read-only feedback can be delayed during a window transition; it never blocks the key mailbox.
+
         boolean acknowledged=false;
         long sent=System.nanoTime(),deadline=sent+("external_feedback".equals(action)?5000000000L:3000000000L);
         long queueToSendMs=(sent-queuedNs)/1000000;

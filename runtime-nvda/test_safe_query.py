@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """Unit tests for winlator_safe_query."""
 
 import json
@@ -59,7 +58,6 @@ class Win32ControlInfoTests(unittest.TestCase):
         self.assertTrue(data["actionable"])
         self.assertEqual(data["source"], "win32")
         self.assertFalse(data["protected"])
-        # Must be JSON serializable
         json.dumps(data)
 
         info_dict_pos = Win32ControlInfo(
@@ -96,7 +94,6 @@ class Win32ControlInfoTests(unittest.TestCase):
         self.assertEqual(d_unredacted["name"], "Password")
         self.assertEqual(d_unredacted["value"], "hunter2")
 
-        # Non-protected control is unchanged by redact()
         public = Win32ControlInfo(name="OK", role="button", value="1", source="wfm", protected=False)
         self.assertEqual(public.redact().name, "OK")
         self.assertEqual(public.redact().value, "1")
@@ -146,7 +143,6 @@ class QueryCacheTests(unittest.TestCase):
         self.assertEqual(cache.get(10, 0, 1, "s1"), "v0")
         valid_hwnds.remove(10)
 
-        # Accessing hwnd 10 invalidates all entries for hwnd 10, leaving hwnd 20 intact
         self.assertIsNone(cache.get(10, 0, 1, "s1"))
         self.assertIsNone(cache.get(10, 1, 1, "s1"))
         self.assertEqual(cache.get(20, 0, 1, "s1"), "v2")
@@ -162,11 +158,9 @@ class QueryCacheTests(unittest.TestCase):
         cache.set(101, 0, 1, "s1", "edit-box")
         self.assertEqual(cache.get(101, 0, 1, "s1"), "edit-box")
 
-        # Focus changes
         focus_state[1] = 102
         self.assertIsNone(cache.get(101, 0, 1, "s1"))
 
-        # Re-populate under new focus, then change foreground
         cache.set(102, 0, 1, "s1", "button-next")
         self.assertEqual(cache.get(102, 0, 1, "s1"), "button-next")
         focus_state[0] = 200
@@ -207,7 +201,6 @@ class SafeQueryExecutorTests(unittest.TestCase):
             self.assertEqual(res.status, QueryStatus.TIMEOUT)
             self.assertIsNone(res.value)
 
-            # Subsequent fast query must succeed on a fresh worker thread
             fast = exe.execute_or_none(lambda x: x * 2, 21)
             self.assertEqual(fast, 42)
             self.assertEqual(exe.stats()["pending"], 0)
@@ -284,19 +277,16 @@ class SafeQueryExecutorTests(unittest.TestCase):
             t0.start()
             self.assertTrue(worker_started.wait(timeout=1.0))
 
-            # Queue 2 waiting tasks (allowed: max_pending=2)
             t1 = threading.Thread(target=run_in_bg, args=(lambda: (queued_started.set(), "q1")[1],))
             t2 = threading.Thread(target=run_in_bg, args=(lambda: "q2",))
             t1.start()
             t2.start()
 
-            # Wait briefly until both tasks are queued
             deadline = time.monotonic() + 1.0
             while exe.stats()["pending"] < 2 and time.monotonic() < deadline:
                 time.sleep(0.005)
             self.assertEqual(exe.stats()["pending"], 2)
 
-            # 3rd waiting task must be rejected immediately as queue_full
             rejected = exe.execute(lambda: "q3", timeout=0.5)
             self.assertEqual(rejected.status, QueryStatus.QUEUE_FULL)
             self.assertIsNone(rejected.value)
@@ -315,13 +305,11 @@ class SafeQueryExecutorTests(unittest.TestCase):
             per_query_timeout=0.4,
             focus_token_provider=lambda: current_token[0],
         ) as exe:
-            # 1. Already-stale token rejected immediately
             old_token = FocusToken(foreground_hwnd=1, focus_hwnd=9, session="s1")
             stale_res = exe.execute(lambda: "never", focus_token=old_token)
             self.assertEqual(stale_res.status, QueryStatus.STALE)
             self.assertIsNone(stale_res.value)
 
-            # 2. Token changes while task is running -> result discarded
             running = threading.Event()
             proceed = threading.Event()
 
@@ -389,7 +377,6 @@ class SafeQueryExecutorTests(unittest.TestCase):
 
             results = exe.survey([1, 2, 3, 4, 5], slow_item)
             self.assertEqual(len(results), 5)
-            # Early items succeed, later items hit budget_exceeded
             self.assertTrue(results[0].ok)
             self.assertEqual(results[-1].status, QueryStatus.BUDGET_EXCEEDED)
             self.assertTrue(results[-1].timed_out)

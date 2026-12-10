@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Winlator Start Menu and Desktop controllers (native detection + real-folder fallback).
 
 Implements:
@@ -26,10 +25,6 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from win32_xproc import Win32API, _decode_utf16_z
 
-
-# ---------------------------------------------------------------------------
-# Win32 Shell Constants & Structures
-# ---------------------------------------------------------------------------
 
 CSIDL_PERSONAL = 0x0005
 CSIDL_STARTMENU = 0x000B
@@ -64,16 +59,12 @@ class SHELLEXECUTEINFOW(ctypes.Structure):
     ]
 
 
-# ---------------------------------------------------------------------------
-# Data Models
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class ShellItem:
     """An item in the Start Menu or Desktop fallback."""
 
     name: str
-    kind: str  # "folder", "shortcut", "file", "drive", "system"
+    kind: str
     path: Optional[str] = None
     action_id: Optional[str] = None
     is_folder: bool = False
@@ -91,10 +82,6 @@ class ShellActionResult:
     speech: str = ""
     context_actions: Tuple[str, ...] = ()
 
-
-# ---------------------------------------------------------------------------
-# 5.1 / 5.5: Real System Folder & Drive Resolution
-# ---------------------------------------------------------------------------
 
 def _resolve_shell32(shell32: Any) -> Any:
     if shell32 is not None:
@@ -225,10 +212,6 @@ def _restore_foreground(user32: Any, previous_hwnd: int) -> None:
     if hasattr(user32, "SetForegroundWindow"):
         user32.SetForegroundWindow(previous_hwnd)
 
-
-# ---------------------------------------------------------------------------
-# 5.2: Native Detection & StartMenuController
-# ---------------------------------------------------------------------------
 
 def detect_native_start_menu(user32: Any = None) -> Optional[int]:
     """Return HWND if Wine has a visible, controllable native Start Menu, else None."""
@@ -411,10 +394,6 @@ class StartMenuController:
         raise ValueError(f"Unsupported StartMenu action: {action!r}")
 
 
-# ---------------------------------------------------------------------------
-# 5.3: Native Detection & DesktopController
-# ---------------------------------------------------------------------------
-
 def detect_native_desktop(user32: Any = None) -> Optional[int]:
     """Return SysListView32 HWND if Wine has a controllable Desktop, else None."""
     u32 = user32 or Win32API().user32
@@ -461,13 +440,11 @@ class DesktopController:
     def _build_root_items(self) -> List[ShellItem]:
         items: List[ShellItem] = []
 
-        # Logical drives (Computer)
         for drv in get_logical_drives(kernel32=self._kernel32):
             items.append(
                 ShellItem(name=f"Ổ đĩa {drv}", kind="drive", path=drv, is_folder=True)
             )
 
-        # Downloads folder from USERPROFILE
         environ = self._env if self._env is not None else os.environ
         userprofile = environ.get("USERPROFILE", "").strip()
         if userprofile:
@@ -477,7 +454,6 @@ class DesktopController:
                     ShellItem(name="Downloads", kind="folder", path=dl_path, is_folder=True)
                 )
 
-        # User & Common Desktop folders
         seen_dirs: set[str] = set()
         for csidl in (CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY):
             desk = resolve_csidl_folder(csidl, shell32=self._shell32, env=self._env)

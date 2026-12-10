@@ -9,7 +9,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Untrusted guest data is bounded and validated before it reaches Android views. */
 public final class GuestSnapshot {
     public static final int MAX_NODES = 256;
     public static final int MAX_TEXT = 2047;

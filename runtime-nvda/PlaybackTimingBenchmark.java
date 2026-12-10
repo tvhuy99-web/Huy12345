@@ -4,8 +4,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Measures production coordinator CPU-side callback and cancellation processing.
- * No Android engine, audio output, or fabricated acoustic latency. */
 public final class PlaybackTimingBenchmark {
     private static String id;
     private static int stops;

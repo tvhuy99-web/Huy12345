@@ -1,14 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Scoped IAT/export hook for UIA Notification events (x86/x64, C11).
- * Intercepts UiaRaiseNotificationEvent and forwards displayString via ws_speak_w()
- * to Winlator's shared speech orchestrator ONLY when:
- *   1. Kill switch C:\winlator-nvda\config\winlator-disable-uia-hook.flag is absent.
- *   2. Native Wine UIA either returned E_NOTIMPL/error or no UIA client is listening
- *      (preventing duplicate speech when a real UIA client already handles it).
- *
- * Uses safe IAT + GetProcAddress hooking only (no inline code patching),
- * compatible with Box64 ARM64 Dynarec and WoW64.
- */
 #define WS_SOURCE "uia_notification"
 #include "winlator_speech_common.h"
 #include <oleauto.h>
