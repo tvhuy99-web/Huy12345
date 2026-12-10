@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Core targeted native accessibility hook manager and lock-guarded event ring.
- * Never performs blocking TTS or socket I/O inside hook callbacks.
- */
 #include "winlator_native_hooks.h"
 #include "hook_exclusions.h"
 
@@ -88,7 +84,6 @@ void winlator_hooks_copy_utf16_safe(wchar_t *dst, size_t dst_cap, const wchar_t 
         n++;
     }
 
-    /* Do not split a UTF-16 surrogate pair at the truncation boundary. */
     if (n > 0 && dst[n - 1] >= 0xD800 && dst[n - 1] <= 0xDBFF) {
         n--;
     }
@@ -141,11 +136,6 @@ void winlator_hooks_push_event(const WinlatorHookEvent *evt) {
     LeaveCriticalSection(&g_ring_lock);
 }
 
-/* Menu messages are delivered synchronously. Never query Edit/Scintilla
- * from a sent-message hook: Wine may still own a marshalling buffer during
- * focus changes, modal dialog teardown, or nested control notifications.
- * Sample text from the GUI thread only after a queued message is removed.
- */
 static LRESULT CALLBACK callwnd_proc(int code, WPARAM wParam, LPARAM lParam) {
     if (code >= 0 && lParam != 0) {
         const CWPSTRUCT *cwp = (const CWPSTRUCT *)lParam;
@@ -171,9 +161,7 @@ static LRESULT CALLBACK getmsg_proc(int code, WPARAM wParam, LPARAM lParam) {
             if(changed)winlator_native_hooks_notify_focus_change(focus);
             if(focus && GetWindowThreadProcessId(focus,NULL)==GetCurrentThreadId() &&
                hook_is_foreground_thread_safe(focus) && winlator_hooks_can_process()) {
-                /* On key/mouse release the preceding input has already been
-                 * dispatched. Focus transition sampling also happens here,
-                 * never inside WM_SETFOCUS/WM_KILLFOCUS processing. */
+
                 UINT trigger=changed?WM_SETFOCUS:msg->message;
                 native_edit_handle_message(focus,trigger,msg->wParam,msg->lParam);
                 native_scintilla_handle_message(focus,trigger,msg->wParam,msg->lParam);
@@ -276,8 +264,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
         g_tls_guard = TlsAlloc();
         ensure_init();
     } else if (reason == DLL_PROCESS_DETACH) {
-        /* Host owns hook handles and uninstalls explicitly. Loader-lock
-         * teardown in an injected process must not call USER32 or wait. */
+
         if (reserved) return TRUE;
         if (g_tls_guard != TLS_OUT_OF_INDEXES) {
             TlsFree(g_tls_guard);

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unified Win32 Common Controls & Delphi/VCL control classifier, reader, and speech formatter.
 
 Supports:
@@ -38,18 +37,12 @@ from win32_xproc import (
 from winlator_safe_query import MASKED_VALUE, Win32ControlInfo
 
 
-# ---------------------------------------------------------------------------
-# Win32 Window Styles & Control Messages
-# ---------------------------------------------------------------------------
-
 GWL_STYLE = -16
 WS_DISABLED = 0x08000000
 
-# Generic Window Messages
 WM_GETTEXT = 0x000D
 WM_GETTEXTLENGTH = 0x000E
 
-# Button Styles & Messages
 BS_TYPEMASK = 0x000F
 BS_PUSHBUTTON = 0x0000
 BS_DEFPUSHBUTTON = 0x0001
@@ -71,12 +64,10 @@ BST_UNCHECKED = 0x0000
 BST_CHECKED = 0x0001
 BST_INDETERMINATE = 0x0002
 
-# Edit / RichEdit Styles
 ES_MULTILINE = 0x0004
 ES_PASSWORD = 0x0020
 ES_READONLY = 0x0800
 
-# ListBox Messages
 LB_GETCURSEL = 0x0188
 LB_GETTEXT = 0x0189
 LB_GETTEXTLEN = 0x018A
@@ -85,44 +76,35 @@ LB_GETCARETINDEX = 0x019F
 LBS_MULTIPLESEL = 0x0008
 LBS_EXTENDEDSEL = 0x0800
 
-# ComboBox Messages
 CB_GETCOUNT = 0x0146
 CB_GETCURSEL = 0x0147
 CB_GETLBTEXT = 0x0148
 CB_GETLBTEXTLEN = 0x0149
 CB_GETDROPPEDSTATE = 0x0157
 
-# TabControl Messages
 TCM_GETITEMCOUNT = 0x1304
 TCM_GETCURSEL = 0x130B
 
-# Toolbar Messages
 TB_BUTTONCOUNT = 0x0418
 TB_GETHOTITEM = 0x0447
 
-# StatusBar Messages
 SB_GETPARTS = 0x0406
 SB_GETTEXTLENGTHW = 0x040C
 SB_GETTEXTW = 0x040D
 
-# ProgressBar Styles & Messages
 PBS_MARQUEE = 0x0008
 PBM_GETRANGE = 0x0407
 PBM_GETPOS = 0x0408
 
-# TrackBar Messages
 TBM_GETPOS = 0x0400
 TBM_GETRANGEMIN = 0x0401
 TBM_GETRANGEMAX = 0x0402
 
-# UpDown Messages
 UDM_GETRANGE = 0x0466
 UDM_GETPOS32 = 0x0472
 
-# Header Messages
 HDM_GETITEMCOUNT = 0x1200
 
-# ScrollBar Styles & Messages
 SBS_VERT = 0x0001
 SBM_GETPOS = 0x00E1
 SBM_GETSCROLLINFO = 0x00EA
@@ -130,7 +112,6 @@ SIF_RANGE = 0x0001
 SIF_PAGE = 0x0002
 SIF_POS = 0x0004
 
-# DateTimePick Styles & Messages
 DTS_SHOWNONE = 0x0002
 DTS_TIMEFORMAT = 0x0009
 DTM_GETSYSTEMTIME = 0x1001
@@ -141,10 +122,6 @@ DEFAULT_MAX_CHARS = 512
 MAX_STATUSBAR_PARTS = 16
 MAX_HEADER_COLUMNS = 16
 
-
-# ---------------------------------------------------------------------------
-# Win32 Structures
-# ---------------------------------------------------------------------------
 
 class SCROLLINFO(ctypes.Structure):
     _fields_ = [
@@ -170,10 +147,6 @@ class SYSTEMTIME(ctypes.Structure):
         ("wMilliseconds", ctypes.c_uint16),
     ]
 
-
-# ---------------------------------------------------------------------------
-# Control Family Classification & Message Whitelist
-# ---------------------------------------------------------------------------
 
 _VCL_CLASS_TO_FAMILY: Dict[str, str] = {
     "tbutton": "button",
@@ -283,10 +256,6 @@ def classify_control_family(class_name: Optional[str], style: int = 0) -> str:
 
     return "unknown"
 
-
-# ---------------------------------------------------------------------------
-# Safe Win32 Message & Verification Helpers
-# ---------------------------------------------------------------------------
 
 def _to_signed_int32(value: int) -> int:
     return ctypes.c_int32(int(value) & 0xFFFFFFFF).value
@@ -454,10 +423,6 @@ def _read_datetime_systemtime(
         st = SYSTEMTIME.from_buffer_copy(guard.read(size, offset=0))
         return GDT_VALID, st
 
-
-# ---------------------------------------------------------------------------
-# Family Readers
-# ---------------------------------------------------------------------------
 
 def _read_tabcontrol(
     api: Win32API,
@@ -878,7 +843,6 @@ def _read_edit_family(
     if style & ES_MULTILINE:
         states.append("multiline")
 
-    # Absolute password protection: NEVER send WM_GETTEXT / EM_GETLINE when ES_PASSWORD is set.
     if style & ES_PASSWORD:
         states.extend(["password", "protected"])
         return Win32ControlInfo(
@@ -1027,10 +991,6 @@ def _read_statictext(
         source="win32",
     )
 
-
-# ---------------------------------------------------------------------------
-# Public Entry Point & Vietnamese Speech Formatter
-# ---------------------------------------------------------------------------
 
 def read_common_control(
     hwnd: int,

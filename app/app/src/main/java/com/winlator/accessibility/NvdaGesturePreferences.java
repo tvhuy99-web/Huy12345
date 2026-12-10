@@ -2,7 +2,6 @@ package com.winlator.accessibility;
 
 import android.content.SharedPreferences;
 
-/** Application-wide swipe tuning, separate from each container's gesture bindings. */
 final class NvdaGesturePreferences {
     static final String DISTANCE="nvda_swipe_distance_level";
     static final String DURATION="nvda_swipe_duration_level";
@@ -22,7 +21,7 @@ final class NvdaGesturePreferences {
 
     static int clamp(int level) {return Math.max(0,Math.min(2,level));}
     static NvdaGesturePreferences defaults() {
-        // Preserve the phase-one thresholds for existing installations.
+
         return new NvdaGesturePreferences(DEFAULT_DISTANCE,DEFAULT_DURATION,DEFAULT_ANGLE);
     }
     private static int readLevel(SharedPreferences prefs,String key,int fallback) {

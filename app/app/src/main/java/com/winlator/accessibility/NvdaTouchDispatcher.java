@@ -4,7 +4,6 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import java.util.function.Consumer;
 
-/** Owns a touchscreen sequence before DrawerLayout or a child view can split/cancel it. */
 public final class NvdaTouchDispatcher {
     private final NvdaGestureRecognizer recognizer;
     private final Consumer<Boolean> intercept;
@@ -22,8 +21,7 @@ public final class NvdaTouchDispatcher {
         if(NvdaDiagnosticLog.isEnabled()&&(capturing||available)) {
             String epoch=NvdaDiagnosticLog.currentEpoch();
             if(!epoch.equals(diagnosticEpoch)){diagnosticEpoch=epoch;lastLoggedMove=0;}
-            // Preserve every pointer transition and cancellation. Summarized
-            // MOVE counts remain in gesture.sequence; cap raw MOVE to 10 Hz.
+
             if(action==MotionEvent.ACTION_DOWN)lastLoggedMove=0;
             if(action!=MotionEvent.ACTION_MOVE||lastLoggedMove==0||event.getEventTime()-lastLoggedMove>=100) {
                 if(action==MotionEvent.ACTION_MOVE)lastLoggedMove=event.getEventTime();
@@ -36,8 +34,7 @@ public final class NvdaTouchDispatcher {
             if(NvdaDiagnosticLog.isEnabled()){maximumFingers=event.getPointerCount();firstLockFingers=lockCalls=0;}
         }
         if(!capturing) {
-            // A stray added pointer after CANCEL means the contact count was
-            // not final. Discard a pending recovered tap rather than guess.
+
             if(action==MotionEvent.ACTION_POINTER_DOWN&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))recognizer.cancel();
             return false;
         }
@@ -48,7 +45,7 @@ public final class NvdaTouchDispatcher {
             intercept.accept(true);
         }
         boolean finished=action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL;
-        // Match the game's ordering: lock at the second finger, unlock before processing UP/CANCEL.
+
         if(finished) {
             if(NvdaDiagnosticLog.isEnabled()&&maximumFingers>=3)lastMultiInterception="khóa từ "+firstLockFingers+" ngón; lượt khóa="+lockCalls
                 +"; cuối="+(action==MotionEvent.ACTION_CANCEL?"CANCEL":"UP");

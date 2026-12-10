@@ -3,7 +3,6 @@ package com.winlator.accessibility;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** Shared, session-local history. The limit includes timestamps and exported metadata. */
 public final class NvdaDiagnosticLog {
     public static final int MAX_CHARACTERS=2000000;
     private static final NvdaDiagnosticLog INSTANCE=new NvdaDiagnosticLog();
@@ -47,7 +46,7 @@ public final class NvdaDiagnosticLog {
         trackTiming(kind,value);
     }
     private void trackTiming(String kind,String value) {
-        // Natural speech need not belong to the most recent command.
+
         if ("tts.queue".equals(kind) && value.startsWith("id=")) {
             String id=value.substring(3).split(";",2)[0];
             speechQueued.put(id,System.nanoTime());
@@ -77,7 +76,7 @@ public final class NvdaDiagnosticLog {
         if(text==null)return "null";
         try {
             NvdaShortcut value=NvdaShortcut.parse(text);
-            // Individual typed characters can otherwise reconstruct a password in the log.
+
             if((value.modifiers.isEmpty()||value.modifiers.equals(Collections.singletonList("shift")))&&value.key.matches("[a-z0-9]|space|minus|equal|comma|period|slash|backslash|semicolon|apostrophe|bracketleft|bracketright"))return "[phím nhập liệu đã che]";
             return value.canonical();
         }catch(Exception e) {return "[tổ hợp không hợp lệ]";}
@@ -85,7 +84,7 @@ public final class NvdaDiagnosticLog {
     public static void error(String category,Throwable error) {
         if(!isEnabled())return;
         StringBuilder details=new StringBuilder(error.getClass().getSimpleName());
-        // Messages/arguments may contain typed text or paths; locations identify the failure safely.
+
         int count=0;
         for(StackTraceElement frame:error.getStackTrace()) {
             if(!frame.getClassName().startsWith("com.winlator."))continue;

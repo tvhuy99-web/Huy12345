@@ -107,7 +107,6 @@ def run():
                 result = command('window\t' + original_window); assert result['result'] == 1, result
                 until(lambda s: s['window'] == original_window)
                 print('PASS: enumerating and switching between actual Windows windows', flush=True)
-                # A raw frame close must make the helper exit; no persistent guest service.
                 data = b'quit'; connection.sendall(struct.pack('!I',len(data))+data)
                 process.wait(timeout=15); assert process.returncode == 0
                 print('Wine integration tests passed', flush=True)

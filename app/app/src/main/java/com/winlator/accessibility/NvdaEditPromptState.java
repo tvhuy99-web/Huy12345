@@ -2,7 +2,6 @@ package com.winlator.accessibility;
 
 import java.util.Objects;
 
-/** Main-thread state for the explicit TalkBack handoff. No Android dependencies. */
 final class NvdaEditPromptState {
     static final class Target {
         final long root, hwnd, pid;
@@ -32,7 +31,7 @@ final class NvdaEditPromptState {
     boolean matches(Target expected) {return expected!=null&&expected.equals(target);}
     Action next(boolean allowed, boolean windowReady, boolean gesturesAvailable) {
         if(target==null||!allowed||!windowReady||completed||sending)return Action.NONE;
-        // With TalkBack already on (or gestures disabled), retain the accessible manual path.
+
         if(exploration||!gesturesAvailable||target.password)manual=true;
         if(!manual)return choiceShown?Action.NONE:Action.CHOOSE;
         if(!exploration)return announced?Action.NONE:Action.ANNOUNCE;

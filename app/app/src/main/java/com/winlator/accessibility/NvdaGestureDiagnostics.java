@@ -7,7 +7,6 @@ import androidx.core.content.FileProvider;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 
-/** Explicit local copy/export of the shared bounded history. Never sends a message automatically. */
 public final class NvdaGestureDiagnostics {
     private NvdaGestureDiagnostics() { }
     public static void deleteReport(Context context) {
@@ -29,7 +28,7 @@ public final class NvdaGestureDiagnostics {
     public static ExportResult copyResult(Context context,String details) {
         try {
             String value=report(context,details);
-            // Android Binder may reject a large ClipData. Export the complete history instead.
+
             if(value.length()>100000)return shareReport(context,value)?ExportResult.SHARED:ExportResult.FAILED;
             ClipboardManager clipboard=(ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText("Nhật ký công cụ",value));

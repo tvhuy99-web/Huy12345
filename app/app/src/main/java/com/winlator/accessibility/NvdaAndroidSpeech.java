@@ -14,7 +14,6 @@ import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Local authenticated NVDA synthesizer endpoint. Speech requests and playback outcomes are included in the explicit diagnostic history. */
 public final class NvdaAndroidSpeech implements AutoCloseable {
     private final Context context;
     private final SharedPreferences preferences;
@@ -74,7 +73,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             int result=text.isEmpty()?tts.playSilentUtterance(1,TextToSpeech.QUEUE_ADD,id):
                 tts.speak(text,TextToSpeech.QUEUE_ADD,parameters,id);
             if(result==TextToSpeech.SUCCESS) {
-                // A missing engine callback is an error, never a fabricated completion.
+
                 schedulePlaybackTimeout(id);
                 return true;
             }
@@ -366,7 +365,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             stream=new GameStream();client.streams.put(owner,stream);
         }
         final GameStream target=stream;
-        if(seq<=0)seq=target.highestSeq+1; // legacy clients
+        if(seq<=0)seq=target.highestSeq+1;
         final long requestSeq=seq;
         final String diagnosticEpoch=NvdaDiagnosticLog.isEnabled()?NvdaDiagnosticLog.currentEpoch():null;
         if(seq<=target.highestSeq) {
@@ -488,7 +487,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     private static final class Peer {
         final Socket socket;final DataInputStream input;final DataOutputStream output;
-        final Map<Long,GameStream> streams=new HashMap<>(); // main thread only
+        final Map<Long,GameStream> streams=new HashMap<>();
         String apiSource="unknown",statusLoggedEpoch="";
         int apiBits;
         Peer(Socket socket) throws IOException {

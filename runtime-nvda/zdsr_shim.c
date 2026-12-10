@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Lightweight ZDSR (Zhengdu Screen Reader / 争渡读屏) API shim for Winlator/Wine.
- * Routes InitTTS / Speak / GetSpeakState / StopSpeak directly to NvdaAndroidSpeech.
- */
 #include "winlator_speech_common.h"
 
 static volatile LONG g_zdsr_initialized = 0;
@@ -29,7 +25,7 @@ int WINAPI Speak(const wchar_t *text, BOOL bInterrupt) {
 }
 
 int WINAPI GetSpeakState(void) {
-    /* ZDSR convention: 1 = not initialized, 2 = speaking, 3 = idle, 4 = error */
+
     if (!InterlockedCompareExchange(&g_zdsr_initialized, 0, 0)) return 1;
     if (!ws_is_available()) return 1;
     return ws_is_speaking() ? 2 : 3;

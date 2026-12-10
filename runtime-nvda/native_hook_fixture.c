@@ -1,6 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * An ordinary foreground Win32 menu, in a process separate from NVDA.
- */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>

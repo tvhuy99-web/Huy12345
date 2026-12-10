@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Shared SysTreeView32 cross-process reader and Vietnamese speech formatter.
 
 Provides:
@@ -32,12 +31,10 @@ from win32_xproc import (
 from winlator_safe_query import Win32ControlInfo
 
 
-# Win32 TreeView messages
 TVM_GETCOUNT = 0x1105
 TVM_GETNEXTITEM = 0x110A
 TVM_GETITEMSTATE = 0x1127
 
-# TVM_GETNEXTITEM flags
 TVGN_ROOT = 0x0000
 TVGN_NEXT = 0x0001
 TVGN_PREVIOUS = 0x0002
@@ -45,11 +42,9 @@ TVGN_PARENT = 0x0003
 TVGN_CHILD = 0x0004
 TVGN_CARET = 0x0009
 
-# TVITEMW mask flags
 TVIF_STATE = 0x0008
 TVIF_CHILDREN = 0x0040
 
-# TVITEMW state flags
 TVIS_SELECTED = 0x0002
 TVIS_EXPANDED = 0x0020
 TVIS_STATEIMAGEMASK = 0xF000

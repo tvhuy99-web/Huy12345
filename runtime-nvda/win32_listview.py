@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Shared SysListView32 cross-process reader and Vietnamese speech formatter.
 
 Uses CrossProcessReader (from win32_xproc.py) for pointer-bearing messages
@@ -20,13 +19,8 @@ from win32_xproc import (
 from winlator_safe_query import Win32ControlInfo
 
 
-# ---------------------------------------------------------------------------
-# Win32 SysListView32 / SysHeader32 / Window Style Constants
-# ---------------------------------------------------------------------------
-
 GWL_STYLE = -16
 
-# ListView messages
 LVM_FIRST = 0x1000
 LVM_GETITEMCOUNT = 0x1004
 LVM_GETNEXTITEM = 0x100C
@@ -35,20 +29,16 @@ LVM_GETITEMSTATE = 0x102C
 LVM_GETSELECTEDCOUNT = 0x1032
 LVM_GETVIEW = 0x108F
 
-# Header messages
 HDM_GETITEMCOUNT = 0x1200
 
-# LVM_GETNEXTITEM flags
 LVNI_ALL = 0x0000
 LVNI_FOCUSED = 0x0001
 LVNI_SELECTED = 0x0002
 
-# LVM_GETITEMSTATE masks & flags
 LVIS_FOCUSED = 0x0001
 LVIS_SELECTED = 0x0002
 LVIS_STATEIMAGEMASK = 0xF000
 
-# ListView styles (GWL_STYLE)
 LVS_ICON = 0x0000
 LVS_REPORT = 0x0001
 LVS_SMALLICON = 0x0002
@@ -56,7 +46,6 @@ LVS_LIST = 0x0003
 LVS_TYPEMASK = 0x0003
 LVS_OWNERDATA = 0x1000
 
-# LVM_GETVIEW return values
 LV_VIEW_ICON = 0x0000
 LV_VIEW_DETAILS = 0x0001
 LV_VIEW_SMALLICON = 0x0002
@@ -65,10 +54,6 @@ LV_VIEW_TILE = 0x0004
 
 MAX_COLUMNS = 16
 
-
-# ---------------------------------------------------------------------------
-# Low-level scalar Win32 helpers
-# ---------------------------------------------------------------------------
 
 def _to_signed_int32(value: int) -> int:
     """Convert an unsigned LRESULT/DWORD to a signed 32-bit integer."""
@@ -133,7 +118,6 @@ def _detect_view_mode(
         LV_VIEW_LIST: "list",
         LV_VIEW_TILE: "tile",
     }
-    # ComCtl32 v5 returns 0 for LVM_GETVIEW even when LVS_REPORT/LVS_LIST is set.
     if view == LV_VIEW_ICON and style_type != LVS_ICON:
         return style_map.get(style_type, "icon")
     return view_map.get(view, style_map.get(style_type, "icon"))
@@ -175,10 +159,6 @@ def _read_report_columns(
     value = "; ".join(col_parts) if col_parts else None
     return primary_text, value
 
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
 
 def read_listview_focus(
     hwnd: int,
@@ -247,7 +227,6 @@ def read_listview_focus(
     if selected_count < 0:
         selected_count = 0
 
-    # Never assume item 0 is selected when neither focus nor selection exists.
     if focused_index >= 0:
         target_index = focused_index
     elif selected_index >= 0:

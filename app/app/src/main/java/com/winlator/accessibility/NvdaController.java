@@ -25,7 +25,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.RejectedExecutionException;
 
-/** Starts the actual NVDA executable after Wine's command server is ready. */
 public final class NvdaController implements AutoCloseable {
     public static final String AUTO_START = "nvda_auto_start";
     public static final String TOUCH_MODE = "nvda_touch_mode";
@@ -140,9 +139,7 @@ public final class NvdaController implements AutoCloseable {
         androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
             .putBoolean(NvdaDiagnosticLog.PREF_ENABLED,NvdaDiagnosticLog.isEnabled()).apply();
     }
-    /** Guest acknowledgement rides the existing key heartbeat; never claim
-     * successful disable while a live guest has not acknowledged the policy.
-     * No recurring Android diagnostic polling remains after OFF. */
+
     private void confirmDiagnosticPolicy(boolean published,java.util.function.Consumer<Boolean> result) {
         if(!published){result.accept(false);return;}
         if(!ready||activeSessionId.isEmpty()){result.accept(true);return;}
@@ -178,8 +175,7 @@ public final class NvdaController implements AutoCloseable {
         if(androidSpeech!=null)androidSpeech.clearDiagnosticTiming();
         boolean published=updateDiagnosticCollection();
         if(!published&&enabled){
-            // A failed enable never leaves Android recording alone while the
-            // guest is disabled. Revert to OFF and surface the failure.
+
             NvdaDiagnosticLog.shared().setEnabled(false);
             updateDiagnosticCollection();
         }
@@ -201,7 +197,7 @@ public final class NvdaController implements AutoCloseable {
     public void cancelKeys() { keySender.cancel(); }
     public void setActive(boolean active) {
         this.active=active;NvdaDiagnosticLog.record("runtime.active","active="+active);
-        // Establish grace before the speech host invokes changed(), so resume cannot flash an error.
+
         if(active) {
             recoveryPollStep=0;
             deadline=android.os.SystemClock.elapsedRealtime()+60000;
@@ -296,7 +292,7 @@ public final class NvdaController implements AutoCloseable {
         if (context == null || container == null) return;
         File driveC = new File(container.getRootDir(), ".wine/drive_c");
         File shimBase = new File(driveC, "winlator-nvda/shim");
-        // NVDA Controller Client shims (x86 + x64)
+
         copyAssetStatic(context, "nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient32.dll"));
         copyAssetStatic(context, "nvda/nvdaControllerClient32.dll", new File(driveC, "windows/syswow64/nvdaControllerClient.dll"));
         copyAssetStatic(context, "nvda/nvdaControllerClient32.dll", new File(shimBase, "x86/nvdaControllerClient32.dll"));
@@ -305,14 +301,14 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/nvdaControllerClient64.dll", new File(driveC, "windows/system32/nvdaControllerClient.dll"));
         copyAssetStatic(context, "nvda/nvdaControllerClient64.dll", new File(shimBase, "x64/nvdaControllerClient64.dll"));
         copyAssetStatic(context, "nvda/nvdaControllerClient64.dll", new File(shimBase, "x64/nvdaControllerClient.dll"));
-        // ZDSRAPI (Zhengdu Screen Reader) shims (x86 + x64)
+
         copyAssetStatic(context, "nvda/ZDSRAPI.dll", new File(driveC, "windows/syswow64/ZDSRAPI.dll"));
         copyAssetStatic(context, "nvda/ZDSRAPI.dll", new File(shimBase, "x86/ZDSRAPI.dll"));
         copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(driveC, "windows/system32/ZDSRAPI_x64.dll"));
         copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(driveC, "windows/system32/ZDSRAPI.dll"));
         copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(shimBase, "x64/ZDSRAPI_x64.dll"));
         copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(shimBase, "x64/ZDSRAPI.dll"));
-        // BoyCtrl (BoyPCReader) shims (x86 + x64)
+
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(driveC, "windows/syswow64/BoyCtrl.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(shimBase, "x86/BoyCtrl32.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(shimBase, "x86/BoyCtrl.dll"));
@@ -320,7 +316,7 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(driveC, "windows/system32/BoyCtrl.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(shimBase, "x64/BoyCtrl64.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(shimBase, "x64/BoyCtrl.dll"));
-        // Tolk screen-reader abstraction shims (x86 + x64)
+
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(driveC, "windows/syswow64/Tolk.dll"));
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(shimBase, "x86/Tolk32.dll"));
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(shimBase, "x86/Tolk.dll"));
@@ -328,22 +324,22 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(driveC, "windows/system32/Tolk.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk64.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk.dll"));
-        // Winlator Wine compatibility & DLL redirect shims (AppInit_DLLs)
+
         copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
         copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
-        // SAPI 5 COM bridge shims (x86 + x64; deployed to shim/ only without overwriting system32/sapi.dll)
+
         copyAssetStatic(context, "nvda/winlator-sapi-x86.dll", new File(shimBase, "x86/sapi.dll"));
         copyAssetStatic(context, "nvda/winlator-sapi-x86.dll", new File(shimBase, "x86/winlator-sapi.dll"));
         copyAssetStatic(context, "nvda/winlator-sapi-x64.dll", new File(shimBase, "x64/sapi.dll"));
         copyAssetStatic(context, "nvda/winlator-sapi-x64.dll", new File(shimBase, "x64/winlator-sapi.dll"));
-        // Scoped UIA notification & targeted native accessibility hooks (x86 + x64)
+
         copyAssetStatic(context, "nvda/winlator-uia-notif-x86.dll", new File(shimBase, "x86/winlator-uia-notif.dll"));
         copyAssetStatic(context, "nvda/winlator-uia-notif-x64.dll", new File(shimBase, "x64/winlator-uia-notif.dll"));
         copyAssetStatic(context, "nvda/winlator-native-hooks-x86.dll", new File(shimBase, "x86/winlator-native-hooks.dll"));
         copyAssetStatic(context, "nvda/winlator-native-hooks-x64.dll", new File(shimBase, "x64/winlator-native-hooks.dll"));
         copyAssetStatic(context, "nvda/winlator-hook-host-x86.exe", new File(shimBase, "x86/winlator-hook-host.exe"));
         copyAssetStatic(context, "nvda/winlator-hook-host-x64.exe", new File(shimBase, "x64/winlator-hook-host.exe"));
-        // Cross-process 32/64-bit Win32 control reader helpers
+
         copyAssetStatic(context, "nvda/winlator-xproc-x86.exe", new File(shimBase, "winlator-xproc-x86.exe"));
         copyAssetStatic(context, "nvda/winlator-xproc-x64.exe", new File(shimBase, "winlator-xproc-x64.exe"));
     }
@@ -535,7 +531,7 @@ public final class NvdaController implements AutoCloseable {
             callback.accept(path.isEmpty()?null:path);
         });
     }
-    // Only speech is replaceable: never clear the key or general command queue.
+
     public void discardSpeechFeedback() {
         speechEpoch++;
         if(queuedMessage!=null)commands.remove(queuedMessage);
@@ -556,7 +552,7 @@ public final class NvdaController implements AutoCloseable {
             Runnable task=()->{
                 JSONObject result=null;long started=android.os.SystemClock.elapsedRealtime();
                 if(replaceable&&speechTicket!=speechEpoch) {
-                    // Complete feedback bookkeeping without submitting a stale read.
+
                     main.post(()->callback.done(null));return;
                 }
                 try {
@@ -638,7 +634,7 @@ public final class NvdaController implements AutoCloseable {
         editPromptState.exploration(enabled);
         NvdaDiagnosticLog.record("ui.edit.exploration","enabled="+enabled);
         if(!enabled)activity.closeAutoTextInput();
-        // Do not open from a cached handle here. The next fresh status poll revalidates it.
+
     }
     private void handleEditPrompt(NvdaEditPromptState.Target target) {
         if (activity == null || preferences == null) return;

@@ -19,7 +19,6 @@ import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-/** One authenticated local session, one worker; no network IO on the UI thread. */
 public final class GuestBridge implements AutoCloseable {
     public interface Listener {
         void onSnapshot(GuestSnapshot snapshot);

@@ -63,7 +63,6 @@ def exercise(wine, env, prefix, log, output):
         speech_start = len(log.read_text(errors='replace'))
         command('down')
         wait(lambda: snapshot()['selected'] == 1)
-        # Require the selected item in NVDA's own speech log, not just an acknowledgement.
         wait(lambda: 'Beta' in log.read_text(errors='replace')[speech_start:])
         print('PASS: touch Down changes real list selection and NVDA speaks Beta', flush=True)
         command('up'); wait(lambda: snapshot()['selected'] == 0)
@@ -93,7 +92,6 @@ def exercise(wine, env, prefix, log, output):
         assert len(json.dumps(journal).encode()) <= 262144
         print('PASS: live NVDA diagnostics contain commands, replies, before/after focus and speech; password stays hidden', flush=True)
 
-        # Unknown, expired and previous-process commands must not type or activate anything.
         command('not_a_command', ok=False)
         command('enter', ok=False, created=time.time()-30)
         command('enter', ok=None, request_session='0'*32)
@@ -111,14 +109,12 @@ def exercise(wine, env, prefix, log, output):
             fixture.kill()
 
     binary = Path(__file__).resolve().parents[1] / 'app/app/src/main/assets/nvda/wfm.exe'
-    # Reproduce the phone symptom: forbid both injection methods used by the old path.
     (config / 'winlator-test-block-injection').write_text('CI only')
     command('down', ok=False)
     attempts = config / 'winlator-test-injection-attempts'
     assert attempts.exists() and attempts.read_text().strip(), 'CI injection guard was not active'
     attempts.unlink()
     print('PASS: negative control confirms the old key injection path is blocked', flush=True)
-    # Exercise the actual program opened by Winlator, not a ListBox substitute.
     manager = subprocess.Popen([wine, str(binary)], env=env, stdout=output, stderr=output)
     try:
         def says(action, expected, text=''):
@@ -163,7 +159,7 @@ def exercise(wine, env, prefix, log, output):
         says('backspace', 'Alpha Folder')
         says('tab', 'Cây thư mục')
         says('shift_tab', 'Alpha Folder')
-        command('tab'); command('tab')  # Address field, via the same focus cycle as gestures.
+        command('tab'); command('tab')
         command('text', r'C:\NVDA File Manager Test\Beta Folder')
         says('enter', 'First file.txt')
         attempts = config / 'winlator-test-injection-attempts'

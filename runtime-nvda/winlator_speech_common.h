@@ -1,8 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Shared authenticated TCP client for Winlator/Wine screen-reader shims.
- * Forwards game speech calls directly to the Android TTS host (NvdaAndroidSpeech)
- * over 127.0.0.1 using the session token in winlator-android-voice.json.
- */
 #ifndef WINLATOR_SPEECH_COMMON_H
 #define WINLATOR_SPEECH_COMMON_H
 
@@ -17,7 +12,7 @@
 #include <wchar.h>
 
 #define WS_VOICE_CONFIG_PATH L"C:\\winlator-nvda\\config\\winlator-android-voice.json"
-/* Identity is fixed by each shim at compile time. No text/token is logged. */
+
 #ifndef WS_SOURCE
 #define WS_SOURCE "unknown"
 #endif
@@ -225,8 +220,6 @@ static BOOL ws_ensure_connected(void) {
     return TRUE;
 }
 
-/* Request/reply on a single authenticated connection. Never replay a request
- * after ambiguous send/receive failure: it may already have been accepted. */
 static WsState ws_exchange_locked(const char *json, BOOL connect_allowed) {
     if (ws_cb_is_open()) return WS_UNKNOWN;
     if (connect_allowed && !ws_ensure_connected()) {
@@ -317,8 +310,6 @@ static inline WsState ws_ticket_status(WsTicket ticket) {
     return result;
 }
 
-/* Poll real engine state, releasing the connection lock between requests so
- * cancellation can run concurrently. Timeout is an error, not completion. */
 static inline WsState ws_wait_ticket(WsTicket ticket,HANDLE cancel_event,DWORD timeout_ms) {
     ULONGLONG start=GetTickCount64();
     for (;;) {
@@ -429,4 +420,4 @@ static inline void ws_cleanup(void) {
     }
 }
 
-#endif /* WINLATOR_SPEECH_COMMON_H */
+#endif

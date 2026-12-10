@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/win32_common_controls.py."""
 from __future__ import annotations
 
@@ -83,42 +82,30 @@ class _FakeControlUser32:
         style: int = 0,
         window_text: str = "",
         arch: str = "x64",
-        # TabControl
         tab_items: list[str] | None = None,
         tab_sel: int = -1,
-        # Toolbar
         toolbar_buttons: list[str] | None = None,
         toolbar_hot: int = -1,
-        # StatusBar
         status_parts: list[str] | None = None,
-        # ProgressBar
         prog_pos: int = 0,
         prog_min: int = 0,
         prog_max: int = 100,
-        # TrackBar
         track_pos: int = 0,
         track_min: int = 0,
         track_max: int = 100,
-        # UpDown
         updown_pos: int = 0,
         updown_min: int = 0,
         updown_max: int = 100,
-        # ScrollBar
         scroll_pos: int = 0,
         scroll_min: int = 0,
         scroll_max: int = 100,
-        # DateTimePick
         dt_status: int = cc.GDT_VALID,
         dt_parts: tuple[int, int, int, int, int, int] = (2026, 12, 1, 16, 30, 0),
-        # Header
         header_cols: list[str] | None = None,
-        # CheckBox / RadioButton
         check_state: int = cc.BST_UNCHECKED,
-        # ListBox
         list_items: list[str] | None = None,
         list_sel: int = -1,
         list_caret: int = -1,
-        # ComboBox
         combo_items: list[str] | None = None,
         combo_sel: int = -1,
         combo_dropped: bool = False,
@@ -208,12 +195,10 @@ class _FakeControlUser32:
             res_ptr[0] = self._write_local_str(lparam, self.window_text)
             return 1
 
-        # Button / Check / Radio
         if msg == cc.BM_GETCHECK:
             res_ptr[0] = self.check_state
             return 1
 
-        # TabControl
         if msg == cc.TCM_GETITEMCOUNT:
             res_ptr[0] = len(self.tab_items)
             return 1
@@ -231,7 +216,6 @@ class _FakeControlUser32:
             res_ptr[0] = 1
             return 1
 
-        # Toolbar
         if msg == cc.TB_BUTTONCOUNT:
             res_ptr[0] = len(self.toolbar_buttons)
             return 1
@@ -254,7 +238,6 @@ class _FakeControlUser32:
             res_ptr[0] = len(txt)
             return 1
 
-        # StatusBar
         if msg == cc.SB_GETPARTS:
             res_ptr[0] = len(self.status_parts)
             return 1
@@ -264,7 +247,6 @@ class _FakeControlUser32:
             res_ptr[0] = len(txt)
             return 1
 
-        # ProgressBar
         if msg == cc.PBM_GETPOS:
             res_ptr[0] = self.prog_pos & 0xFFFFFFFF
             return 1
@@ -272,7 +254,6 @@ class _FakeControlUser32:
             res_ptr[0] = (self.prog_min if wparam else self.prog_max) & 0xFFFFFFFF
             return 1
 
-        # TrackBar
         if msg == cc.TBM_GETPOS:
             res_ptr[0] = self.track_pos & 0xFFFFFFFF
             return 1
@@ -283,7 +264,6 @@ class _FakeControlUser32:
             res_ptr[0] = self.track_max & 0xFFFFFFFF
             return 1
 
-        # UpDown
         if msg == cc.UDM_GETPOS32:
             res_ptr[0] = self.updown_pos & 0xFFFFFFFF
             return 1
@@ -292,7 +272,6 @@ class _FakeControlUser32:
             res_ptr[0] = packed
             return 1
 
-        # ScrollBar
         if msg == cc.SBM_GETSCROLLINFO:
             si = cc.SCROLLINFO()
             si.cbSize = ctypes.sizeof(cc.SCROLLINFO)
@@ -305,7 +284,6 @@ class _FakeControlUser32:
             res_ptr[0] = 1
             return 1
 
-        # DateTimePick
         if msg == cc.DTM_GETSYSTEMTIME:
             if self.dt_status != cc.GDT_VALID:
                 res_ptr[0] = self.dt_status
@@ -320,7 +298,6 @@ class _FakeControlUser32:
             res_ptr[0] = cc.GDT_VALID
             return 1
 
-        # Header
         if msg == cc.HDM_GETITEMCOUNT:
             res_ptr[0] = len(self.header_cols)
             return 1
@@ -335,7 +312,6 @@ class _FakeControlUser32:
             res_ptr[0] = 1
             return 1
 
-        # ListBox
         if msg == cc.LB_GETCOUNT:
             res_ptr[0] = len(self.list_items)
             return 1
@@ -354,7 +330,6 @@ class _FakeControlUser32:
             res_ptr[0] = self._write_local_str(lparam, txt)
             return 1
 
-        # ComboBox
         if msg == cc.CB_GETCOUNT:
             res_ptr[0] = len(self.combo_items)
             return 1
@@ -512,7 +487,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertEqual(info.value, "Sẵn sàng | Dòng 12, Cột 4")
         self.assertIn("Sẵn sàng | Dòng 12, Cột 4", cc.format_common_control_speech(info))
 
-        # VCL TStatusBar simple panel fallback
         u32_vcl = _FakeControlUser32(
             k32, class_name="TStatusBar", status_parts=[], window_text="Đã kết nối"
         )
@@ -611,7 +585,6 @@ class TestReadCommonControls(unittest.TestCase):
 
     def test_datetimepick_date_time_and_none(self) -> None:
         k32 = _FakeKernel32()
-        # Date format
         u32 = _FakeControlUser32(
             k32,
             class_name="SysDateTimePick32",
@@ -623,7 +596,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertEqual(info.role, "datetime")
         self.assertEqual(info.value, "01/12/2026")
 
-        # Time format
         u32_t = _FakeControlUser32(
             k32,
             class_name="SysDateTimePick32",
@@ -635,7 +607,6 @@ class TestReadCommonControls(unittest.TestCase):
         info_t = cc.read_common_control(u32_t.hwnd, reader=reader_t, api=api_t)
         self.assertEqual(info_t.value, "09:05:12")
 
-        # GDT_NONE
         u32_n = _FakeControlUser32(
             k32, class_name="SysDateTimePick32", style=cc.DTS_SHOWNONE, dt_status=cc.GDT_NONE
         )
@@ -661,7 +632,6 @@ class TestReadCommonControls(unittest.TestCase):
 
     def test_buttons_checkbox_radio_groupbox_and_vcl_variants(self) -> None:
         k32 = _FakeKernel32()
-        # PushButton + disabled
         u32_btn = _FakeControlUser32(
             k32,
             class_name="Button",
@@ -676,7 +646,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertFalse(info.actionable)
         self.assertIn("bị vô hiệu", cc.format_common_control_speech(info))
 
-        # CheckBox checked
         u32_chk = _FakeControlUser32(
             k32, class_name="TCheckBox", window_text="Tự động lưu", check_state=cc.BST_CHECKED
         )
@@ -686,7 +655,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertIn("checked", info_c.states)
         self.assertIn("đã đánh dấu", cc.format_common_control_speech(info_c))
 
-        # RadioButton
         u32_rad = _FakeControlUser32(
             k32, class_name="TRadioButton", window_text="Chế độ tối", check_state=cc.BST_UNCHECKED
         )
@@ -695,7 +663,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertEqual(info_r.role, "radiobutton")
         self.assertIn("chưa chọn", cc.format_common_control_speech(info_r))
 
-        # GroupBox
         u32_grp = _FakeControlUser32(k32, class_name="TGroupBox", window_text="Tùy chọn")
         api_g, reader_g = _make_reader(u32_grp, k32)
         info_g = cc.read_common_control(u32_grp.hwnd, reader=reader_g, api=api_g)
@@ -704,7 +671,6 @@ class TestReadCommonControls(unittest.TestCase):
 
     def test_edit_richedit_and_absolute_password_protection(self) -> None:
         k32 = _FakeKernel32()
-        # Normal Edit
         u32_ok = _FakeControlUser32(
             k32, class_name="TEdit", style=cc.ES_READONLY, window_text="xin chào"
         )
@@ -714,7 +680,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertEqual(info_ok.value, "xin chào")
         self.assertIn("chỉ đọc", cc.format_common_control_speech(info_ok))
 
-        # ES_PASSWORD across Edit, RichEdit20W, TMaskEdit, TTntEdit
         secret = "MyTopSecret123!"
         for cls in ("Edit", "RichEdit20W", "TMaskEdit", "TTntEdit"):
             with self.subTest(cls=cls):
@@ -726,7 +691,6 @@ class TestReadCommonControls(unittest.TestCase):
                 self.assertTrue(info_pw.protected)
                 self.assertEqual(info_pw.value, MASKED_VALUE)
                 self.assertIn("protected", info_pw.states)
-                # Ensure WM_GETTEXT / WM_GETTEXTLENGTH were NEVER sent
                 sent_msgs = [m[0] for m in u32_pw.messages]
                 self.assertNotIn(cc.WM_GETTEXT, sent_msgs)
                 self.assertNotIn(cc.WM_GETTEXTLENGTH, sent_msgs)
@@ -747,7 +711,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertEqual(info_lb.position, (3, 10))
         self.assertIn("3/10", cc.format_common_control_speech(info_lb))
 
-        # ComboBoxEx32
         u32_cb = _FakeControlUser32(
             k32,
             class_name="ComboBoxEx32",
@@ -762,7 +725,6 @@ class TestReadCommonControls(unittest.TestCase):
         self.assertIn("expanded", info_cb.states)
         self.assertIn("đã mở", cc.format_common_control_speech(info_cb))
 
-        # TStaticText
         u32_st = _FakeControlUser32(k32, class_name="TTntStaticText", window_text="Phiên bản 2.0")
         api_st, reader_st = _make_reader(u32_st, k32)
         info_st = cc.read_common_control(u32_st.hwnd, reader=reader_st, api=api_st)

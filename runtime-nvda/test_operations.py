@@ -67,7 +67,6 @@ def exercise_operations(wine,env,prefix,log,output,command,wait):
         wait(lambda:events('process.observation.finished','observed-processes-exited'),timeout=12)
         print('PASS: real WFM launch follows the visible child after the parent launcher exits; observation never terminates the program',flush=True)
     finally:
-        # Close any fixture left by a failing assertion, then stop this WFM instance.
         try:command('close_window')
         except Exception:pass
         process.terminate()

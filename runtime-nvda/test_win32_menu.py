@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/win32_menu.py."""
 from __future__ import annotations
 
@@ -208,7 +207,6 @@ class TestDetectMenuContext(unittest.TestCase):
         self.assertEqual(ctx.kind, "menubar")
         self.assertEqual(ctx.hmenu, 0x1111)
 
-        # Fallback to GetMenu when GetMenuBarInfo returns 0
         u32_fb = _FakeMenuUser32(
             gui_flags=wm.GUI_INMENUMODE,
             menubar_hmenu=0,
@@ -302,7 +300,6 @@ class TestReadActiveMenuAndSpeech(unittest.TestCase):
         self.assertEqual(sep_info.role, "separator")
         self.assertIn("Đường phân cách", wm.format_menu_speech(sep_info))
 
-        # Highlight disabled item
         u32.menus[hmenu][0].fstate = 0
         u32.menus[hmenu][1].fstate = wm.MFS_HILITE | wm.MFS_DISABLED
         dis_info = wm.read_active_menu(user32=u32)
@@ -340,14 +337,12 @@ class TestReadActiveMenuAndSpeech(unittest.TestCase):
                 ]
             },
         )
-        # Without MSAA: never guess name
         info_no_msaa = wm.read_active_menu(user32=u32)
         assert info_no_msaa is not None
         self.assertEqual(info_no_msaa.name, "")
         self.assertIn("ownerdraw", info_no_msaa.states)
         self.assertIn("không rõ tên", wm.format_menu_speech(info_no_msaa))
 
-        # With MSAA fallback
         info_msaa = wm.read_active_menu(
             msaa_fallback={"name": "Tùy chọn hiển thị\tF9"}, user32=u32
         )
@@ -396,7 +391,7 @@ class TestNavigateMenu(unittest.TestCase):
         self.assertTrue(res_down.ok)
         assert res_down.menu_info is not None
         self.assertEqual(res_down.menu_info.name, "Mục 2")
-        self.assertEqual(len(u32.key_events), 2)  # exactly 1 press + 1 release
+        self.assertEqual(len(u32.key_events), 2)
 
         res_end = wm.navigate_menu("end", user32=u32)
         self.assertTrue(res_end.ok)
@@ -407,7 +402,6 @@ class TestNavigateMenu(unittest.TestCase):
         self.assertTrue(res_esc.ok)
         self.assertEqual(res_esc.reason, "menu_closed")
 
-        # After closing, further navigation must be rejected without sending keys
         before_keys = len(u32.key_events)
         res_after = wm.navigate_menu("down", user32=u32)
         self.assertFalse(res_after.ok)
@@ -428,7 +422,6 @@ class TestNavigateMenu(unittest.TestCase):
         self.assertEqual(res.menu_info.name, "Sao chép")
         self.assertEqual(u32.key_events, [])
 
-        # Shift+F10 fallback when WM_CONTEXTMENU does not open menu
         u32_fb = _FakeMenuUser32(
             gui_flags=0,
             handle_wm_contextmenu=False,

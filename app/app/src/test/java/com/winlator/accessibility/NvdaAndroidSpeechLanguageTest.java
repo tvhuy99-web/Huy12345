@@ -3,7 +3,6 @@ package com.winlator.accessibility;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
-/** Guard the user's explicit voice choice: no per-utterance language selector. */
 public class NvdaAndroidSpeechLanguageTest {
     @Test public void noTextBasedVoiceSelectorRemains() {
         for(java.lang.reflect.Method method:NvdaAndroidSpeech.class.getDeclaredMethods()) {

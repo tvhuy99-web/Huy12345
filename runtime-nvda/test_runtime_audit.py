@@ -161,12 +161,10 @@ def exercise_runtime_audit(wine, env, prefix, log, output, command, wait):
         scenario('nvda-settings-cancel', lambda: (says('escape', 'Đã đóng hộp thoại NVDA'), inspect())[-1])
         scenario('nvda-menu-reopen', nvda_menu)
         scenario('nvda-menu-close', lambda: (says('escape', 'Đã đóng trình đơn NVDA'), assert_that(inspect()['foregroundClass']=='WFM-MainWnd','Menu did not return to WFM'), inspect())[-1])
-        # Reproduce the phone: no synthetic keyboard input is available.
         (config/'winlator-test-block-injection').write_text('CI only')
         scenario('nvda-menu-without-key-injection', nvda_menu)
         scenario('nvda-menu-move-without-key-injection', next_menu)
         scenario('nvda-menu-close-without-key-injection', lambda: (says('escape', 'Đã đóng trình đơn NVDA'), inspect())[-1])
-        # A second actual application. Switching must change the real foreground HWND.
         fixture = subprocess.Popen([wine, str(Path(__file__).with_name('touch-fixture.exe'))], env=env, stdout=output, stderr=output)
         try:
             wait(lambda: inspect()['foregroundClass'] == 'NvdaTouchFixture')
@@ -296,8 +294,6 @@ def exercise_runtime_audit(wine, env, prefix, log, output, command, wait):
             return inspect()
         scenario('win32-native-popup-item-speech', popup, required=False)
         def blocked_generic():
-            # An unrelated modal/popup failure must not turn this negative
-            # control into a test of Desktop or a stale fixture snapshot.
             fresh_fixture()
             active = tab_to(101)
             before=json.loads(fixture_state.read_text())['selected']

@@ -1,9 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Winlator SAPI 5 COM Bridge (x86/x64)
- * Implements CLSID_SpVoice ({96749377-3391-11D2-9EE3-00C04F797396}, ProgID SAPI.SpVoice)
- * with IUnknown, IClassFactory, ISpVoice, and IDispatch (ISpeechVoice / ISpeechVoiceStatus)
- * in standard C11 COM, forwarding speech to Android TTS via winlator_speech_common.h.
- */
 #define COBJMACROS
 #define WS_SOURCE "sapi"
 #include "winlator_speech_common.h"
@@ -23,8 +17,6 @@ static void dll_add_ref(void) {
 static void dll_release(void) {
     InterlockedDecrement(&g_dll_ref_count);
 }
-
-/* ---------- XML tag stripping helper for SPF_IS_XML ---------- */
 
 static wchar_t *strip_xml_tags(const wchar_t *src) {
     if (!src) return NULL;
@@ -80,8 +72,6 @@ static wchar_t *dup_wide(const wchar_t *s) {
     return out;
 }
 
-/* ---------- Speech queue item ---------- */
-
 typedef struct SpeakItem {
     wchar_t *text;
     BOOL interrupt;
@@ -89,31 +79,29 @@ typedef struct SpeakItem {
     struct SpeakItem *next;
 } SpeakItem;
 
-/* ---------- SpVoice COM object ---------- */
-
 typedef struct SpVoiceObj {
     ISpVoice sp_voice;
     ISpeechVoice speech_voice;
     volatile LONG ref_count;
 
     CRITICAL_SECTION lock;
-    HANDLE complete_event; /* manual-reset: signaled when idle, reset when speaking */
-    HANDLE work_event;     /* auto-reset: signaled when queue has items or shutdown */
-    HANDLE purge_event;    /* manual-reset: pulsed/signaled on purge or shutdown */
+    HANDLE complete_event;
+    HANDLE work_event;
+    HANDLE purge_event;
     HANDLE worker_thread;
 
     BOOL shutdown;
     BOOL paused;
-    LONG rate;                  /* -10 .. 10 */
-    USHORT volume;              /* 0 .. 100 */
+    LONG rate;
+    USHORT volume;
     SPVPRIORITY priority;
     SPEVENTENUM alert_boundary;
-    ULONG sync_speak_timeout;   /* ms */
+    ULONG sync_speak_timeout;
 
     uint64_t owner;
     ULONG current_stream;
     ULONG last_stream_queued;
-    DWORD running_state;        /* SPRS_DONE / SPRS_IS_SPEAKING */
+    DWORD running_state;
     HRESULT last_hresult;
 
     SpeakItem *queue_head;
@@ -236,7 +224,7 @@ static void voice_destroy(SpVoiceObj *obj) {
     LeaveCriticalSection(&obj->lock);
 
     if (obj->worker_thread) {
-        /* Never free an object while its worker still owns it. */
+
         if(WaitForSingleObject(obj->worker_thread,5000)!=WAIT_OBJECT_0)return;
         CloseHandle(obj->worker_thread);
         obj->worker_thread = NULL;
@@ -250,8 +238,6 @@ static void voice_destroy(SpVoiceObj *obj) {
     free(obj);
     dll_release();
 }
-
-/* ---------- ISpeechVoiceStatus implementation ---------- */
 
 static HRESULT STDMETHODCALLTYPE status_QueryInterface(ISpeechVoiceStatus *This, REFIID riid, void **ppv) {
     if (!ppv) return E_POINTER;
@@ -505,8 +491,6 @@ static ISpeechVoiceStatus *create_status_snapshot(SpVoiceObj *obj) {
     return &st->status_iface;
 }
 
-/* ---------- Core ISpVoice methods ---------- */
-
 static HRESULT voice_query_interface_impl(SpVoiceObj *obj, REFIID riid, void **ppv) {
     if (!ppv) return E_POINTER;
     *ppv = NULL;
@@ -540,7 +524,6 @@ static ULONG STDMETHODCALLTYPE sp_Release(ISpVoice *This) {
     return r;
 }
 
-/* ISpNotifySource / ISpEventSource methods */
 static HRESULT STDMETHODCALLTYPE sp_SetNotifySink(ISpVoice *This, ISpNotifySink *pNotifySink) {
     (void)This; (void)pNotifySink;
     return E_NOTIMPL;
@@ -591,7 +574,6 @@ static HRESULT STDMETHODCALLTYPE sp_GetInfo(ISpVoice *This, SPEVENTSOURCEINFO *p
     return E_NOTIMPL;
 }
 
-/* ISpVoice methods */
 static HRESULT STDMETHODCALLTYPE sp_SetOutput(ISpVoice *This, IUnknown *pUnkOutput, WINBOOL fAllowFormatChanges) {
     (void)This; (void)fAllowFormatChanges;
     if (pUnkOutput == NULL) {
@@ -717,7 +699,7 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
             free(item->text);free(item);return E_FAIL;
         }
     }
-    /* Bound pending speech instead of silently dropping requests. */
+
     unsigned pending=0;
     for(SpeakItem *cur=obj->queue_head;cur;cur=cur->next)pending++;
     if(pending>=128) {
@@ -935,8 +917,6 @@ static ISpVoiceVtbl g_sp_voice_vtbl = {
     sp_IsUISupported,
     sp_DisplayUI
 };
-
-/* ---------- ISpeechVoice (IDispatch) implementation ---------- */
 
 static HRESULT STDMETHODCALLTYPE speech_QueryInterface(ISpeechVoice *This, REFIID riid, void **ppv) {
     return voice_query_interface_impl(voice_from_speech(This), riid, ppv);
@@ -1178,7 +1158,6 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
     }
 }
 
-/* ISpeechVoice direct vtable methods */
 static HRESULT STDMETHODCALLTYPE speech_get_Status(ISpeechVoice *This, ISpeechVoiceStatus **Status) {
     if (!Status) return E_POINTER;
     *Status = create_status_snapshot(voice_from_speech(This));
@@ -1448,8 +1427,6 @@ static SpVoiceObj *create_sp_voice_obj(void) {
     return obj;
 }
 
-/* ---------- IClassFactory implementation ---------- */
-
 static HRESULT STDMETHODCALLTYPE cf_QueryInterface(IClassFactory *This, REFIID riid, void **ppv) {
     if (!ppv) return E_POINTER;
     *ppv = NULL;
@@ -1507,9 +1484,6 @@ static IClassFactoryVtbl g_class_factory_vtbl = {
 
 static IClassFactory g_class_factory = { &g_class_factory_vtbl };
 
-/* ---------- COM DLL entrypoints ---------- */
-/* When Android speech is absent, delegate SpVoice to the saved native server.
- * Do not overwrite system sapi.dll and do not recursively load ourselves. */
 typedef HRESULT (WINAPI *NativeClassFactory)(REFCLSID,REFIID,LPVOID *);
 static HRESULT native_sapi_factory(REFCLSID clsid,REFIID iid,LPVOID *out) {
     wchar_t path[MAX_PATH];DWORD size=sizeof(path),type=0;
@@ -1532,10 +1506,9 @@ static HRESULT native_sapi_factory(REFCLSID clsid,REFIID iid,LPVOID *out) {
     if(!factory){FreeLibrary(mod);return CLASS_E_CLASSNOTAVAILABLE;}
     HRESULT hr=factory(clsid,iid,out);
     if(FAILED(hr))FreeLibrary(mod);
-    /* The factory/object may outlive this call. Keep its module loaded. */
+
     return hr;
 }
-
 
 HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv) {
     if (!ppv) return E_POINTER;

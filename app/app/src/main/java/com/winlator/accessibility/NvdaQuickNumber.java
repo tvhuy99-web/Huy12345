@@ -1,6 +1,5 @@
 package com.winlator.accessibility;
 
-/** Local nonnegative integer selector; never forwards adjustment keys to the guest. */
 final class NvdaQuickNumber {
     private NvdaQuickNumber() {}
     static int adjust(int value,String key) {

@@ -6,16 +6,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
-/** Single importer for our private guest diagnostics, independent of command/heartbeat IPC. */
 public final class NvdaRuntimeDiagnostics {
     static final String CONTROL="winlator-diagnostic-control.txt";
     private String session="", epoch="";private long last,launcherOffset,faultOffset;
     private final NvdaDiagnosticLog log;
     public NvdaRuntimeDiagnostics() {this(NvdaDiagnosticLog.shared());}
     NvdaRuntimeDiagnostics(NvdaDiagnosticLog log) {this.log=log;}
-    /** Atomically publish the master switch and a fresh epoch on clear/restart.
-     * Missing/invalid policy is disabled in the guest. No public storage access.
-     */
+
     public synchronized void publish(File config) throws IOException {
         if(!config.isDirectory()&&!config.mkdirs())throw new IOException("Cannot prepare diagnostic control");
         String current=log.epoch();
@@ -35,7 +32,7 @@ public final class NvdaRuntimeDiagnostics {
             }
             Files.move(temp.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
         }catch(IOException error){
-            // Fail closed if the old policy cannot be atomically replaced.
+
             target.delete();temp.delete();throw error;
         }
     }
@@ -63,7 +60,7 @@ public final class NvdaRuntimeDiagnostics {
     public synchronized void collect(File config) {
         if(!log.enabled())return;
         String current=log.epoch();beginEpoch(current);
-        // Launcher failures must be visible even when NVDA never becomes ready.
+
         launcherOffset=collectText(new File(config,"winlator-launcher-"+current+".log"),launcherOffset,current,"nvda.launcher");
         faultOffset=collectText(new File(config,"winlator-fault-"+current+".log"),faultOffset,current,"nvda.fault");
         try {

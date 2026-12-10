@@ -59,9 +59,9 @@ public class NvdaInputRepeatAndReleaseTest {
         assertFalse(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_A, 0, 1000L));
         assertTrue(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_A, 0, 1000L));
         assertTrue(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_A, 0, 1005L));
-        // Different key within 8ms is allowed (normal fast chording/typing)
+
         assertFalse(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_B, 0, 1002L));
-        // Same key after threshold (>8ms) is allowed
+
         assertFalse(filter.shouldFilterKeyDown(KeyEvent.KEYCODE_A, 0, 1020L));
 
         Keyboard keyboard = Keyboard.createKeyboard(null);
@@ -73,7 +73,7 @@ public class NvdaInputRepeatAndReleaseTest {
 
         assertTrue(keyboard.onKeyEvent(keyEvent(1000L, 1000L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
         assertTrue(keyboard.onKeyEvent(keyEvent(1000L, 1001L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, 0)));
-        // Abnormal duplicate key-down at 3ms with repeatCount == 0 must be filtered
+
         assertTrue(keyboard.onKeyEvent(keyEvent(1003L, 1003L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0)));
         assertFalse(keyboard.isKeyPressed(XKeycode.KEY_A.id));
         assertEquals(1, presses.size());
@@ -91,30 +91,25 @@ public class NvdaInputRepeatAndReleaseTest {
             }
         });
 
-        // Physical keyboard holds Shift_L and W
         assertTrue(keyboard.onKeyEvent(keyEvent(100L, 100L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, KeyEvent.META_SHIFT_ON)));
         assertTrue(keyboard.onKeyEvent(keyEvent(110L, 110L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W, 0, KeyEvent.META_SHIFT_ON)));
         assertTrue(keyboard.isPhysicalKeyPressed(XKeycode.KEY_SHIFT_L.id));
         assertTrue(keyboard.isPhysicalKeyPressed(XKeycode.KEY_W.id));
 
-        // NvdaKeySender sends Shift+Tab: Shift_L is already held physically, so only Tab is owned
         assertTrue(sender.send(NvdaShortcut.parse("Shift+Tab"), () -> {}));
         assertFalse(sender.isKeyOwned(XKeycode.KEY_SHIFT_L));
         assertTrue(sender.isKeyOwned(XKeycode.KEY_TAB));
         assertTrue(keyboard.isKeyPressed(XKeycode.KEY_TAB.id));
 
-        // Completing NvdaKeySender releases Tab, NOT physical Shift_L or W
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
         assertFalse(keyboard.isKeyPressed(XKeycode.KEY_TAB.id));
         assertTrue(keyboard.isKeyPressed(XKeycode.KEY_SHIFT_L.id));
         assertTrue(keyboard.isKeyPressed(XKeycode.KEY_W.id));
 
-        // Now NvdaKeySender holds Ctrl+F1 while physical keyboard still holds W
         assertTrue(sender.send(NvdaShortcut.parse("Ctrl+F1"), () -> {}));
         assertTrue(sender.isKeyOwned(XKeycode.KEY_CTRL_L));
         assertTrue(sender.isKeyOwned(XKeycode.KEY_F1));
 
-        // Releasing physical keys (e.g. on focus loss) must NOT release NvdaKeySender's Ctrl+F1
         keyboard.releasePhysicalKeys();
         assertFalse(keyboard.isKeyPressed(XKeycode.KEY_SHIFT_L.id));
         assertFalse(keyboard.isKeyPressed(XKeycode.KEY_W.id));
@@ -123,7 +118,6 @@ public class NvdaInputRepeatAndReleaseTest {
         assertTrue(keyboard.isKeyPressed(XKeycode.KEY_CTRL_L.id));
         assertTrue(keyboard.isKeyPressed(XKeycode.KEY_F1.id));
 
-        // Cancelling NvdaKeySender releases its owned Ctrl+F1 cleanly
         sender.cancel();
         assertFalse(keyboard.isKeyPressed(XKeycode.KEY_CTRL_L.id));
         assertFalse(keyboard.isKeyPressed(XKeycode.KEY_F1.id));

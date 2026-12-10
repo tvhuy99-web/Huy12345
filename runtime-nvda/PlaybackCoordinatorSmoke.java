@@ -4,7 +4,6 @@ import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Pure-Java smoke test for the production playback coordinator; no Android engine required. */
 public final class PlaybackCoordinatorSmoke {
     private static void require(boolean ok,String message) {
         if(!ok)throw new AssertionError(message);

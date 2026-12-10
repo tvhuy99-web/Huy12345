@@ -2,7 +2,6 @@ package com.winlator.accessibility;
 
 import java.util.*;
 
-/** Logical one-shot single modifier for 2-key combos; second press activates the standalone key. */
 public final class NvdaModifierState {
     public enum Effect { HELD, RELEASED, PRESS_ONCE }
     private final Set<String> held=new LinkedHashSet<>();

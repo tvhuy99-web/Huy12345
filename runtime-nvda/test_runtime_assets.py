@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Require x86/x64 runtime DLL load and export checks; record Wine API baseline.
 This is a loader smoke test, not proof of SAPI/TTS or native hook semantics.
 """
@@ -84,7 +83,6 @@ def main():
                 assert result.returncode == 0, result.stderr
                 baseline = json.loads(result.stdout)
                 assert isinstance(baseline, dict) and baseline.get('com_probes'), baseline
-                # Missing Wine APIs are evidence, not a false assertion of parity.
                 print(f'{arch}: recorded Wine API baseline', flush=True)
         finally:
             subprocess.run(['wineserver', '-k'], env=env, check=False, timeout=15)

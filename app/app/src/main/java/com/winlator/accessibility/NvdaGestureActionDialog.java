@@ -10,7 +10,6 @@ import android.widget.*;
 import com.winlator.R;
 import java.util.*;
 
-/** Native, TalkBack-accessible controls which invoke the same actions as raw gestures. */
 public final class NvdaGestureActionDialog implements AutoCloseable {
     public interface Executor {
         void performManual(String action,Presentation presentation);
@@ -69,7 +68,7 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
             if(position<0||position>=ids.size())return;
             String action=actions.get(position);
             if(!action.equals(executor.assignedBindings().action(ids.get(position)))) {
-                // Let the shared executor report a changed profile, not execute a stale row.
+
                 executor.performAssigned(ids.get(position),action,presentation);return;
             }
             if(NvdaGestureBindings.isEscapeAction(action)) {returnFromAssigned();return;}

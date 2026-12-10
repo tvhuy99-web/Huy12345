@@ -1,16 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Lightweight Win32/Win64 compatibility & screen-reader redirect shim for Winlator/Wine.
- * Loaded into user/game processes via AppInit_DLLs (winlator-compat.dll).
- *
- * 1. Fixes EasyLanguage (eAPI) infinite Sleep(800) hang when Wine's
- *    NtQuerySystemInformation(SystemPerformanceInformation) stub returns IdleTime == 0.
- * 2. Redirects game-bundled screen-reader DLLs (nvdaControllerClient*, ZDSRAPI*,
- *    BoyCtrl*, Tolk*, and optionally sapi.dll) to Winlator's Android TTS shims in
- *    C:\winlator-nvda\shim\<arch>\ with strict PE architecture and load-flag checks.
- *
- * Uses safe IAT + GetProcAddress hooking only (no inline code patching),
- * ensuring full compatibility with Box64 ARM64 Dynarec and WoW64.
- */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
@@ -177,9 +164,9 @@ static uint16_t pe_machine_from_file(const wchar_t *path) {
     CloseHandle(file);
 
     switch (file_hdr.Machine) {
-        case IMAGE_FILE_MACHINE_I386:   /* 0x014C */
-        case IMAGE_FILE_MACHINE_AMD64:  /* 0x8664 */
-        case IMAGE_FILE_MACHINE_ARM64:  /* 0xAA64 */
+        case IMAGE_FILE_MACHINE_I386:
+        case IMAGE_FILE_MACHINE_AMD64:
+        case IMAGE_FILE_MACHINE_ARM64:
             return file_hdr.Machine;
         default:
             return 0;
@@ -422,7 +409,6 @@ static BOOL resolve_shim_path_internal_w(const wchar_t *input, wchar_t out_path[
     if (!mapped) return FALSE;
     if (equals_ci_path_w(input, mapped)) return FALSE;
 
-    /* Check target PE architecture if the requested DLL exists on disk. */
     const wchar_t *target_path = NULL;
     wchar_t found_path[MAX_PATH];
     DWORD input_attrs = GetFileAttributesW(input);
@@ -443,7 +429,6 @@ static BOOL resolve_shim_path_internal_w(const wchar_t *input, wchar_t out_path[
         }
     }
 
-    /* Verify the shim DLL itself exists and matches the process architecture. */
     uint16_t shim_machine = pe_machine_from_file(mapped);
     if (shim_machine == 0 || shim_machine != proc_machine) {
         return FALSE;
@@ -484,7 +469,7 @@ static LONG WINAPI hooked_NtQuerySystemInformation(ULONG info_class, PVOID info,
     LONG status = g_orig_NtQuerySystemInformation
         ? g_orig_NtQuerySystemInformation(info_class, info, info_len, ret_len)
         : (LONG)0xC0000001L;
-    if (status == 0 && info_class == 2 /* SystemPerformanceInformation */ &&
+    if (status == 0 && info_class == 2  &&
         info != NULL && info_len >= sizeof(LONGLONG)) {
         LONGLONG *idle_time = (LONGLONG *)info;
         if (*idle_time == 0) {
@@ -597,7 +582,6 @@ static FARPROC WINAPI hooked_GetProcAddress(HMODULE mod, LPCSTR proc_name) {
     FARPROC result = g_orig_GetProcAddress(mod, proc_name);
     if (!result) return NULL;
 
-    /* Match resolved address first so both name and ordinal lookups are handled safely. */
     void *by_addr = replacement_for_address(result);
     if (by_addr) {
         return (FARPROC)by_addr;

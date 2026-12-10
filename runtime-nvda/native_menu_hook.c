@@ -1,8 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Targeted Win32 menu hook: tracks WM_MENUSELECT / WM_EXITMENULOOP and
- * queries GetMenuItemInfoW in the HMENU-owning process.
- * Filters separators and '&' mnemonics; never guesses owner-drawn menus.
- */
 #include "winlator_native_hooks.h"
 #include <string.h>
 
@@ -35,7 +30,7 @@ static size_t sanitize_menu_label(const wchar_t *src, wchar_t *dst, size_t dst_c
             continue;
         }
         if (c == L'\t') {
-            /* Keep shortcut hint separated cleanly by a single space. */
+
             if (out > 0 && dst[out - 1] != L' ') {
                 dst[out++] = L' ';
             }

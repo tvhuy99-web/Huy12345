@@ -14,7 +14,6 @@ import android.widget.*;
 import com.winlator.R;
 import java.util.*;
 
-/** Voice settings dialog: Engine -> Language -> Voice -> Rate/Pitch/Volume sliders -> Test/Cancel/Save. */
 public final class NvdaVoiceSettingsDialog {
     private static final int SLIDER_STEP = 5;
 

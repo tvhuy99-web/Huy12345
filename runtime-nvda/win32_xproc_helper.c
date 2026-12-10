@@ -1,9 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Cross-process Win32 common control reader (same-architecture helper).
- * Uses only standard Win32 APIs (OpenProcess with minimal rights,
- * VirtualAllocEx/WriteProcessMemory/ReadProcessMemory, SendMessageTimeoutW).
- * Never injects DLLs or calls CreateRemoteThread.
- */
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
 #endif
@@ -220,11 +214,6 @@ static BOOL parse_hwnd(const char *arg, HWND *out_hwnd) {
     return TRUE;
 }
 
-/* Remote memory lifecycle rule:
- * Only call VirtualFreeEx when SendMessageTimeoutW succeeds.
- * If SendMessageTimeoutW fails/times out, do NOT free immediately so a
- * slow target process waking up later will not fault on freed memory.
- */
 static void handle_listview(HWND hwnd) {
     HANDLE hProc = open_window_process(hwnd, NULL);
     if (!hProc) {
@@ -393,7 +382,7 @@ static void handle_treeview(HWND hwnd) {
     DWORD_PTR get_res = 0;
     if (!send_msg_timeout(hwnd, TVM_GETITEMW, 0, (LPARAM)&remote->item,
                           DEFAULT_TIMEOUT_MS, &get_res, NULL)) {
-        /* Do NOT VirtualFreeEx on timeout/failure */
+
         CloseHandle(hProc);
         print_error("send_message_timeout");
         return;
@@ -776,7 +765,6 @@ static void handle_toolbar(HWND hwnd) {
     }
     fputs("]}\n", stdout);
 }
-
 
 static BOOL json_str_val(const char *json, const char *key, char *out, size_t out_sz) {
     char pat[64];

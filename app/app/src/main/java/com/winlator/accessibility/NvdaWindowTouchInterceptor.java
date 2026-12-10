@@ -5,7 +5,6 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.Window;
 
-/** Requests interception at the window, as in GnollHack, bypassing child-view caches. */
 public final class NvdaWindowTouchInterceptor {
     private final View decor;
     private int calls;

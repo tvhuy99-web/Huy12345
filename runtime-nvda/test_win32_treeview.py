@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/win32_treeview.py."""
 from __future__ import annotations
 
@@ -247,7 +246,7 @@ class TestWin32TreeView(unittest.TestCase):
                 "This PC",
                 parent=0,
                 first_child=0x20,
-                c_children=0,  # cChildren is 0, but TVGN_CHILD != 0
+                c_children=0,
                 state=tv.TVIS_EXPANDED | tv.TVIS_SELECTED,
             ),
             0x20: _Node(0x20, "C:", parent=0x10),
@@ -272,9 +271,9 @@ class TestWin32TreeView(unittest.TestCase):
                 0x20,
                 "Documents",
                 parent=0x10,
-                first_child=0,  # Lazy tree: no child handles yet, cChildren > 0
+                first_child=0,
                 c_children=3,
-                state=tv.TVIS_SELECTED | (2 << 12),  # checked
+                state=tv.TVIS_SELECTED | (2 << 12),
             ),
         }
         u32 = _FakeTreeUser32(k32, nodes=nodes, caret_hitem=0x20)
@@ -304,7 +303,7 @@ class TestWin32TreeView(unittest.TestCase):
                 parent=0x2,
                 first_child=0,
                 c_children=0,
-                state=(1 << 12),  # unchecked, not selected
+                state=(1 << 12),
             ),
         }
         u32 = _FakeTreeUser32(k32, nodes=nodes, caret_hitem=0x3)
@@ -322,7 +321,6 @@ class TestWin32TreeView(unittest.TestCase):
 
     def test_parent_walk_caps_at_32_steps_and_handles_cycles(self) -> None:
         k32 = _FakeKernel32()
-        # 40-node deep chain: 1 -> 2 -> ... -> 40
         deep_nodes = {1: _Node(1, "Node 1", parent=0)}
         for i in range(2, 41):
             deep_nodes[i] = _Node(i, f"Node {i}", parent=i - 1)
@@ -334,7 +332,6 @@ class TestWin32TreeView(unittest.TestCase):
         self.assertIn("level:33", info_deep.states)
         self.assertEqual(info_deep.value, "Node 39")
 
-        # Cycle: 0xA <-> 0xB
         cycle_nodes = {
             0xA: _Node(0xA, "Alpha", parent=0xB),
             0xB: _Node(0xB, "Beta", parent=0xA),

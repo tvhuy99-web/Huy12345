@@ -10,7 +10,6 @@ import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import com.winlator.R;
 
-/** Native, TalkBack-readable three-step sliders on the existing NVDA Settings screen. */
 final class NvdaGestureSensitivityControls {
     private NvdaGestureSensitivityControls() { }
 
@@ -47,7 +46,7 @@ final class NvdaGestureSensitivityControls {
         parent.addView(reset,new LinearLayout.LayoutParams(-1,-2));
         reset.setOnClickListener(v->{
             NvdaGesturePreferences defaults=NvdaGesturePreferences.defaults();
-            // Write all three defaults even when a slider already shows that value.
+
             preferences.edit().putInt(NvdaGesturePreferences.DISTANCE,defaults.distanceLevel)
                     .putInt(NvdaGesturePreferences.DURATION,defaults.durationLevel)
                     .putInt(NvdaGesturePreferences.ANGLE,defaults.angleLevel).apply();
@@ -61,7 +60,7 @@ final class NvdaGestureSensitivityControls {
     private static SeekBar slider(Context context, LinearLayout parent,
             SharedPreferences preferences, String key, int level, int format, int[] choices) {
         TextView label=new TextView(context);
-        // The slider exposes its label and current level as one accessible control.
+
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         parent.addView(label);
         SeekBar bar=new SeekBar(context);

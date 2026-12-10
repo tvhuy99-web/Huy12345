@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Bounded multi-level MSAA/UIA + Win32 object browser and standard activator.
 
 Implements:
@@ -35,10 +34,6 @@ from win32_xproc import SMTO_ABORTIFHUNG, Win32API
 from winlator_safe_query import MASKED_VALUE, Win32ControlInfo
 
 
-# ---------------------------------------------------------------------------
-# Win32 Constants
-# ---------------------------------------------------------------------------
-
 GA_ROOT = 2
 GW_CHILD = 5
 GW_HWNDNEXT = 2
@@ -52,10 +47,6 @@ DEFAULT_MAX_ITEMS = 96
 DEFAULT_MAX_DEPTH = 6
 DEFAULT_TIME_BUDGET = 0.25
 
-
-# ---------------------------------------------------------------------------
-# Data Models
-# ---------------------------------------------------------------------------
 
 @dataclass
 class BrowsedObject:
@@ -114,10 +105,6 @@ class ActivationResult:
     method: str = ""
     post_states: List[str] = field(default_factory=list)
 
-
-# ---------------------------------------------------------------------------
-# Low-level Win32 Helpers
-# ---------------------------------------------------------------------------
 
 def _resolve_user32(user32: Any) -> Any:
     if user32 is not None:
@@ -181,10 +168,6 @@ def _is_protected_node(role: str, states: Sequence[str], style: int) -> bool:
         return True
     return False
 
-
-# ---------------------------------------------------------------------------
-# 3.1 & 3.5: ObjectBrowser
-# ---------------------------------------------------------------------------
 
 class ObjectBrowser:
     """Bounded, incremental multi-level browser across Win32 and MSAA/UIA trees."""
@@ -332,7 +315,6 @@ class ObjectBrowser:
         raw_val = node.get("value")
         value = MASKED_VALUE if protected else (str(raw_val) if raw_val is not None else None)
 
-        # 3.5: Missing MSAA/UIA data -> check Win32 source before declaring unavailable
         if (not name or not role) and hwnd:
             w32 = self._try_win32_fallback(hwnd)
             if w32 is not None:
@@ -423,7 +405,6 @@ class ObjectBrowser:
                     continue
                 self._seen_hwnds.add(hwnd)
 
-                # Enqueue MSAA/UIA nodes for this hwnd
                 if self._msaa_provider is not None:
                     try:
                         msaa_nodes = self._msaa_provider(hwnd, depth) or []
@@ -432,14 +413,12 @@ class ObjectBrowser:
                     for node in msaa_nodes:
                         self._queue.append(("msaa", node, depth))
 
-                # Build Win32 entry for this hwnd (skip root container if unknown)
                 entry = self._build_win32_entry(hwnd, depth)
                 if entry is not None and self._should_keep(entry):
                     if entry.dedup_key not in self._seen_keys:
                         self._seen_keys.add(entry.dedup_key)
                         self._collected.append(entry)
 
-                # Enqueue nested child HWNDs
                 if depth < self.max_depth:
                     for child_hwnd in _iter_child_hwnds(self._user32, hwnd):
                         if child_hwnd not in self._seen_hwnds:
@@ -468,10 +447,6 @@ class ObjectBrowser:
             elapsed_s=max(0.0, self._clock() - start),
         )
 
-
-# ---------------------------------------------------------------------------
-# 3.2: Standard Per-Control Verification & Activation
-# ---------------------------------------------------------------------------
 
 def _verify_entry_target(
     u32: Any, entry: BrowsedObject, root_hwnd: int

@@ -1,8 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Targeted Scintilla control hook: reads SCI_GETCURRENTPOS, SCI_GETANCHOR,
- * SCI_GETLINEENDPOSITION, SCI_GETTEXTRANGEFULL (with SCI_GETTEXTRANGE fallback),
- * respects UTF-8/ANSI codepage, and enforces safe buffer bounds.
- */
 #include "winlator_native_hooks.h"
 #include <limits.h>
 #include <string.h>

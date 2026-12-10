@@ -5,11 +5,6 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-/**
- * Single-threaded, shared playback arbiter. Only one utterance is submitted to
- * Android TTS at a time, so stop() can never flush another owner's pending speech.
- * All callbacks must be dispatched on the same thread as enqueue/cancel.
- */
 final class NvdaPlaybackCoordinator {
     enum State { QUEUED, SPEAKING, DONE, CANCELLED, ERROR }
     interface Listener {

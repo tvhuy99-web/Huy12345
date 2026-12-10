@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Lightweight Tolk (screen reader abstraction library) shim for Winlator/Wine.
- * Routes Tolk_Output / Tolk_Speak / Tolk_Silence directly to NvdaAndroidSpeech.
- */
 #define WS_SOURCE "tolk"
 #include "winlator_speech_common.h"
 #include <stdbool.h>

@@ -1,7 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Separate process per DLL: verify normal PE loader and required named exports.
- * Do not unload a DLL that may have installed process-local IAT hooks.
- */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>

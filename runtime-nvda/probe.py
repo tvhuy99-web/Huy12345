@@ -102,7 +102,6 @@ def probe():
                 'minimumNVDAVersion = 2026.1\nlastTestedNVDAVersion = 2026.3\n')
             launcher = prefix / 'drive_c/windows/nvda-launcher.exe'
             shutil.copyfile(ROOT / 'app/app/src/main/assets/nvda/nvda-launcher.exe', launcher)
-            # Production reuses this DLL from the existing Wine installation.
             shutil.copyfile(ROOT / 'runtime-nvda/wfm/.source/libcdio.dll', prefix / 'drive_c/windows/libcdio.dll')
             log = folder / 'nvda.log'
             process = subprocess.Popen([wine, str(launcher), 'probe', runtime], env=env, stdout=output, stderr=output)
@@ -175,8 +174,6 @@ def probe():
             production_ready = False
             try:
                 if ready and initialized and speechDriver and audible and touch and native_hooks:
-                    # Exercise the same start command as Android, not only the
-                    # special logging-enabled probe mode. Require a new session.
                     state = config / 'winlator-status.json'
                     previous = data.get('session')
                     state.unlink(missing_ok=True)

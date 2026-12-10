@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Win32 Menu detection, state reading, Vietnamese speech formatting, and safe navigation.
 
 Implements:
@@ -25,24 +24,19 @@ from win32_xproc import ERROR_TIMEOUT, SMTO_ABORTIFHUNG, Win32API, _decode_utf16
 from winlator_safe_query import Win32ControlInfo
 
 
-# ---------------------------------------------------------------------------
-# Win32 Menu & GUI Thread Constants
-# ---------------------------------------------------------------------------
-
 GUI_CARETBLINKING = 0x00000001
 GUI_INMOVESIZE = 0x00000002
 GUI_INMENUMODE = 0x00000004
 GUI_SYSTEMMENUMODE = 0x00000008
 GUI_POPUPMENUMODE = 0x00000010
 
-OBJID_MENU = -3  # 0xFFFFFFFD
-OBJID_SYSMENU = -1  # 0xFFFFFFFF
+OBJID_MENU = -3
+OBJID_SYSMENU = -1
 
 MN_GETHMENU = 0x01E1
 WM_CONTEXTMENU = 0x007B
 GA_ROOT = 2
 
-# GetMenuItemInfoW masks, types, and states
 MIIM_STATE = 0x00000001
 MIIM_ID = 0x00000002
 MIIM_SUBMENU = 0x00000004
@@ -61,7 +55,6 @@ MFS_GRAYED = 0x00000003
 MFS_CHECKED = 0x00000008
 MFS_HILITE = 0x00000080
 
-# GetMenuState / GetMenuStringW flags
 MF_BYPOSITION = 0x00000400
 MF_GRAYED = 0x00000001
 MF_DISABLED = 0x00000002
@@ -71,7 +64,6 @@ MF_HILITE = 0x00000080
 MF_OWNERDRAW = 0x00000100
 MF_SEPARATOR = 0x00000800
 
-# Keyboard / Virtual Key codes
 KEYEVENTF_KEYUP = 0x0002
 VK_RETURN = 0x0D
 VK_SHIFT = 0x10
@@ -97,10 +89,6 @@ ACTION_TO_VK: Dict[str, int] = {
 
 DEFAULT_MAX_CHARS = 512
 
-
-# ---------------------------------------------------------------------------
-# Win32 Structures
-# ---------------------------------------------------------------------------
 
 class RECT(ctypes.Structure):
     _fields_ = [
@@ -152,16 +140,12 @@ class MENUITEMINFOW(ctypes.Structure):
     ]
 
 
-# ---------------------------------------------------------------------------
-# Data Models
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class MenuContext:
     """Verified Win32 menu context for the active foreground window."""
 
     active: bool
-    kind: str  # "popup", "menubar", "sysmenu", "none"
+    kind: str
     hmenu: int = 0
     owner_hwnd: int = 0
     menu_hwnd: int = 0
@@ -180,10 +164,6 @@ class MenuNavigationResult:
     after: Optional[MenuContext] = None
     menu_info: Optional[Win32ControlInfo] = None
 
-
-# ---------------------------------------------------------------------------
-# Low-level Win32 Helpers
-# ---------------------------------------------------------------------------
 
 def _resolve_user32(user32: Any) -> Any:
     if user32 is not None:
@@ -241,10 +221,6 @@ def _is_same_window_or_owner(user32: Any, candidate_hwnd: int, target_hwnd: int)
     return False
 
 
-# ---------------------------------------------------------------------------
-# 2.1: Menu Context Detection
-# ---------------------------------------------------------------------------
-
 def detect_menu_context(
     user32: Any = None,
     *,
@@ -280,7 +256,6 @@ def detect_menu_context(
             verified=True,
         )
 
-    # Verify menu owner belongs to the foreground window
     menu_owner = int(gui.hwndMenuOwner or 0)
     if menu_owner and not _is_same_window_or_owner(u32, menu_owner, fg_hwnd):
         return MenuContext(
@@ -293,7 +268,6 @@ def detect_menu_context(
 
     effective_owner = menu_owner or fg_hwnd
 
-    # Determine kind
     if flags & GUI_SYSTEMMENUMODE:
         kind = "sysmenu"
     elif flags & GUI_POPUPMENUMODE:
@@ -301,7 +275,6 @@ def detect_menu_context(
     else:
         kind = "menubar"
 
-    # 1. Try #32768 popup menu window -> MN_GETHMENU
     popup_hwnd = 0
     hmenu = 0
     if hasattr(u32, "FindWindowW"):
@@ -313,7 +286,6 @@ def detect_menu_context(
         if hmenu and kind == "menubar":
             kind = "popup"
 
-    # 2. Try GetMenuBarInfo (OBJID_MENU / OBJID_SYSMENU)
     if not hmenu and hasattr(u32, "GetMenuBarInfo"):
         mbi = MENUBARINFO()
         mbi.cbSize = ctypes.sizeof(MENUBARINFO)
@@ -324,7 +296,6 @@ def detect_menu_context(
             if mbi.hwndMenu and not popup_hwnd:
                 popup_hwnd = int(mbi.hwndMenu)
 
-    # 3. Fallback to GetMenu(effective_owner)
     if not hmenu and kind == "menubar" and hasattr(u32, "GetMenu"):
         hmenu = int(u32.GetMenu(effective_owner) or 0)
 
@@ -348,10 +319,6 @@ def detect_menu_context(
         verified=True,
     )
 
-
-# ---------------------------------------------------------------------------
-# 2.2: Menu Item Reading & Vietnamese Speech Formatting
-# ---------------------------------------------------------------------------
 
 def _read_item_via_menuiteminfo(
     u32: Any, hmenu: int, idx: int, max_chars: int = DEFAULT_MAX_CHARS
@@ -467,7 +434,6 @@ def read_active_menu(
             source="win32",
         )
 
-    # Find highlighted item (or recurse into open submenu if needed)
     highlighted_idx = -1
     highlighted_data: Optional[Tuple[str, int, int, int]] = None
 
@@ -517,8 +483,6 @@ def read_active_menu(
     name, shortcut = _split_menu_text(raw_text)
     source = "win32"
 
-    # For owner-drawn menus without Win32 text, use MSAA fallback if provided;
-    # NEVER guess or fabricate a name when no data is available.
     if not name and is_owner_draw and msaa_fallback is not None:
         msaa_name, msaa_shortcut = _extract_msaa_name_and_shortcut(msaa_fallback)
         if msaa_name:
@@ -596,10 +560,6 @@ def format_menu_speech(menu_info: Optional[Win32ControlInfo]) -> str:
 
     return ", ".join(parts) + "."
 
-
-# ---------------------------------------------------------------------------
-# 2.3: Safe Menu Navigation
-# ---------------------------------------------------------------------------
 
 def _send_vk_once(u32: Any, vk: int) -> None:
     u32.keybd_event(vk, 0, 0, 0)

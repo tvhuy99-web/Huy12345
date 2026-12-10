@@ -30,7 +30,6 @@ import time
 from typing import Any, Callable, ClassVar
 
 
-# Process access rights (minimal set required for query + VM read/write/op)
 PROCESS_QUERY_INFORMATION = 0x0400
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_VM_OPERATION = 0x0008
@@ -43,19 +42,15 @@ MINIMAL_PROCESS_ACCESS = (
     | PROCESS_VM_WRITE
 )
 
-# VirtualAllocEx / VirtualFreeEx constants
 MEM_COMMIT = 0x1000
 MEM_RESERVE = 0x2000
 MEM_RELEASE = 0x8000
 PAGE_READWRITE = 0x04
 
-# Maximum remote allocation size (64 KB)
 MAX_REMOTE_ALLOC_SIZE = 65536
 
-# Maximum number of leaked allocation records retained on timeout
 MAX_LEAKED_ALLOCATIONS = 256
 
-# Machine architecture constants (winnt.h)
 IMAGE_FILE_MACHINE_UNKNOWN = 0x0000
 IMAGE_FILE_MACHINE_I386 = 0x014C
 IMAGE_FILE_MACHINE_ARMNT = 0x01C4
@@ -66,15 +61,12 @@ PROCESSOR_ARCHITECTURE_INTEL = 0
 PROCESSOR_ARCHITECTURE_AMD64 = 9
 PROCESSOR_ARCHITECTURE_ARM64 = 12
 
-# SendMessageTimeoutW constants
 SMTO_NORMAL = 0x0000
 SMTO_ABORTIFHUNG = 0x0002
 ERROR_TIMEOUT = 1460
 
-# Subprocess creation flags
 CREATE_NO_WINDOW = 0x08000000
 
-# Common Control messages & masks
 LVM_GETITEMTEXTW = 0x1073
 LVIF_TEXT = 0x0001
 
@@ -93,10 +85,6 @@ TB_GETBUTTONTEXTW = 0x044B
 HDM_GETITEMW = 0x120B
 HDI_TEXT = 0x0002
 
-
-# ---------------------------------------------------------------------------
-# Win32 Structures (32-bit x86 and 64-bit x64 ABI)
-# ---------------------------------------------------------------------------
 
 class SYSTEM_INFO(ctypes.Structure):
     _fields_ = [
@@ -266,10 +254,6 @@ class HDITEMW_64(ctypes.Structure):
     ]
 
 
-# ---------------------------------------------------------------------------
-# Win32 API Binding Layer (lazy & mock-friendly for Linux/Wine/Windows)
-# ---------------------------------------------------------------------------
-
 class Win32API:
     """Thin wrapper around kernel32 and user32 for Windows/Wine & unit testing."""
 
@@ -335,7 +319,6 @@ def detect_process_arch(pid: int, api: Win32API | None = None) -> str:
         raise OSError(f"OpenProcess failed for pid={pid} (error={win32.get_last_error()})")
 
     try:
-        # 1. Try IsWow64Process2 via GetProcAddress
         proc_addr = 0
         if hasattr(k32, "GetModuleHandleW") and hasattr(k32, "GetProcAddress"):
             h_k32 = k32.GetModuleHandleW("kernel32.dll")
@@ -355,7 +338,6 @@ def detect_process_arch(pid: int, api: Win32API | None = None) -> str:
                     return _arch_from_machine(process_machine.value)
                 return _arch_from_machine(native_machine.value)
 
-        # 2. Fallback: GetNativeSystemInfo + IsWow64Process (Wine-compatible)
         sys_info = SYSTEM_INFO()
         k32.GetNativeSystemInfo(ctypes.byref(sys_info))
         if sys_info.wProcessorArchitecture not in (
@@ -387,13 +369,8 @@ def _resolve_is_wow64_process2(k32: Any, proc_addr: Any) -> Callable[..., Any]:
             ctypes.POINTER(ctypes.c_uint16),
         )
         return proto(proc_addr)
-    # Non-Windows mock fallback
     return getattr(k32, "IsWow64Process2")
 
-
-# ---------------------------------------------------------------------------
-# RemoteMemoryGuard
-# ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class LeakedAllocation:
@@ -586,10 +563,6 @@ class RemoteMemoryGuard:
         return buf.raw[: bytes_read.value]
 
 
-# ---------------------------------------------------------------------------
-# CrossProcessReader
-# ---------------------------------------------------------------------------
-
 def _decode_utf16_z(raw: bytes) -> str:
     text = raw.decode("utf-16-le", errors="replace")
     nul = text.find("\x00")
@@ -655,7 +628,6 @@ class CrossProcessReader:
                 raise TimeoutError(
                     f"Circuit breaker open for pid={pid} ({remaining:.2f}s remaining)"
                 )
-            # Cooldown expired: allow a half-open probe
             state.open_until = 0.0
             RemoteMemoryGuard.clear_pid_tripped(pid)
 

@@ -9,7 +9,6 @@ import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
 import java.util.*;
 
-/** Raw touch while Android touch exploration is off. Profiles never alter overlay controls. */
 public final class NvdaTouchController implements AutoCloseable, NvdaGestureActionDialog.Executor {
     private enum Mode { NORMAL, MENU, KEYBOARD, FUNCTIONS, DIGITS, EXIT, ASSIGNED, EDIT_CHOICE, EDIT_NUMBER }
     private final XServerDisplayActivity activity;private final NvdaController nvda;
@@ -312,8 +311,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private Object tapContext() {
         if(!isEnabled()||!activity.hasWindowFocus()||activity.isFinishing()||activity.getXServer()==null)return null;
         syncBindings();
-        // The sample captures its game context. Winlator can observe the X
-        // target, profile, local mode and held modifiers, not private game state.
+
         return Arrays.asList(mode,activity.getXServer().windowManager.getFocusedWindow(),profileData,
                 modifiers.snapshot(),NvdaGesturePreferences.allowRiskyRecovery(activity.getPreferences()));
     }
@@ -329,7 +327,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     private void gesture(int fingers,String kind) {
         if(!isEnabled())return;
-        // Valid new gesture replaces old speech, not the ordered key events.
+
         voiceGeneration++;pendingRescue=null;
         if(rescueReady&&rescueVoice.isSpeaking())rescueVoice.stop();
         nvda.discardSpeechFeedback();
@@ -430,7 +428,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         shortcutPending=false;
         if(shortcutNameDialog!=null){shortcutNameDialog.dismiss();shortcutNameDialog=null;}
     }
-    /** Close the local board without passing Escape or a queued tap to the guest. */
+
     public boolean closeAssignedOverlay() {
         if(mode!=Mode.ASSIGNED||!isEnabled())return false;
         touchInput.cancel();
@@ -455,8 +453,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         return false;
     }
     static boolean assignedExitGesture(NvdaGestureBindings bindings,int fingers,String kind) {
-        // Keep the fixed navigation/activation controls and a fixed escape route,
-        // even if the user has remapped the default three-finger swipe.
+
         if(fingers==3&&kind.equals("left"))return true;
         if(fingers==3&&kind.equals("tap"))return false;
         if(fingers==1&&Arrays.asList("up","down","left","right","tap","double").contains(kind))return false;
@@ -491,7 +488,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if("assigned_gestures".equals(action)) {announce(assignedItem());return;}
         NvdaDiagnosticLog.record("assigned.execute","source=gesture; gesture="+id);
         currentGesture=id;
-        // Nested overlays use their existing navigation and confirmation behavior.
+
         if(Arrays.asList("menu","keyboard","function_keys","digit_keys","exit","create_shortcut").contains(action))normal(true);
         perform(action);
     }

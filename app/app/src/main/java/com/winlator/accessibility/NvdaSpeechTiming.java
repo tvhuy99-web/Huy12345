@@ -2,10 +2,6 @@ package com.winlator.accessibility;
 
 import java.util.LinkedHashMap;
 
-/** Bounded timing correlation keyed by actual Android utterance IDs.
- * Callback receipt is not acoustic onset, and stop callback is not acoustic silence.
- * No text is retained. Missing callbacks are not fabricated.
- */
 final class NvdaSpeechTiming {
     private static final int LIMIT=128;
     private static final class Sample {

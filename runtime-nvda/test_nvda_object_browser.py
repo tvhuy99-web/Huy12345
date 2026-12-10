@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Unit tests for runtime-nvda/nvda_object_browser.py."""
 from __future__ import annotations
 
@@ -134,14 +133,11 @@ class TestObjectBrowser(unittest.TestCase):
     def test_nested_traversal_prioritization_and_dedup(self) -> None:
         u32 = _FakeBrowserUser32(root_hwnd=0x1000)
         u32.add_window(_FakeWindow(0x1000, class_name="Dialog"))
-        # Depth 1: hidden button, visible statictext, visible panel
         u32.add_window(_FakeWindow(0x1001, parent=0x1000, class_name="Button", text="Ẩn", visible=False))
         u32.add_window(_FakeWindow(0x1002, parent=0x1000, class_name="TStaticText", text="Thông báo", visible=True))
         u32.add_window(_FakeWindow(0x1003, parent=0x1000, class_name="Panel", visible=True))
-        # Depth 2 under Panel: visible button
         u32.add_window(_FakeWindow(0x1004, parent=0x1003, class_name="Button", text="Lưu", visible=True))
 
-        # MSAA provider returns a duplicate of button "Lưu" plus a nested MSAA link
         def msaa_provider(hwnd: int, depth: int):
             if hwnd == 0x1004:
                 return [
@@ -172,17 +168,14 @@ class TestObjectBrowser(unittest.TestCase):
         self.assertFalse(res.has_more)
         self.assertTrue(res.refreshed)
 
-        # Dedup: (0x1004, 0, "button", "Lưu") appears only once
         luu_count = sum(1 for it in res.items if it.name == "Lưu" and it.role == "button")
         self.assertEqual(luu_count, 1)
 
-        # Prioritization: visible interactive items before visible statictext, hidden last
         names = [it.name for it in res.items]
-        self.assertIn("Thông báo", names)  # informative non-interactive preserved
+        self.assertIn("Thông báo", names)
         self.assertLess(names.index("Lưu"), names.index("Thông báo"))
         self.assertLess(names.index("Thông báo"), names.index("Ẩn"))
 
-        # Must NEVER change focus during browsing
         self.assertEqual(u32.focused_hwnds, [])
 
     def test_bounds_max_items_depth_time_budget_and_continuation(self) -> None:
@@ -192,7 +185,6 @@ class TestObjectBrowser(unittest.TestCase):
             u32.add_window(
                 _FakeWindow(0x2000 + i, parent=0x2000, class_name="Button", text=f"Nút {i}")
             )
-        # Depth > max_depth=1 should be skipped
         u32.add_window(_FakeWindow(0x2100, parent=0x2001, class_name="Button", text="Quá sâu"))
 
         browser = ob.ObjectBrowser(max_items=3, max_depth=1, time_budget=1.0, user32=u32)
@@ -206,11 +198,9 @@ class TestObjectBrowser(unittest.TestCase):
         self.assertFalse(r2.refreshed)
         self.assertNotIn("Quá sâu", [it.name for it in r2.items])
 
-        # Refresh when structure_sig changes
         r3 = browser.browse(0x2000, pid=1, structure_sig="s2", continue_existing=True)
         self.assertTrue(r3.refreshed)
 
-        # Time budget limit
         ticks = iter([0.0, 0.05, 0.30])
         browser_t = ob.ObjectBrowser(
             max_items=96, max_depth=6, time_budget=0.25, user32=u32, clock=lambda: next(ticks, 0.30)
@@ -234,7 +224,6 @@ class TestObjectBrowser(unittest.TestCase):
             _FakeWindow(0x3002, parent=0x3000, class_name="Button", text="Xác nhận")
         )
 
-        # MSAA node for 0x3002 is missing both name and role -> must fall back to Win32
         def msaa_provider(hwnd: int, _depth: int):
             if hwnd == 0x3002:
                 return [{"hwnd": 0x3002, "child_id": 0, "role": "", "name": "", "visible": True}]
@@ -300,28 +289,24 @@ class TestActivateBrowsedObject(unittest.TestCase):
         focused: list[int] = []
         focus_fn = lambda h: (focused.append(h), True)[1]
 
-        # Button BM_CLICK
         r_btn = ob.activate_browsed_object(
             ob.BrowsedObject(hwnd=0x5001, role="button"), 0x5000, user32=u32
         )
         self.assertTrue(r_btn.ok)
         self.assertEqual(r_btn.method, "BM_CLICK")
 
-        # CheckBox BM_CLICK + post-state verification
         r_chk = ob.activate_browsed_object(
             ob.BrowsedObject(hwnd=0x5002, role="checkbox"), 0x5000, user32=u32
         )
         self.assertTrue(r_chk.ok)
         self.assertIn("checked", r_chk.post_states)
 
-        # Tab TCM_SETCURSEL
         r_tab = ob.activate_browsed_object(
             ob.BrowsedObject(hwnd=0x5003, role="tab", position=(2, 4)), 0x5000, user32=u32
         )
         self.assertTrue(r_tab.ok)
         self.assertEqual(r_tab.method, "TCM_SETCURSEL")
 
-        # ComboBox focus + CB_SHOWDROPDOWN
         r_cb = ob.activate_browsed_object(
             ob.BrowsedObject(hwnd=0x5004, role="combobox"), 0x5000, user32=u32, focus_fn=focus_fn
         )
@@ -329,7 +314,6 @@ class TestActivateBrowsedObject(unittest.TestCase):
         self.assertEqual(r_cb.method, "CB_SHOWDROPDOWN")
         self.assertIn(0x5004, focused)
 
-        # Toolbar TB_PRESSBUTTON
         r_tb = ob.activate_browsed_object(
             ob.BrowsedObject(hwnd=0x5005, role="toolbarbutton", command_id=101),
             0x5000,
@@ -338,7 +322,6 @@ class TestActivateBrowsedObject(unittest.TestCase):
         self.assertTrue(r_tb.ok)
         self.assertEqual(r_tb.method, "TB_PRESSBUTTON")
 
-        # Link / MenuItem via doAction (and failure when missing)
         called = []
         r_link = ob.activate_browsed_object(
             ob.BrowsedObject(hwnd=0, role="link", do_action=lambda: (called.append(1), True)[1]),
@@ -352,7 +335,6 @@ class TestActivateBrowsedObject(unittest.TestCase):
         )
         self.assertFalse(r_menu_fail.ok)
 
-        # Edit, ListView, Slider focus
         for h, role in ((0x5006, "edit"), (0x5007, "listview"), (0x5008, "slider")):
             r_f = ob.activate_browsed_object(
                 ob.BrowsedObject(hwnd=h, role=role), 0x5000, user32=u32, focus_fn=focus_fn

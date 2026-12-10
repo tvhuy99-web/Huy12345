@@ -108,7 +108,7 @@ public class NvdaGestureBindingsTest {
         NvdaGestureBindings b=new NvdaGestureBindings("");
         assertTrue(recovery(b,3,"tap",false));
         assertTrue(recovery(b,3,"double",false));
-        assertTrue(recovery(b,4,"tap",false)); // unassigned produces the short notice
+        assertTrue(recovery(b,4,"tap",false));
         assertFalse(recovery(b,2,"tap",true));
         for(String action:new String[]{"key:Ctrl+Enter","key:Ctrl+Tab","enter","key:F1","none"}) {
             b.set("3:tap",action);
@@ -148,7 +148,6 @@ public class NvdaGestureBindingsTest {
         assertFalse(riskyCheck.allowCancelledTap(3, "tap", null, false));
         assertTrue(riskyCheck.allowCancelledTap(3, "tap", null, true));
 
-        // Existing version 1 profile with old mappings and defaults stays intact.
         String legacyProfile = "{\"version\":1,\"mappings\":{\"4:tap\":\"nav_current\",\"3:hold\":\"read_status_bar\",\"1:up\":\"key:Ctrl+Z\"}}";
         NvdaGestureBindings loaded = NvdaGestureBindings.parseStrict(legacyProfile);
         assertEquals("nav_current", loaded.action("4:tap"));

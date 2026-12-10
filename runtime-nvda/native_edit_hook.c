@@ -1,9 +1,3 @@
-/* SPDX-License-Identifier: MIT
- * Targeted Win32 Edit control hook: tracks EM_GETSEL, line/char/selection
- * with a strict <= 4096 character memory cap, ES_PASSWORD protection
- * (never reads, caches, or sends plaintext for password fields), and
- * UTF-16 surrogate-pair safety.
- */
 #include "winlator_native_hooks.h"
 #include <string.h>
 
@@ -70,7 +64,6 @@ void native_edit_handle_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     if (!is_trigger_message(msg)) return;
     if (!is_edit_control(hwnd)) return;
 
-    /* Check password style BEFORE reading any text or selection. */
     if (is_password_edit(hwnd)) {
         if (g_last_edit_hwnd != hwnd || msg == WM_SETFOCUS) {
             g_last_edit_hwnd = hwnd;
@@ -130,7 +123,7 @@ void native_edit_handle_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             buf[buf_len] = L'\0';
         }
     } else if (total_len > NATIVE_EDIT_MAX_CHARS) {
-        /* Large edit control: read only the current line, capped to <= 4096 chars. */
+
         buf[0] = (wchar_t)NATIVE_EDIT_MAX_CHARS;
         LRESULT got = SendMessageW(hwnd, EM_GETLINE, (WPARAM)line, (LPARAM)buf);
         if (got > 0) {

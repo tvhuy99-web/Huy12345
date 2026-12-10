@@ -4,7 +4,6 @@ import android.os.Handler;
 import android.view.MotionEvent;
 import java.util.*;
 
-/** Tracks a complete contact session, including fingers released before the final UP. */
 public final class NvdaGestureRecognizer {
     public interface Listener { void onGesture(int fingers, String gesture); }
     public interface TapWaitPolicy { boolean shouldWaitForMultiTap(int fingers); }
@@ -50,7 +49,7 @@ public final class NvdaGestureRecognizer {
     public void setTapWaitPolicy(TapWaitPolicy policy) {this.tapWaitPolicy=policy;}
     public void setCancelledTapPolicy(CancelledTapPolicy policy) {this.cancelledTapPolicy=policy;}
     public void setTapContext(java.util.function.Supplier<Object> context) {tapContext=Objects.requireNonNull(context);}
-    // Freeze the tuning at ACTION_DOWN so an in-progress gesture never changes rules.
+
     void setSwipeSettings(NvdaGesturePreferences settings) {swipeSettings=Objects.requireNonNull(settings);}
     public void cancel() {record("LOCAL_CANCEL","bỏ",lastEventTime);clearPending();resetSession();}
     private void cancelLiveHold() {
@@ -101,7 +100,7 @@ public final class NvdaGestureRecognizer {
         if(recent.size()==8)recent.removeFirst();
         recent.addLast(summary(end,result,time));
     }
-    /** Bounded, memory-only metadata; no absolute coordinates, window text or input content. */
+
     public void clearDiagnostics(){recent.clear();maximumReceivedFingers=0;joins="";moveFrames=multiMoveFrames=0;}
     public String diagnostics() {
         String text="Ngón tối đa đã nhận: "+maximumReceivedFingers+"\n"+String.join("\n",recent);
@@ -113,7 +112,7 @@ public final class NvdaGestureRecognizer {
     private void flushPending() {
         if(pending!=null) {
             int count=pendingFingers,number=taps;boolean recovered=pendingRecovered;Object owner=pendingOwner;clearPending();
-            // A new non-tap gesture must not accidentally confirm a recovered tap.
+
             if(!recovered&&owner!=null&&owner.equals(tapContext.get()))emitTap(count,number,false);
         }
     }
@@ -140,7 +139,7 @@ public final class NvdaGestureRecognizer {
                 if(fingers==1)singlePath.add(x,y);
             }
             if(fingers==2&&active.size()==2) {
-                // Stable pointer IDs, recorded only while both fingers are down.
+
                 Trace first=traces.get(primaryId),second=traces.get(splitId);
                 if(first!=null&&second!=null)twoPath.addPair(first.x,first.y,second.x,second.y);
             }
@@ -195,13 +194,12 @@ public final class NvdaGestureRecognizer {
             }
             String shared=twoPath.resolve(distance,axisRatio);
             if(shared==null) {noteReject("đường_vuốt_hai_ngón_không_rõ");return null;}
-            // twoPath already verified both fingers moved together along the shared path
-            // while both were touching, so post-lift drift of the remaining finger cannot break it.
+
             return shared;
         }
         if(totalLength/fingers<distance) {noteReject("vuốt_quá_ngắn");return null;}
         if(Math.hypot(dx,dy)<totalLength*AGREEMENT) {noteReject("ngón_lệch_hướng");return null;}
-        // A hand swipe need not move every finger the same distance. Use its common vector.
+
         if(fingers>=3)return Math.abs(dx)>=Math.abs(dy)?(dx>0?"right":"left"):(dy>0?"down":"up");
         String dir=direction(dx,dy);
         if(dir==null)noteReject("vuốt_chéo");
@@ -242,8 +240,7 @@ public final class NvdaGestureRecognizer {
             if(taps==3) {boolean synthetic=pendingRecovered;clearPending();emitTap(count,3,synthetic);return;}
         } else {
             if(recovered)clearPending();else flushPending();
-            // Recovery always waits for the multi-tap window: Android can
-            // cancel before the intended fourth contact has arrived.
+
             if(!recovered&&tapWaitPolicy!=null&&!tapWaitPolicy.shouldWaitForMultiTap(count)) {
                 emitTap(count,1,false);return;
             }
@@ -261,15 +258,14 @@ public final class NvdaGestureRecognizer {
 
     private boolean canRecoverCancelledTap(MotionEvent event) {
         long elapsed=event.getEventTime()-downTime;
-        // FLAG_CANCELED is normally set on ACTION_CANCEL itself. Only a
-        // cancelled POINTER_UP is rejected unconditionally in onTouch.
+
         String reason=null;
         if(cancelledTapPolicy==null||!session||invalid||released||splitLateJoin)reason="invalid-session";
         else if(fingers<3||fingers>4||fingers!=traces.size()||!matchesActive(event))reason="pointer-mismatch";
         else if(elapsed<0||elapsed>700)reason="duration";
         else if(sessionOwner==null||!sessionOwner.equals(tapContext.get()))reason="context-changed";
         if(reason!=null) {NvdaDiagnosticLog.record("gesture.recovery.rejected","reason="+reason+"; flags="+event.getFlags());return false;}
-        // Sample app: movement threshold independent of ordinary tap slop.
+
         float threshold=Math.min(32*density,distance*.6f);
         for(int i=0;i<event.getPointerCount();i++) {
             Trace trace=traces.get(event.getPointerId(i));
@@ -287,7 +283,7 @@ public final class NvdaGestureRecognizer {
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_CANCEL ||
                 (action==MotionEvent.ACTION_POINTER_UP&&(event.getFlags()&MotionEvent.FLAG_CANCELED)!=0)) {
-            // A cancelled drag, palm rejection or local cancellation is never a key.
+
             if(action==MotionEvent.ACTION_CANCEL&&canRecoverCancelledTap(event)) {
                 int count=fingers;long time=event.getEventTime();
                 record("CANCEL","ứng_viên_khôi_phục_chạm",time);
@@ -322,8 +318,7 @@ public final class NvdaGestureRecognizer {
             } else if(!released&&active.size()==1&&splitId==-1) {
                 splitId=id;splitDownTime=event.getEventTime();splitLateJoin=allowLateSplit;
             } else if(splitLateJoin) {
-                // Preserve late two-finger split taps, but permit the sample's
-                // 400 ms multi-finger join when the third finger arrives.
+
                 if(active.size()==2&&elapsed<=MULTI_JOIN_MAX&&still())splitLateJoin=false;
                 else invalid=true;
             }
