@@ -74,7 +74,7 @@ public class NvdaGestureActionDialogTest {
     @Test public void invalidCustomShortcutStaysEditableAndClosingClearsAllModifiers() {
         choose("hold_ctrl");root.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();idle();
         AlertDialog editor=ShadowAlertDialog.getLatestAlertDialog();EditText input=editor.findViewById(android.R.id.edit);
-        input.setText("Ctrl+C+V");editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
+        input.setText("Ctrl+C+C");editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
         assertTrue(editor.isShowing());assertNotNull(input.getError());assertTrue(output.shortcuts.isEmpty());
         panel.close();idle();assertFalse(editor.isShowing());assertFalse(root.isShowing());assertFalse(output.modifiers.isHeld());
     }
