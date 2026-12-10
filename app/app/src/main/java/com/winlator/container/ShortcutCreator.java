@@ -22,7 +22,7 @@ public final class ShortcutCreator {
     public static boolean isAvailable(Container container,String path) {
         if(path==null||path.length()>2048||!path.matches("(?i)^[a-z]:\\\\[^\\r\\n\\p{Cntrl}]+\\.exe$"))return false;
         String base=suggestedName(path).toLowerCase(Locale.ROOT);
-        if(java.util.Arrays.asList("wfm","nvda","nvdahelperremoteloader","explorer","services","winedevice","rpcss","start").contains(base))return false;
+        if(java.util.Arrays.asList("wfm","winlator-launcher","nvda","nvdahelperremoteloader","explorer","services","winedevice","rpcss","start").contains(base))return false;
         String lower=path.toLowerCase(Locale.ROOT);
         if(lower.startsWith("c:\\windows\\")||lower.startsWith("c:\\winlator-nvda\\"))return false;
         try {

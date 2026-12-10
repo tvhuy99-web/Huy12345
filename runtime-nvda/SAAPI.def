@@ -1,0 +1,7 @@
+EXPORTS
+    SA_SayA
+    SA_SayW
+    SA_BrlShowTextA
+    SA_BrlShowTextW
+    SA_StopAudio
+    SA_IsRunning

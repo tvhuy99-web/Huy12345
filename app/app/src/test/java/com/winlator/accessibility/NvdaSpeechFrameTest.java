@@ -12,7 +12,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28)
 public class NvdaSpeechFrameTest {
     @Test public void onlyKnownApiLabelsCanReachDiagnosticHistory() {
-        for(String api:new String[]{"nvda_controller","tolk","sapi","uia_notification"})
+        for(String api:new String[]{"nvda_controller","tolk","sapi","uia_notification","boyctrl","zdsr","saapi","dolphin","universal_speech","sral","pctalker","jaws","window_eyes"})
             assertEquals(api,NvdaAndroidSpeech.diagnosticApi(api));
         assertEquals("unknown",NvdaAndroidSpeech.diagnosticApi("private-text"));
         assertEquals("unknown",NvdaAndroidSpeech.diagnosticApi(""));

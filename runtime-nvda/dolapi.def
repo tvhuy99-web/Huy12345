@@ -1,0 +1,4 @@
+EXPORTS
+    DolAccess_GetSystem
+    DolAccess_Action
+    DolAccess_Command

@@ -12,7 +12,7 @@ public class NvdaShortcutTest {
         for(String key:new String[]{"Ctrl","Windows","Alt","Shift","Escape","Tab","PageUp","PageDown","Backspace","Delete","0","F1","F12"})assertFalse(NvdaShortcut.parse(key).canonical().isEmpty());
     }
     @Test public void rejectsScriptsMultipleKeysAndInvalidFunctionKeys() {
-        for(String text:new String[]{"","Ctrl++C","ctrl+ctrl+c","Ctrl+C+V","F13","rm -rf","Ctrl+;","C;D","Windows+","Alt+Shift"}) {
+        for(String text:new String[]{"","Ctrl++C","ctrl+ctrl+c","Ctrl+C+C","F13","rm -rf","Ctrl+;","C;D","Windows+","Alt+Shift",".","..Up",".A, B","A,,B"}) {
             try{NvdaShortcut.parse(text);fail(text);}catch(IllegalArgumentException expected){}
         }
     }
@@ -38,5 +38,27 @@ public class NvdaShortcutTest {
         assertEquals("Windows+E",NvdaGestureBindings.shortcutFor("key:Windows+E"));
         assertEquals("Windows+Tab",NvdaGestureBindings.shortcutFor("key:Windows+Tab"));
         assertEquals("Windows",NvdaGestureBindings.shortcutFor("key:Windows"));
+    }
+    @Test public void supportsHoldPrefixMultiKeyChordsAndSequences() {
+        NvdaShortcut holdUp=NvdaShortcut.parse(".Up");
+        assertTrue(holdUp.hold);
+        assertEquals(".up",holdUp.canonical());
+        assertEquals(".Up",holdUp.display());
+        assertEquals("Giữ Up",holdUp.label());
+        assertEquals(".w",NvdaShortcut.parse("hold:w").canonical());
+        assertEquals(".period",NvdaShortcut.parse(".period").canonical());
+
+        NvdaShortcut diagonal=NvdaShortcut.parse(".Up+Right");
+        assertTrue(diagonal.hold);
+        assertEquals(Arrays.asList("up","right"),diagonal.keys);
+        assertEquals(".Up+Right",diagonal.display());
+        assertEquals("Giữ Up+Right",diagonal.label());
+
+        NvdaShortcut seq=NvdaShortcut.parse("I, Down, Enter");
+        assertTrue(seq.isSequence());
+        assertEquals(3,seq.steps.size());
+        assertEquals("i, down, enter",seq.canonical());
+        assertEquals("I, Down, Enter",seq.display());
+        assertEquals("Chuỗi I, Down, Enter",seq.label());
     }
 }

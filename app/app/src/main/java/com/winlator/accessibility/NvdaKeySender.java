@@ -9,30 +9,100 @@ public final class NvdaKeySender {
     private final Handler handler;private final Sink sink;
     private final ArrayDeque<Runnable> waiting=new ArrayDeque<>();
     private final List<XKeycode> owned=new ArrayList<>();
-    private Runnable release;private boolean busy;private int generation;
+    private final LinkedHashSet<XKeycode> persistentHeld=new LinkedHashSet<>();
+    public static final String PREF_KEY_HOLD_MS="nvda_key_hold_ms";
+    public static final int DEFAULT_KEY_HOLD_MS=0;
+    public static final int[] KEY_HOLD_OPTIONS={0,15,25,40};
+    private Runnable release;private boolean busy;private int generation;private int keyHoldMs=40;
     public NvdaKeySender(Handler handler,Sink sink) {this.handler=handler;this.sink=sink;}
+    public void setKeyHoldMs(int ms) {this.keyHoldMs=Math.max(0,Math.min(100,ms));}
+    public int getKeyHoldMs() {return keyHoldMs;}
+    public static int readKeyHoldMs(android.content.SharedPreferences preferences) {
+        if(preferences==null)return DEFAULT_KEY_HOLD_MS;
+        int value=preferences.getInt(PREF_KEY_HOLD_MS,DEFAULT_KEY_HOLD_MS);
+        for(int option:KEY_HOLD_OPTIONS)if(option==value)return value;
+        return Math.max(0,Math.min(100,value));
+    }
     public boolean send(NvdaShortcut shortcut,Runnable delivered) {return send(shortcut,delivered,()->{});}
     public boolean send(NvdaShortcut shortcut,Runnable delivered,Runnable failed) {
-        if(waiting.size()>=16) {NvdaDiagnosticLog.record("keys.rejected","Queue full");return false;}
+        List<NvdaShortcut> steps=shortcut.steps;
+        if(waiting.size()+steps.size()>16) {NvdaDiagnosticLog.record("keys.rejected","Queue full");return false;}
         NvdaDiagnosticLog.record("keys.queued",NvdaDiagnosticLog.shortcut(shortcut.canonical()));
-        waiting.add(()->{
-            int request=generation;
+        for(int i=0;i<steps.size();i++) {
+            final NvdaShortcut step=steps.get(i);
+            final boolean isLast=(i==steps.size()-1);
+            waiting.add(()->{
+                int request=generation;
+                try {
+                    for(String modifier:step.modifiers)press(key(modifier));
+                    for(String k:step.keys)press(key(k));
+                    release=()->{
+                        boolean released=releaseOwned();busy=false;release=null;
+                        NvdaDiagnosticLog.record(released?"keys.delivered":"keys.failed",NvdaDiagnosticLog.shortcut(step.canonical()));
+                        if(request==generation) {
+                            if(!released)failed.run();
+                            else if(isLast)delivered.run();
+                        }
+                        next();
+                    };
+                    if(keyHoldMs<=0)release.run();else handler.postDelayed(release,keyHoldMs);
+                }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);release=null;releaseOwned();busy=false;if(request==generation)failed.run();next();}
+            });
+        }
+        next();return true;
+    }
+    public boolean toggleHold(NvdaShortcut shortcut) {
+        List<XKeycode> codes=new ArrayList<>();
+        for(String name:shortcut.allKeys()) {
+            XKeycode code=key(name);
+            if(!codes.contains(code))codes.add(code);
+        }
+        boolean allHeld=!codes.isEmpty();
+        for(XKeycode code:codes) {if(!persistentHeld.contains(code)) {allHeld=false;break;}}
+        if(allHeld) {
+            for(int i=codes.size()-1;i>=0;i--) {
+                XKeycode code=codes.get(i);
+                persistentHeld.remove(code);
+                try {
+                    NvdaDiagnosticLog.record("keys.hold.release","key="+traceKey(code));
+                    sink.release(code);
+                }catch(Exception e) {NvdaDiagnosticLog.error("keys.release.failed",e);}
+            }
+            return false;
+        }
+        for(XKeycode code:codes) {
+            owned.remove(code);
+            if(persistentHeld.add(code)) {
+                try {
+                    NvdaDiagnosticLog.record("keys.hold.press","key="+traceKey(code));
+                    if(!sink.pressed(code))sink.press(code);
+                }catch(Exception e) {
+                    persistentHeld.remove(code);
+                    NvdaDiagnosticLog.error("keys.error",e);
+                }
+            }
+        }
+        return true;
+    }
+    public boolean hasHeldKeys() {return !persistentHeld.isEmpty();}
+    public int getHeldKeyCount() {return persistentHeld.size();}
+    public boolean isKeyHeld(XKeycode key) {return persistentHeld.contains(key);}
+    public int releaseHeldKeys() {
+        if(persistentHeld.isEmpty())return 0;
+        List<XKeycode> snapshot=new ArrayList<>(persistentHeld);
+        persistentHeld.clear();
+        for(int i=snapshot.size()-1;i>=0;i--) {
+            XKeycode code=snapshot.get(i);
             try {
-                for(String modifier:shortcut.modifiers)press(key(modifier));
-                press(key(shortcut.key));
-                release=()->{
-                    boolean released=releaseOwned();busy=false;release=null;
-                    NvdaDiagnosticLog.record(released?"keys.delivered":"keys.failed",NvdaDiagnosticLog.shortcut(shortcut.canonical()));
-                    if(request==generation) {if(released)delivered.run();else failed.run();}next();
-                };
-
-                handler.postDelayed(release,40);
-            }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);release=null;releaseOwned();busy=false;if(request==generation)failed.run();next();}
-        });next();return true;
+                NvdaDiagnosticLog.record("keys.hold.release","key="+traceKey(code));
+                sink.release(code);
+            }catch(Exception e) {NvdaDiagnosticLog.error("keys.release.failed",e);}
+        }
+        return snapshot.size();
     }
     private void press(XKeycode key) {
         NvdaDiagnosticLog.record("keys.press", "key="+traceKey(key));
-        if(!sink.pressed(key) && !owned.contains(key)) {owned.add(key);sink.press(key);}
+        if(!sink.pressed(key) && !owned.contains(key) && !persistentHeld.contains(key)) {owned.add(key);sink.press(key);}
     }
     private void next() {if(!busy && !waiting.isEmpty()) {busy=true;waiting.remove().run();}}
     private boolean releaseOwned() {
@@ -53,7 +123,7 @@ public final class NvdaKeySender {
             default:return NvdaDiagnosticLog.shortcut(key.name().substring(4));
         }
     }
-    public void cancel() {NvdaDiagnosticLog.record("keys.cancel","Release owned keys; queued="+waiting.size());generation++;waiting.clear();if(release!=null)handler.removeCallbacks(release);release=null;releaseOwned();busy=false;}
+    public void cancel() {NvdaDiagnosticLog.record("keys.cancel","Release owned keys; queued="+waiting.size()+"; held="+persistentHeld.size());generation++;waiting.clear();if(release!=null)handler.removeCallbacks(release);release=null;releaseOwned();releaseHeldKeys();busy=false;}
     public static XKeycode key(String key) {
         String name;
         switch(key) {

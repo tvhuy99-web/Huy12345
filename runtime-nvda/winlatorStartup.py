@@ -980,10 +980,22 @@ def activate_window(hwnd):
     return USER32.GetForegroundWindow() == hwnd
 
 
+def _launch_winlator_exe(exe_path, workdir='C:\\windows'):
+    if not exe_path or not os.path.isfile(exe_path):
+        return False
+    try:
+        res = ctypes.windll.shell32.ShellExecuteW(0, 'open', exe_path, None, workdir, 1)
+        return int(res or 0) > 32
+    except Exception:
+        return False
+
+
 def switch_window(files_only=False, reverse=False):
     current = USER32.GetForegroundWindow()
     choices = [row for row in runtime_windows() if (row[2]=='WFM-MainWnd' if files_only else row[0]!=current)]
     if not choices:
+        if files_only and _launch_winlator_exe(r'C:\winlator-nvda\filemanager\wfm.exe'):
+            ui.message('Đang mở Trình quản lý tệp.'); return
         ui.message('Không có cửa sổ khác đang mở.' if not files_only else 'Trình quản lý tệp chưa mở.'); return
     hwnd, title, kind = choices[-1 if reverse else 0]
     activate_window(hwnd)
@@ -991,9 +1003,14 @@ def switch_window(files_only=False, reverse=False):
 
 
 def shell_action(action):
+    launcher = USER32.FindWindowW('WL-LauncherWnd', None)
     tray = USER32.FindWindowW('Shell_TrayWnd', None)
     desktop = USER32.FindWindowW('Progman', None)
     if action == 'start_menu':
+        if launcher:
+            activate_window(launcher)
+            USER32.PostMessageW(launcher, 0x8002, 0, 0)
+            ui.message('Chương trình.'); return 'changed'
         start = USER32.GetDlgItem(tray, 0) if tray else None
         kind = ctypes.create_unicode_buffer(64)
         if start:
@@ -1008,6 +1025,12 @@ def shell_action(action):
             ui.message('Môi trường Wine này không hỗ trợ hộp thoại Run (Windows+R). Dùng Trình quản lý tệp để mở chương trình.'); return 'unavailable'
         keyboardHandler.KeyboardInputGesture.fromName('windows+r').send()
         return 'pending'
+    elif launcher:
+        activate_window(launcher)
+        USER32.PostMessageW(launcher, 0x8001, 0, 0)
+        ui.message('Màn hình chính.'); return 'changed'
+    elif _launch_winlator_exe(r'C:\winlator-nvda\launcher\winlator-launcher.exe'):
+        ui.message('Đang mở Màn hình chính.'); return 'pending'
     elif desktop:
         if not activate_window(desktop):
             raise RuntimeError('Wine did not activate the desktop')

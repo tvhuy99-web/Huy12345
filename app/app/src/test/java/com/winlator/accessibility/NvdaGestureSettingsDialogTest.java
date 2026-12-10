@@ -38,7 +38,7 @@ public class NvdaGestureSettingsDialogTest {
         new NvdaGestureSettingsDialog(activity,container).show();idle();AlertDialog root=ShadowAlertDialog.getLatestAlertDialog();
         ((ListView)root.findViewById(android.R.id.list)).performItemClick(null,0,0);idle();
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();idle();AlertDialog custom=ShadowAlertDialog.getLatestAlertDialog();
-        EditText input=custom.findViewById(android.R.id.edit);input.setText("Ctrl+C+V");custom.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
+        EditText input=custom.findViewById(android.R.id.edit);input.setText("Ctrl+C+C");custom.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
         assertTrue(custom.isShowing());assertNotNull(input.getError());assertEquals("up",new NvdaGestureBindings(container.getExtra(NvdaGestureBindings.EXTRA)).action("1:up"));
         custom.dismiss();root.dismiss();activity.finish();
     }

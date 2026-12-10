@@ -176,7 +176,41 @@ public abstract class WineUtils {
                     editor.removeValue(key,"WinlatorOriginalServer");
                     editor.removeValue(key,"WinlatorOriginalThreadingModel");
                 }
+                applySpeechComBridge(editor, prefix, arch, enabled,
+                        "{CCE5B1E5-B2ED-45D5-B09F-8EC54B75ABF4}", "winlator-jaws.dll", "FreedomSci.JawsApi");
+                applySpeechComBridge(editor, prefix, arch, enabled,
+                        "{776D9D50-65F6-4F1F-B6A3-5F4C8E7A1D01}", "winlator-windoweyes.dll", "GWSpeak.Speak");
             }
+        }
+    }
+
+    private static void applySpeechComBridge(WineRegistryEditor editor, File prefix, String arch, boolean enabled,
+                                             String clsid, String dllName, String progId) {
+        String classes = "Software\\Classes\\";
+        String key = classes + ("x86".equals(arch) ? "Wow6432Node\\" : "") + "CLSID\\" + clsid + "\\InprocServer32";
+        String bridge = "C:\\winlator-nvda\\shim\\" + arch + "\\" + dllName;
+        boolean installed = new File(prefix, "drive_c/winlator-nvda/shim/" + arch + "/" + dllName).isFile();
+        String current = editor.getStringValue(key, null);
+        boolean ours = bridge.equalsIgnoreCase(current);
+        String saved = editor.getStringValue(key, "WinlatorOriginalServer");
+        if (enabled && installed) {
+            if (!ours) {
+                editor.setStringValue(key, "WinlatorOriginalServer", current == null ? "" : current);
+                String model = editor.getStringValue(key, "ThreadingModel");
+                editor.setStringValue(key, "WinlatorOriginalThreadingModel", model == null ? "" : model);
+                editor.setStringValue(key, null, bridge);
+                editor.setStringValue(key, "ThreadingModel", "Both");
+            }
+            if (editor.getStringValue(classes + progId + "\\CLSID", null) == null)
+                editor.setStringValue(classes + progId + "\\CLSID", null, clsid);
+        } else if (ours) {
+            if (saved == null || saved.isEmpty()) editor.removeValue(key, null);
+            else editor.setStringValue(key, null, saved);
+            String model = editor.getStringValue(key, "WinlatorOriginalThreadingModel");
+            if (model == null || model.isEmpty()) editor.removeValue(key, "ThreadingModel");
+            else editor.setStringValue(key, "ThreadingModel", model);
+            editor.removeValue(key, "WinlatorOriginalServer");
+            editor.removeValue(key, "WinlatorOriginalThreadingModel");
         }
     }
     public static void applyContainerLocale(Container container, String locale) {

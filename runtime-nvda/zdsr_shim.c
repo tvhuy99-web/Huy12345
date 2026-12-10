@@ -1,3 +1,4 @@
+#define WS_SOURCE "zdsr"
 #include "winlator_speech_common.h"
 
 static volatile LONG g_zdsr_initialized = 0;

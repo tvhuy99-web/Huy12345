@@ -163,4 +163,54 @@ public class NvdaGestureBindingsTest {
         org.junit.Assert.assertEquals("Tạo lối tắt",NvdaGestureBindings.actionLabel("create_shortcut"));
         org.junit.Assert.assertTrue(java.util.Arrays.asList(NvdaTouchController.menuItems("tools")).contains("create_shortcut"));
     }
+
+    @org.junit.Test public void volumeActionsAreAssignableUnboundByDefaultAndLabeled() {
+        String[] volumeActions = {"tts_volume_up", "tts_volume_down", "music_volume_up", "music_volume_down"};
+        java.util.List<String> all = java.util.Arrays.asList(NvdaGestureBindings.ACTIONS);
+        java.util.List<String> tools = java.util.Arrays.asList(NvdaTouchController.menuItems("tools"));
+        NvdaGestureBindings defaults = new NvdaGestureBindings("");
+        for (String action : volumeActions) {
+            assertTrue("Missing action " + action, all.contains(action));
+            assertTrue("Missing in tools menu " + action, tools.contains(action));
+            assertNull("Must not map to X key: " + action, NvdaGestureBindings.shortcutFor(action));
+            assertFalse(NvdaGestureBindings.actionLabel(action).trim().isEmpty());
+            for (String gestureId : defaults.assignedGestures()) {
+                assertNotEquals("Should not be bound by default: " + action, action, defaults.action(gestureId));
+            }
+        }
+        NvdaGestureBindings profile = new NvdaGestureBindings("");
+        profile.set("1:up_right", "tts_volume_up");
+        profile.set("1:down_left", "tts_volume_down");
+        profile.set("2:up_right", "music_volume_up");
+        profile.set("2:down_left", "music_volume_down");
+        NvdaGestureBindings restored = NvdaGestureBindings.parseStrict(profile.prettyJson());
+        assertEquals("tts_volume_up", restored.action("1:up_right"));
+        assertEquals("tts_volume_down", restored.action("1:down_left"));
+        assertEquals("music_volume_up", restored.action("2:up_right"));
+        assertEquals("music_volume_down", restored.action("2:down_left"));
+    }
+
+    @Test public void holdModeAndComboActionsAndCustomSyntaxWork() {
+        String[] actions = {"toggle_hold_mode", "combo_2_keys", "combo_3_keys"};
+        java.util.List<String> all = java.util.Arrays.asList(NvdaGestureBindings.ACTIONS);
+        NvdaGestureBindings defaults = new NvdaGestureBindings("");
+        for (String action : actions) {
+            assertTrue(all.contains(action));
+            assertFalse(NvdaGestureBindings.actionLabel(action).isEmpty());
+            for (String gesture : NvdaGestureBindings.gestures()) {
+                assertNotEquals(action, defaults.action(gesture));
+            }
+        }
+        NvdaGestureBindings profile = new NvdaGestureBindings("");
+        profile.set("1:up_down", "key:.Up");
+        profile.set("1:down_up", "key:Up+Right");
+        profile.set("2:up_down", "key:I, Down, Enter");
+        profile.set("2:down_up", "toggle_hold_mode");
+        NvdaGestureBindings restored = new NvdaGestureBindings(profile.json());
+        assertEquals("key:.Up", restored.action("1:up_down"));
+        assertEquals("Giữ Up", NvdaGestureBindings.actionLabel(restored.action("1:up_down")));
+        assertEquals("Up+Right", NvdaGestureBindings.actionLabel(restored.action("1:down_up")));
+        assertEquals("Chuỗi I, Down, Enter", NvdaGestureBindings.actionLabel(restored.action("2:up_down")));
+        assertEquals("toggle_hold_mode", restored.action("2:down_up"));
+    }
 }

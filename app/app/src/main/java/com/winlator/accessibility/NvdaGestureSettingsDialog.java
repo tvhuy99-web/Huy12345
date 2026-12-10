@@ -80,12 +80,13 @@ public final class NvdaGestureSettingsDialog {
             .setNegativeButton(android.R.string.cancel,null).show();
     }
     private void custom(String id) {
-        EditText input=new EditText(context);input.setId(android.R.id.edit);input.setSingleLine(true);input.setHint("Ctrl+C");
+        EditText input=new EditText(context);input.setId(android.R.id.edit);input.setSingleLine(true);input.setHint("Ctrl+C, .Up, Up+Right");
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         String current=bindings.action(id);if(current.startsWith("key:"))input.setText(current.substring(4));
         FrameLayout box=new FrameLayout(context);int padding=Math.round(20*context.getResources().getDisplayMetrics().density);
         box.setPadding(padding,0,padding,0);box.addView(input,new FrameLayout.LayoutParams(-1,-2));
-        AlertDialog dialog=new AlertDialog.Builder(context).setTitle(R.string.nvda_gesture_custom).setView(box)
+        AlertDialog dialog=new AlertDialog.Builder(context).setTitle(R.string.nvda_gesture_custom)
+            .setMessage(R.string.nvda_gesture_custom_note).setView(box)
             .setPositiveButton(R.string.nvda_gesture_save,null).setNegativeButton(android.R.string.cancel,null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
             try {bindings.set(id,"key:"+NvdaShortcut.parse(input.getText().toString()).display());save();dialog.dismiss();}

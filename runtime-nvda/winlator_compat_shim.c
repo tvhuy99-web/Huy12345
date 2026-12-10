@@ -284,6 +284,7 @@ static BOOL is_excluded_process(void) {
         L"nvdahelperremoteloader.exe",
         L"nvda-launcher.exe",
         L"wfm.exe",
+        L"winlator-launcher.exe",
         L"wineboot.exe",
         L"winemenubuilder.exe",
         L"services.exe",
@@ -346,6 +347,24 @@ static const wchar_t *lookup_mapped_shim_w(const wchar_t *base, uint16_t proc_ma
         if (_wcsicmp(base, L"Tolk32.dll") == 0) {
             return L"C:\\winlator-nvda\\shim\\x86\\Tolk32.dll";
         }
+        if (_wcsicmp(base, L"SAAPI32.dll") == 0 || _wcsicmp(base, L"SAAPI.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x86\\SAAPI32.dll";
+        }
+        if (_wcsicmp(base, L"dolapi.dll") == 0 || _wcsicmp(base, L"dolapi32.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x86\\dolapi.dll";
+        }
+        if (_wcsicmp(base, L"UniversalSpeech.dll") == 0 || _wcsicmp(base, L"UniversalSpeech32.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x86\\UniversalSpeech.dll";
+        }
+        if (_wcsicmp(base, L"SRAL.dll") == 0 || _wcsicmp(base, L"SRAL32.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x86\\SRAL.dll";
+        }
+        if (_wcsicmp(base, L"pctkusr.dll") == 0 || _wcsicmp(base, L"pctkusr32.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x86\\pctkusr.dll";
+        }
+        if (_wcsicmp(base, L"jfwapi.dll") == 0 || _wcsicmp(base, L"jfwapi32.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x86\\jfwapi.dll";
+        }
         if (allow_sapi && _wcsicmp(base, L"sapi.dll") == 0) {
             return L"C:\\winlator-nvda\\shim\\x86\\sapi.dll";
         }
@@ -368,14 +387,32 @@ static const wchar_t *lookup_mapped_shim_w(const wchar_t *base, uint16_t proc_ma
         if (_wcsicmp(base, L"BoyCtrl.dll") == 0) {
             return L"C:\\winlator-nvda\\shim\\x64\\BoyCtrl.dll";
         }
-        if (_wcsicmp(base, L"BoyCtrl64.dll") == 0) {
+        if (_wcsicmp(base, L"BoyCtrl64.dll") == 0 || _wcsicmp(base, L"BoyCtrl_x64.dll") == 0) {
             return L"C:\\winlator-nvda\\shim\\x64\\BoyCtrl64.dll";
         }
         if (_wcsicmp(base, L"Tolk.dll") == 0) {
             return L"C:\\winlator-nvda\\shim\\x64\\Tolk.dll";
         }
-        if (_wcsicmp(base, L"Tolk64.dll") == 0) {
+        if (_wcsicmp(base, L"Tolk64.dll") == 0 || _wcsicmp(base, L"Tolk_x64.dll") == 0) {
             return L"C:\\winlator-nvda\\shim\\x64\\Tolk64.dll";
+        }
+        if (_wcsicmp(base, L"SAAPI64.dll") == 0 || _wcsicmp(base, L"SAAPI.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x64\\SAAPI64.dll";
+        }
+        if (_wcsicmp(base, L"dolapi.dll") == 0 || _wcsicmp(base, L"dolapi64.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x64\\dolapi.dll";
+        }
+        if (_wcsicmp(base, L"UniversalSpeech.dll") == 0 || _wcsicmp(base, L"UniversalSpeech64.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x64\\UniversalSpeech.dll";
+        }
+        if (_wcsicmp(base, L"SRAL.dll") == 0 || _wcsicmp(base, L"SRAL64.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x64\\SRAL.dll";
+        }
+        if (_wcsicmp(base, L"pctkusr64.dll") == 0 || _wcsicmp(base, L"pctkusr.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x64\\pctkusr64.dll";
+        }
+        if (_wcsicmp(base, L"jfwapi.dll") == 0 || _wcsicmp(base, L"jfwapi64.dll") == 0) {
+            return L"C:\\winlator-nvda\\shim\\x64\\jfwapi.dll";
         }
         if (allow_sapi && _wcsicmp(base, L"sapi.dll") == 0) {
             return L"C:\\winlator-nvda\\shim\\x64\\sapi.dll";

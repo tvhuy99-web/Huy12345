@@ -76,8 +76,13 @@ public final class NvdaDiagnosticLog {
         if(text==null)return "null";
         try {
             NvdaShortcut value=NvdaShortcut.parse(text);
-
-            if((value.modifiers.isEmpty()||value.modifiers.equals(Collections.singletonList("shift")))&&value.key.matches("[a-z0-9]|space|minus|equal|comma|period|slash|backslash|semicolon|apostrophe|bracketleft|bracketright"))return "[phím nhập liệu đã che]";
+            for(NvdaShortcut step:value.steps) {
+                if(step.modifiers.isEmpty()||step.modifiers.equals(Collections.singletonList("shift"))) {
+                    for(String k:step.keys) {
+                        if(k.matches("[a-z0-9]|space|minus|equal|comma|period|slash|backslash|semicolon|apostrophe|bracketleft|bracketright"))return "[phím nhập liệu đã che]";
+                    }
+                }
+            }
             return value.canonical();
         }catch(Exception e) {return "[tổ hợp không hợp lệ]";}
     }

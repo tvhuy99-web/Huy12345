@@ -81,6 +81,7 @@ public final class NvdaController implements AutoCloseable {
                 if(!activity.getXServer().injectVerifiedKeyPress(key))throw new IllegalStateException("No X keyboard target");}
             public void release(com.winlator.xserver.XKeycode key) {if(!activity.getXServer().keyboard.isPhysicalKeyPressed(key.id))activity.getXServer().injectKeyRelease(key);}
         });
+        keySender.setKeyHoldMs(NvdaKeySender.readKeyHoldMs(preferences));
         base = new File(activity.getContainer().getRootDir(),".wine/drive_c/winlator-nvda");
         state = new File(base,"config/winlator-status.json");
         channel=new NvdaCommandChannel(new File(base,"config"));
@@ -106,6 +107,7 @@ public final class NvdaController implements AutoCloseable {
             public void press(com.winlator.xserver.XKeycode key) { }
             public void release(com.winlator.xserver.XKeycode key) { }
         });
+        this.keySender.setKeyHoldMs(NvdaKeySender.readKeyHoldMs(preferences));
         this.base = baseDir;
         this.state = new File(base, "config/winlator-status.json");
         this.channel = new NvdaCommandChannel(new File(base, "config"));
@@ -195,6 +197,19 @@ public final class NvdaController implements AutoCloseable {
     public static boolean autoStart(SharedPreferences preferences) { return preferences.getBoolean(AUTO_START,true); }
     public void onWineReady() { if (autoStart(preferences)) start(); }
     public void cancelKeys() { keySender.cancel(); }
+    public boolean toggleHoldShortcut(NvdaShortcut shortcut) {
+        if (closed || !active) return false;
+        return keySender.toggleHold(shortcut);
+    }
+    public int releaseHeldKeys() { return keySender.releaseHeldKeys(); }
+    public boolean hasHeldKeys() { return keySender.hasHeldKeys(); }
+    public int adjustTtsVolume(int delta) {
+        if (androidSpeech != null) return androidSpeech.adjustVolume(delta);
+        int current = Math.max(0, Math.min(100, preferences.getInt(NvdaAndroidSpeech.PREF_VOLUME, 100)));
+        int next = Math.max(0, Math.min(100, current + delta));
+        preferences.edit().putInt(NvdaAndroidSpeech.PREF_VOLUME, next).putBoolean(NvdaAndroidSpeech.PREF_CUSTOM_PARAMS, true).apply();
+        return next;
+    }
     public void setActive(boolean active) {
         this.active=active;NvdaDiagnosticLog.record("runtime.active","active="+active);
 
@@ -324,6 +339,44 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(driveC, "windows/system32/Tolk.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk64.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk.dll"));
+        copyAssetStatic(context, "nvda/SAAPI32.dll", new File(driveC, "windows/syswow64/SAAPI32.dll"));
+        copyAssetStatic(context, "nvda/SAAPI32.dll", new File(shimBase, "x86/SAAPI32.dll"));
+        copyAssetStatic(context, "nvda/SAAPI64.dll", new File(driveC, "windows/system32/SAAPI64.dll"));
+        copyAssetStatic(context, "nvda/SAAPI64.dll", new File(shimBase, "x64/SAAPI64.dll"));
+        copyAssetStatic(context, "nvda/dolapi32.dll", new File(driveC, "windows/syswow64/dolapi.dll"));
+        copyAssetStatic(context, "nvda/dolapi32.dll", new File(driveC, "windows/syswow64/dolapi32.dll"));
+        copyAssetStatic(context, "nvda/dolapi32.dll", new File(shimBase, "x86/dolapi.dll"));
+        copyAssetStatic(context, "nvda/dolapi32.dll", new File(shimBase, "x86/dolapi32.dll"));
+        copyAssetStatic(context, "nvda/dolapi64.dll", new File(driveC, "windows/system32/dolapi.dll"));
+        copyAssetStatic(context, "nvda/dolapi64.dll", new File(driveC, "windows/system32/dolapi64.dll"));
+        copyAssetStatic(context, "nvda/dolapi64.dll", new File(shimBase, "x64/dolapi.dll"));
+        copyAssetStatic(context, "nvda/dolapi64.dll", new File(shimBase, "x64/dolapi64.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech32.dll", new File(driveC, "windows/syswow64/UniversalSpeech.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech32.dll", new File(shimBase, "x86/UniversalSpeech.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech32.dll", new File(shimBase, "x86/UniversalSpeech32.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech64.dll", new File(driveC, "windows/system32/UniversalSpeech.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech64.dll", new File(shimBase, "x64/UniversalSpeech.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech64.dll", new File(shimBase, "x64/UniversalSpeech64.dll"));
+        copyAssetStatic(context, "nvda/SRAL32.dll", new File(driveC, "windows/syswow64/SRAL.dll"));
+        copyAssetStatic(context, "nvda/SRAL32.dll", new File(shimBase, "x86/SRAL.dll"));
+        copyAssetStatic(context, "nvda/SRAL32.dll", new File(shimBase, "x86/SRAL32.dll"));
+        copyAssetStatic(context, "nvda/SRAL64.dll", new File(driveC, "windows/system32/SRAL.dll"));
+        copyAssetStatic(context, "nvda/SRAL64.dll", new File(shimBase, "x64/SRAL.dll"));
+        copyAssetStatic(context, "nvda/SRAL64.dll", new File(shimBase, "x64/SRAL64.dll"));
+        copyAssetStatic(context, "nvda/pctkusr.dll", new File(driveC, "windows/syswow64/pctkusr.dll"));
+        copyAssetStatic(context, "nvda/pctkusr.dll", new File(shimBase, "x86/pctkusr.dll"));
+        copyAssetStatic(context, "nvda/pctkusr64.dll", new File(driveC, "windows/system32/pctkusr64.dll"));
+        copyAssetStatic(context, "nvda/pctkusr64.dll", new File(driveC, "windows/system32/pctkusr.dll"));
+        copyAssetStatic(context, "nvda/pctkusr64.dll", new File(shimBase, "x64/pctkusr64.dll"));
+        copyAssetStatic(context, "nvda/pctkusr64.dll", new File(shimBase, "x64/pctkusr.dll"));
+        copyAssetStatic(context, "nvda/winlator-jaws-x86.dll", new File(driveC, "windows/syswow64/jfwapi.dll"));
+        copyAssetStatic(context, "nvda/winlator-jaws-x86.dll", new File(shimBase, "x86/winlator-jaws.dll"));
+        copyAssetStatic(context, "nvda/winlator-jaws-x86.dll", new File(shimBase, "x86/jfwapi.dll"));
+        copyAssetStatic(context, "nvda/winlator-jaws-x64.dll", new File(driveC, "windows/system32/jfwapi.dll"));
+        copyAssetStatic(context, "nvda/winlator-jaws-x64.dll", new File(shimBase, "x64/winlator-jaws.dll"));
+        copyAssetStatic(context, "nvda/winlator-jaws-x64.dll", new File(shimBase, "x64/jfwapi.dll"));
+        copyAssetStatic(context, "nvda/winlator-windoweyes-x86.dll", new File(shimBase, "x86/winlator-windoweyes.dll"));
+        copyAssetStatic(context, "nvda/winlator-windoweyes-x64.dll", new File(shimBase, "x64/winlator-windoweyes.dll"));
 
         copyAssetStatic(context, "nvda/winlator-compat-x86.dll", new File(driveC, "windows/syswow64/winlator-compat.dll"));
         copyAssetStatic(context, "nvda/winlator-compat-x64.dll", new File(driveC, "windows/system32/winlator-compat.dll"));
@@ -577,6 +630,22 @@ public final class NvdaController implements AutoCloseable {
     public void shortcut(NvdaShortcut shortcut,CommandResult callback) {
         final long shortcutStartedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
         final int speechTicket=speechEpoch;
+        if (!shortcut.isSingleKeyTap()) {
+            int session=generation,epoch=inputEpoch;
+            boolean queued=keySender.send(shortcut,()->{
+                if(!closed&&active&&session==generation&&epoch==inputEpoch) {
+                    callback.done(true);
+                }
+            },()->{
+                NvdaDiagnosticLog.record("key.delivery.failed","direct="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
+                callback.done(false);
+            });
+            if(!queued) {
+                NvdaDiagnosticLog.record("key.delivery.rejected","direct="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
+                callback.done(false);
+            }
+            return;
+        }
         commandReply("shortcut",shortcut.canonical(),reply->{
             if(reply!=null&&"busy".equals(reply.optString("effect"))) {NvdaDiagnosticLog.record("shortcut.busy","not executed; previous file operation pending");callback.busy();return;}
             if(reply==null||!reply.optBoolean("ok",false)) {callback.done(false);return;}
@@ -761,6 +830,28 @@ public final class NvdaController implements AutoCloseable {
             .setNegativeButton(R.string.nvda_close_short,null)
             .show();
     }
+    private void showKeyHoldDialog(Button targetButton) {
+        int current=NvdaKeySender.readKeyHoldMs(preferences);
+        String[] labels=new String[NvdaKeySender.KEY_HOLD_OPTIONS.length];
+        int selected=0;
+        for(int i=0;i<NvdaKeySender.KEY_HOLD_OPTIONS.length;i++) {
+            int ms=NvdaKeySender.KEY_HOLD_OPTIONS[i];
+            labels[i]=ms==0?activity.getString(R.string.nvda_key_hold_instant):ms+" ms";
+            if(ms==current)selected=i;
+        }
+        new AlertDialog.Builder(activity)
+            .setTitle(R.string.nvda_key_hold_duration)
+            .setSingleChoiceItems(labels,selected,(d,which)->{
+                int ms=NvdaKeySender.KEY_HOLD_OPTIONS[which];
+                preferences.edit().putInt(NvdaKeySender.PREF_KEY_HOLD_MS,ms).apply();
+                keySender.setKeyHoldMs(ms);
+                targetButton.setText(activity.getString(R.string.nvda_key_hold_button,ms));
+                NvdaDiagnosticLog.record("keys.hold_duration","ms="+ms);
+                d.dismiss();
+            })
+            .setNegativeButton(android.R.string.cancel,null)
+            .show();
+    }
     public void dismissForTouch() {if(dialog!=null && dialog.isShowing())dialog.dismiss();}
     private Button button(LinearLayout root,int label,Runnable action) {
         Button b=new Button(activity);b.setText(label);b.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));
@@ -782,6 +873,11 @@ public final class NvdaController implements AutoCloseable {
         button(root,R.string.nvda_actions,activity::showNvdaGestureActions);
         button(root,R.string.nvda_voice_menu,this::showVoiceSettings);
         button(root,R.string.nvda_settings_menu,this::showAccessibilitySettings);
+        Button keyHoldButton=new Button(activity);
+        keyHoldButton.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));
+        keyHoldButton.setText(activity.getString(R.string.nvda_key_hold_button,NvdaKeySender.readKeyHoldMs(preferences)));
+        root.addView(keyHoldButton,new LinearLayout.LayoutParams(-1,-2));
+        keyHoldButton.setOnClickListener(v->showKeyHoldDialog(keyHoldButton));
         button(root,R.string.nvda_export_log,activity::exportNvdaDiagnostics);
         button(root,R.string.nvda_close_short,()->dialog.dismiss());
         dialog.setOnDismissListener(d->{toggleButton=null;statusView=null;AccessibilitySupport.restoreFocus(focus);});dialog.show();

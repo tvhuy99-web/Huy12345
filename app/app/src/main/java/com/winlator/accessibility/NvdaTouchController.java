@@ -17,6 +17,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private final NvdaTouchDispatcher touchInput;
     private final NvdaWindowTouchInterceptor windowTouch;
     private final NvdaModifierState modifiers=new NvdaModifierState();
+    private boolean holdMode;
+    private int pendingComboRemaining;
+    private final List<NvdaShortcut> pendingComboSteps=new ArrayList<>();
     private final ArrayDeque<String> menuStack=new ArrayDeque<>(),menuSources=new ArrayDeque<>();
     private TextToSpeech rescueVoice;private boolean closed,active=true,enabled,rescueReady;
     private Mode mode=Mode.NORMAL;
@@ -39,10 +42,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     static {
         MENUS.put("navigation",new String[]{"up","down","left","right","tab","shift_tab","enter","space","escape","home","end","page_up","page_down"});
         MENUS.put("editing",new String[]{"select_all","copy","cut","paste","key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","backspace","delete"});
-        MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
+        MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
         MENUS.put("reading",new String[]{"focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","win_run","start_menu","close_window"});
-        MENUS.put("tools",new String[]{"help","toggle_display","create_shortcut","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
+        MENUS.put("tools",new String[]{"tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
     }
     private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",
         "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ",
@@ -74,11 +77,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(next==enabled)return;
         if(next)closeManualActions();
         NvdaDiagnosticLog.record("touch.mode","enabled="+next+"; exploration="+exploration+"; active="+active);
-        enabled=next;resetEditOverlay();touchInput.cancel();mode=Mode.NORMAL;menuStack.clear();modifiers.clear();surface.setVisibility(next?View.VISIBLE:View.GONE);
+        enabled=next;resetEditOverlay();touchInput.cancel();mode=Mode.NORMAL;menuStack.clear();modifiers.clear();clearHoldAndCombo(true);surface.setVisibility(next?View.VISIBLE:View.GONE);
         if(next) {surface.releasePointerCapture();announce(activity.getString(R.string.nvda_touch_started));}
         else {voiceGeneration++;pendingRescue=null;rescueVoice.stop();}
     }
-    public void setActive(boolean active,boolean exploration) {this.active=active;if(!active){closeManualActions();closeShortcutDialog();}update(exploration);if(!active)modifiers.clear();}
+    public void setActive(boolean active,boolean exploration) {this.active=active;if(!active){closeManualActions();closeShortcutDialog();}update(exploration);if(!active){modifiers.clear();clearHoldAndCombo(true);}}
     public boolean dispatchTouchEvent(MotionEvent event) {
         boolean available=isEnabled()&&activity.hasWindowFocus()&&!activity.isFinishing();
         if(available&&event.getActionMasked()==MotionEvent.ACTION_DOWN) {
@@ -86,7 +89,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         }
         return touchInput.dispatch(event,available);
     }
-    public void cancelTouchInput() {touchInput.cancel();if(manualActions==null||!manualActions.isShowing())modifiers.clear();}
+    public void cancelTouchInput() {touchInput.cancel();if(manualActions==null||!manualActions.isShowing()){modifiers.clear();clearHoldAndCombo(true);}}
     public void openMenu() {openMenu("nút Quay lại");}
     private void openMenu(String source) {
         if(!isEnabled())return;
@@ -130,23 +133,58 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         else if(isEnabled())rescue(activity.getString(nvda.isStarting()?R.string.nvda_starting:R.string.nvda_command_failed));
     }
     private void key(String value) {key(value,false);}
+    private void clearHoldAndCombo(boolean releaseKeys) {
+        holdMode=false;pendingComboRemaining=0;pendingComboSteps.clear();
+        if(releaseKeys)nvda.releaseHeldKeys();
+    }
+    private void startCombo(int count,boolean manual) {
+        if(pendingComboRemaining>0) {
+            pendingComboRemaining=0;pendingComboSteps.clear();
+            announce("Đã hủy thao tác nhiều phím.",manual);
+            return;
+        }
+        pendingComboSteps.clear();
+        pendingComboRemaining=count;
+        announce("Chọn "+count+" phím liên tiếp.",manual);
+    }
     private void key(String value,boolean manual) {
         try {
             NvdaShortcut shortcut=modifiers.consume(NvdaShortcut.parse(value));
-            final int ticket=voiceGeneration;
-            nvda.shortcut(shortcut,new NvdaController.CommandResult() {
-                public void done(boolean ok) {
-                    if(!manual&&ticket!=voiceGeneration)return;
-                    if(!ok&&!closed)failure(manual);
-                    else if(ok&&!closed&&(manual||isEnabled())&&shortcut.modifiers.isEmpty()&&Arrays.asList("control","windows","alt","shift").contains(shortcut.key))announce("Đã nhấn "+shortcut.display()+".",manual);
+            if(pendingComboRemaining>0) {
+                NvdaShortcut step=shortcut.hold?shortcut.withHold(false):shortcut;
+                pendingComboSteps.add(step);
+                pendingComboRemaining--;
+                if(pendingComboRemaining>0) {
+                    announce("Phím "+pendingComboSteps.size()+": "+step.displayWithoutHold()+". Chọn thêm "+pendingComboRemaining+" phím.",manual);
+                    return;
                 }
-                public void busy() {
-                    long now=SystemClock.uptimeMillis();if(closed||(!manual&&ticket!=voiceGeneration)||now-lastBusyNotice<1500)return;lastBusyNotice=now;
-                    String notice="Đang xử lý thao tác trước. Hãy chờ.";
-                    if(manual)android.widget.Toast.makeText(activity,notice,android.widget.Toast.LENGTH_SHORT).show();else rescue(notice);
-                }
-            });
+                NvdaShortcut combined=NvdaShortcut.sequence(pendingComboSteps);
+                pendingComboSteps.clear();
+                sendShortcut(combined,manual);
+                return;
+            }
+            if(shortcut.hold||(holdMode&&!shortcut.isSequence())) {
+                boolean held=nvda.toggleHoldShortcut(shortcut);
+                announce(activity.getString(held?R.string.nvda_modifier_held:R.string.nvda_modifier_released,shortcut.displayWithoutHold()),manual);
+                return;
+            }
+            sendShortcut(shortcut,manual);
         }catch(IllegalArgumentException e) {modifiers.clear();announce(activity.getString(R.string.nvda_gesture_invalid_shortcut),manual);}
+    }
+    private void sendShortcut(NvdaShortcut shortcut,boolean manual) {
+        final int ticket=voiceGeneration;
+        nvda.shortcut(shortcut,new NvdaController.CommandResult() {
+            public void done(boolean ok) {
+                if(!manual&&ticket!=voiceGeneration)return;
+                if(!ok&&!closed)failure(manual);
+                else if(ok&&!closed&&(manual||isEnabled())&&shortcut.isSingleKeyTap()&&shortcut.modifiers.isEmpty()&&Arrays.asList("control","windows","alt","shift").contains(shortcut.key))announce("Đã nhấn "+shortcut.display()+".",manual);
+            }
+            public void busy() {
+                long now=SystemClock.uptimeMillis();if(closed||(!manual&&ticket!=voiceGeneration)||now-lastBusyNotice<1500)return;lastBusyNotice=now;
+                String notice="Đang xử lý thao tác trước. Hãy chờ.";
+                if(manual)android.widget.Toast.makeText(activity,notice,android.widget.Toast.LENGTH_SHORT).show();else rescue(notice);
+            }
+        });
     }
     public void showAssignedGestures() {
         if(closed||!active||activity.isFinishing())return;
@@ -357,7 +395,17 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "none":announce(activity.getString(R.string.nvda_gesture_no_command),manual);return;
             case "menu":openMenu("phép gán "+currentGesture);return;
             case "assigned_gestures":openAssigned();return;
-            case "cancel_modifiers":modifiers.clear();announce(activity.getString(R.string.nvda_modifiers_cleared),manual);return;
+            case "toggle_hold_mode": {
+                holdMode=!holdMode;
+                if(!holdMode) {
+                    int released=nvda.releaseHeldKeys();
+                    announce(released>0?"Đã tắt chế độ nhấn giữ phím. Đã nhả các phím.":"Đã tắt chế độ nhấn giữ phím.",manual);
+                }else announce("Đã bật chế độ nhấn giữ phím.",manual);
+                return;
+            }
+            case "combo_2_keys":startCombo(2,manual);return;
+            case "combo_3_keys":startCombo(3,manual);return;
+            case "cancel_modifiers":modifiers.clear();clearHoldAndCombo(true);announce(activity.getString(R.string.nvda_modifiers_cleared),manual);return;
             case "keyboard":mode=Mode.KEYBOARD;group=character=0;surface.invalidate();speakCharacter();return;
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
             case "create_shortcut":createShortcut(manual);return;
@@ -370,15 +418,32 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 nvda.copyRecentSpeech(ok->{if(!ok&&(manual||(isEnabled()&&ticket==voiceGeneration)))announce(activity.getString(R.string.nvda_no_recent_speech),manual);});
                 return;
             }
-            case "exit":modifiers.clear();mode=Mode.EXIT;surface.invalidate();announce(activity.getString(R.string.nvda_exit_confirm));return;
-            case "restart":modifiers.clear();nvda.restart();announce(activity.getString(R.string.nvda_starting),manual);return;
+            case "exit":modifiers.clear();clearHoldAndCombo(true);mode=Mode.EXIT;surface.invalidate();announce(activity.getString(R.string.nvda_exit_confirm));return;
+            case "restart":modifiers.clear();clearHoldAndCombo(true);nvda.restart();announce(activity.getString(R.string.nvda_starting),manual);return;
             case "help":announce(activity.getString(R.string.nvda_touch_help),manual);return;
+            case "tts_volume_up":announce("Âm lượng TTS "+nvda.adjustTtsVolume(10)+"%",manual);return;
+            case "tts_volume_down":announce("Âm lượng TTS "+nvda.adjustTtsVolume(-10)+"%",manual);return;
+            case "music_volume_up":announce(adjustMusicVolume(1),manual);return;
+            case "music_volume_down":announce(adjustMusicVolume(-1),manual);return;
             case "toggle_display":announce(activity.toggleGuestDisplay(),manual);return;
             case "disable":
-                modifiers.clear();announce(activity.getString(R.string.nvda_touch_disabled),manual);
+                modifiers.clear();clearHoldAndCombo(true);announce(activity.getString(R.string.nvda_touch_disabled),manual);
                 activity.getPreferences().edit().putBoolean(NvdaController.TOUCH_MODE,false).apply();main.postDelayed(activity::updateNvdaTouchMode,1800);return;
             default:command(action,"",manual);
         }
+    }
+    private String adjustMusicVolume(int direction) {
+        android.media.AudioManager audio = (android.media.AudioManager) activity.getSystemService(android.content.Context.AUDIO_SERVICE);
+        if (audio == null) return "Không điều chỉnh được âm lượng nhạc";
+        int stream = android.media.AudioManager.STREAM_MUSIC;
+        int max = audio.getStreamMaxVolume(stream);
+        if (max <= 0) return "Âm lượng nhạc 0%";
+        int current = audio.getStreamVolume(stream);
+        int step = Math.max(1, (int) Math.round(max * 0.1));
+        int next = Math.max(0, Math.min(max, current + (direction > 0 ? step : -step)));
+        audio.setStreamVolume(stream, next, 0);
+        int percent = Math.round((next * 100f) / max);
+        return "Âm lượng nhạc " + percent + "%";
     }
     private void createShortcut(boolean manual) {
         if(shortcutPending||(shortcutNameDialog!=null&&shortcutNameDialog.isShowing()))return;

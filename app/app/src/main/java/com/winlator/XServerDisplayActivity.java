@@ -610,6 +610,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // Keep the original wfm.exe and all user files/configuration in place.
         File nvdaFileManager = new File(container.getRootDir(), ".wine/drive_c/winlator-nvda/filemanager");
         FileUtils.copy(this, "nvda/wfm.exe", new File(nvdaFileManager, "wfm.exe"));
+        File nvdaLauncherDir = new File(container.getRootDir(), ".wine/drive_c/winlator-nvda/launcher");
+        FileUtils.copy(this, "nvda/winlator-launcher.exe", new File(nvdaLauncherDir, "winlator-launcher.exe"));
         for (String license : new String[]{"LICENSE-MIT.txt", "COPYING-GPL-3.txt", "SOURCE.txt"})
             FileUtils.copy(this, "nvda/wfm-" + license, new File(nvdaFileManager, license));
         com.winlator.accessibility.NvdaController.deployCompatShims(this, container);
@@ -1203,7 +1205,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             cmdArgs = "/dir "+StringUtils.escapeDOSPath(execDir)+" \""+filename+"\""+execArgs;
         }
 
-        if (cmdArgs.isEmpty()) cmdArgs = "/dir C:\\windows \"C:\\winlator-nvda\\filemanager\\wfm.exe\"";
+        if (cmdArgs.isEmpty()) cmdArgs = "/dir C:\\windows \"C:\\winlator-nvda\\launcher\\winlator-launcher.exe\"";
 
         if (overrideEnvVars != null && overrideEnvVars.has("EXTRA_EXEC_ARGS")) {
             cmdArgs += " "+overrideEnvVars.get("EXTRA_EXEC_ARGS");

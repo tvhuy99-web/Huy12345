@@ -194,6 +194,7 @@ static inline BOOL hook_is_excluded_path(const wchar_t *path) {
         L"regedit.exe",
         L"msiexec.exe",
         L"wfm.exe",
+        L"winlator-launcher.exe",
         L"taskmgr.exe",
         L"winecfg.exe",
         L"csrss.exe",

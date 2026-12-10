@@ -1,3 +1,4 @@
+#define WS_SOURCE "boyctrl"
 #include "winlator_speech_common.h"
 
 static volatile LONG g_boyctrl_initialized = 0;

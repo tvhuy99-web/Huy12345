@@ -76,6 +76,7 @@
     <string name="nvda_gesture_reset">Mặc định</string>
     <string name="nvda_gesture_reset_question">Khôi phục cử chỉ mặc định?</string>
     <string name="nvda_gesture_custom">Tùy chỉnh</string>
+    <string name="nvda_gesture_custom_note">Thêm dấu chấm trước phím để nhấn giữ (vd: .Up), dấu + để bấm đồng thời (vd: Up+Right), dấu phẩy để bấm liên tiếp (vd: I, Down, Enter).</string>
     <string name="nvda_gesture_save">Lưu</string>
     <string name="nvda_gesture_close">Đóng</string>
     <string name="nvda_gesture_import_export">Xuất / Nhập tệp cử chỉ</string>
@@ -104,6 +105,9 @@
     <string name="nvda_actions">Thao tác</string>
     <string name="nvda_voice_menu">Giọng đọc</string>
     <string name="nvda_settings_menu">Cài đặt</string>
+    <string name="nvda_key_hold_duration">Thời gian giữ phím</string>
+    <string name="nvda_key_hold_button">Thời gian giữ phím: %1$d ms</string>
+    <string name="nvda_key_hold_instant">0 ms (Nhả ngay)</string>
     <string name="nvda_export_log">Nhật ký</string>
     <string name="tool_diagnostics_enabled">Bật nhật ký</string>
     <string name="tool_diagnostics_clear">Xóa nhật ký</string>

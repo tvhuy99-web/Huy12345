@@ -239,6 +239,465 @@ static void voice_destroy(SpVoiceObj *obj) {
     dll_release();
 }
 
+
+typedef struct VirtualTokenObj {
+    ISpeechObjectToken iface;
+    volatile LONG ref_count;
+    BOOL is_audio;
+} VirtualTokenObj;
+
+typedef struct VirtualTokensEnum {
+    IEnumVARIANT iface;
+    volatile LONG ref_count;
+    LONG index;
+    BOOL is_audio;
+} VirtualTokensEnum;
+
+typedef struct VirtualTokensObj {
+    ISpeechObjectTokens iface;
+    volatile LONG ref_count;
+    BOOL is_audio;
+} VirtualTokensObj;
+
+static ISpeechObjectToken *create_virtual_token(BOOL is_audio);
+
+static const wchar_t *vtok_id_str(BOOL is_audio) {
+    return is_audio
+        ? L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\AudioOutput\\Tokens\\WinlatorAndroidAudio"
+        : L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\WinlatorAndroidTTS";
+}
+
+static const wchar_t *vtok_desc_str(BOOL is_audio) {
+    return is_audio ? L"Winlator Android Audio" : L"Winlator Android TTS";
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_QueryInterface(ISpeechObjectToken *This, REFIID riid, void **ppv) {
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDispatch) || IsEqualIID(riid, &IID_ISpeechObjectToken)) {
+        *ppv = This;
+        This->lpVtbl->AddRef(This);
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE vtok_AddRef(ISpeechObjectToken *This) {
+    return (ULONG)InterlockedIncrement(&((VirtualTokenObj *)This)->ref_count);
+}
+
+static ULONG STDMETHODCALLTYPE vtok_Release(ISpeechObjectToken *This) {
+    VirtualTokenObj *obj = (VirtualTokenObj *)This;
+    ULONG r = (ULONG)InterlockedDecrement(&obj->ref_count);
+    if (r == 0) {
+        free(obj);
+        dll_release();
+    }
+    return r;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_GetTypeInfoCount(ISpeechObjectToken *This, UINT *pctinfo) {
+    (void)This;
+    if (!pctinfo) return E_POINTER;
+    *pctinfo = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_GetTypeInfo(ISpeechObjectToken *This, UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) {
+    (void)This; (void)iTInfo; (void)lcid;
+    if (ppTInfo) *ppTInfo = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_GetIDsOfNames(ISpeechObjectToken *This, REFIID riid, LPOLESTR *rgszNames,
+                                                    UINT cNames, LCID lcid, DISPID *rgDispId) {
+    (void)This; (void)riid; (void)lcid;
+    if (!rgszNames || !rgDispId) return E_POINTER;
+    HRESULT hr = S_OK;
+    for (UINT i = 0; i < cNames; i++) {
+        const wchar_t *n = rgszNames[i];
+        if (!n) { rgDispId[i] = DISPID_UNKNOWN; hr = DISP_E_UNKNOWNNAME; }
+        else if (_wcsicmp(n, L"Id") == 0) rgDispId[i] = DISPID_SOTId;
+        else if (_wcsicmp(n, L"GetDescription") == 0) rgDispId[i] = DISPID_SOTGetDescription;
+        else if (_wcsicmp(n, L"GetAttribute") == 0) rgDispId[i] = DISPID_SOTGetAttribute;
+        else if (_wcsicmp(n, L"MatchesAttributes") == 0) rgDispId[i] = DISPID_SOTMatchesAttributes;
+        else { rgDispId[i] = DISPID_UNKNOWN; hr = DISP_E_UNKNOWNNAME; }
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_get_Id(ISpeechObjectToken *This, BSTR *ObjectId) {
+    if (!ObjectId) return E_POINTER;
+    *ObjectId = SysAllocString(vtok_id_str(((VirtualTokenObj *)This)->is_audio));
+    return *ObjectId ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_get_DataKey(ISpeechObjectToken *This, ISpeechDataKey **DataKey) {
+    (void)This;
+    if (DataKey) *DataKey = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_get_Category(ISpeechObjectToken *This, ISpeechObjectTokenCategory **Category) {
+    (void)This;
+    if (Category) *Category = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_GetDescription(ISpeechObjectToken *This, LONG Locale, BSTR *Description) {
+    (void)Locale;
+    if (!Description) return E_POINTER;
+    *Description = SysAllocString(vtok_desc_str(((VirtualTokenObj *)This)->is_audio));
+    return *Description ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_SetId(ISpeechObjectToken *This, BSTR Id, BSTR CategoryID, VARIANT_BOOL CreateIfNotExist) {
+    (void)This; (void)Id; (void)CategoryID; (void)CreateIfNotExist;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_GetAttribute(ISpeechObjectToken *This, BSTR AttributeName, BSTR *AttributeValue) {
+    if (!AttributeValue) return E_POINTER;
+    VirtualTokenObj *obj = (VirtualTokenObj *)This;
+    const wchar_t *val = L"";
+    if (AttributeName) {
+        if (_wcsicmp(AttributeName, L"Name") == 0) val = vtok_desc_str(obj->is_audio);
+        else if (_wcsicmp(AttributeName, L"Vendor") == 0) val = L"Winlator";
+        else if (_wcsicmp(AttributeName, L"Language") == 0) val = L"42A;409";
+        else if (_wcsicmp(AttributeName, L"Gender") == 0) val = L"Neutral";
+        else if (_wcsicmp(AttributeName, L"Age") == 0) val = L"Adult";
+    }
+    *AttributeValue = SysAllocString(val);
+    return *AttributeValue ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_CreateInstance(ISpeechObjectToken *This, IUnknown *pUnkOuter, SpeechTokenContext ClsContext, IUnknown **Object) {
+    (void)This; (void)pUnkOuter; (void)ClsContext;
+    if (Object) *Object = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_Remove(ISpeechObjectToken *This, BSTR ObjectStorageCLSID) {
+    (void)This; (void)ObjectStorageCLSID;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_GetStorageFileName(ISpeechObjectToken *This, BSTR ObjectStorageCLSID, BSTR KeyName, BSTR FileName, SpeechTokenShellFolder Folder, BSTR *FilePath) {
+    (void)This; (void)ObjectStorageCLSID; (void)KeyName; (void)FileName; (void)Folder;
+    if (FilePath) *FilePath = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_RemoveStorageFileName(ISpeechObjectToken *This, BSTR ObjectStorageCLSID, BSTR KeyName, VARIANT_BOOL DeleteFile) {
+    (void)This; (void)ObjectStorageCLSID; (void)KeyName; (void)DeleteFile;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_IsUISupported(ISpeechObjectToken *This, const BSTR TypeOfUI, const VARIANT *ExtraData, IUnknown *Object, VARIANT_BOOL *Supported) {
+    (void)This; (void)TypeOfUI; (void)ExtraData; (void)Object;
+    if (!Supported) return E_POINTER;
+    *Supported = VARIANT_FALSE;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_DisplayUI(ISpeechObjectToken *This, LONG hWnd, BSTR Title, const BSTR TypeOfUI, const VARIANT *ExtraData, IUnknown *Object) {
+    (void)This; (void)hWnd; (void)Title; (void)TypeOfUI; (void)ExtraData; (void)Object;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_MatchesAttributes(ISpeechObjectToken *This, BSTR Attributes, VARIANT_BOOL *Matches) {
+    (void)This; (void)Attributes;
+    if (!Matches) return E_POINTER;
+    *Matches = VARIANT_TRUE;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE vtok_Invoke(ISpeechObjectToken *This, DISPID dispIdMember, REFIID riid, LCID lcid,
+                                             WORD wFlags, DISPPARAMS *pDispParams, VARIANT *pVarResult,
+                                             EXCEPINFO *pExcepInfo, UINT *puArgErr) {
+    (void)riid; (void)lcid; (void)wFlags; (void)pExcepInfo; (void)puArgErr;
+    UINT cArgs = pDispParams ? pDispParams->cArgs : 0;
+    if (pVarResult) VariantInit(pVarResult);
+    switch (dispIdMember) {
+        case DISPID_SOTId: {
+            BSTR b = NULL;
+            HRESULT hr = vtok_get_Id(This, &b);
+            if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BSTR; pVarResult->bstrVal = b; }
+            else if (b) SysFreeString(b);
+            return hr;
+        }
+        case DISPID_SOTGetDescription: {
+            BSTR b = NULL;
+            HRESULT hr = vtok_GetDescription(This, 0, &b);
+            if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BSTR; pVarResult->bstrVal = b; }
+            else if (b) SysFreeString(b);
+            return hr;
+        }
+        case DISPID_SOTGetAttribute: {
+            BSTR attr = NULL;
+            VARIANT v;
+            VariantInit(&v);
+            if (cArgs >= 1 && SUCCEEDED(VariantChangeType(&v, &pDispParams->rgvarg[cArgs - 1], 0, VT_BSTR))) {
+                attr = v.bstrVal;
+            }
+            BSTR b = NULL;
+            HRESULT hr = vtok_GetAttribute(This, attr, &b);
+            VariantClear(&v);
+            if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BSTR; pVarResult->bstrVal = b; }
+            else if (b) SysFreeString(b);
+            return hr;
+        }
+        case DISPID_SOTMatchesAttributes: {
+            VARIANT_BOOL m = VARIANT_TRUE;
+            HRESULT hr = vtok_MatchesAttributes(This, NULL, &m);
+            if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BOOL; pVarResult->boolVal = m; }
+            return hr;
+        }
+        default:
+            return DISP_E_MEMBERNOTFOUND;
+    }
+}
+
+static ISpeechObjectTokenVtbl g_vtok_vtbl = {
+    vtok_QueryInterface, vtok_AddRef, vtok_Release,
+    vtok_GetTypeInfoCount, vtok_GetTypeInfo, vtok_GetIDsOfNames, vtok_Invoke,
+    vtok_get_Id, vtok_get_DataKey, vtok_get_Category, vtok_GetDescription,
+    vtok_SetId, vtok_GetAttribute, vtok_CreateInstance, vtok_Remove,
+    vtok_GetStorageFileName, vtok_RemoveStorageFileName, vtok_IsUISupported,
+    vtok_DisplayUI, vtok_MatchesAttributes
+};
+
+static ISpeechObjectToken *create_virtual_token(BOOL is_audio) {
+    VirtualTokenObj *obj = (VirtualTokenObj *)calloc(1, sizeof(VirtualTokenObj));
+    if (!obj) return NULL;
+    obj->iface.lpVtbl = &g_vtok_vtbl;
+    obj->ref_count = 1;
+    obj->is_audio = is_audio;
+    dll_add_ref();
+    return &obj->iface;
+}
+
+static HRESULT STDMETHODCALLTYPE venum_QueryInterface(IEnumVARIANT *This, REFIID riid, void **ppv) {
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IEnumVARIANT)) {
+        *ppv = This;
+        This->lpVtbl->AddRef(This);
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE venum_AddRef(IEnumVARIANT *This) {
+    return (ULONG)InterlockedIncrement(&((VirtualTokensEnum *)This)->ref_count);
+}
+
+static ULONG STDMETHODCALLTYPE venum_Release(IEnumVARIANT *This) {
+    VirtualTokensEnum *e = (VirtualTokensEnum *)This;
+    ULONG r = (ULONG)InterlockedDecrement(&e->ref_count);
+    if (r == 0) {
+        free(e);
+        dll_release();
+    }
+    return r;
+}
+
+static HRESULT STDMETHODCALLTYPE venum_Next(IEnumVARIANT *This, ULONG celt, VARIANT *rgVar, ULONG *pCeltFetched) {
+    VirtualTokensEnum *e = (VirtualTokensEnum *)This;
+    if (!rgVar) return E_POINTER;
+    ULONG fetched = 0;
+    if (celt > 0 && e->index == 0) {
+        ISpeechObjectToken *tok = create_virtual_token(e->is_audio);
+        if (!tok) return E_OUTOFMEMORY;
+        VariantInit(&rgVar[0]);
+        rgVar[0].vt = VT_DISPATCH;
+        rgVar[0].pdispVal = (IDispatch *)tok;
+        e->index = 1;
+        fetched = 1;
+    }
+    if (pCeltFetched) *pCeltFetched = fetched;
+    return fetched == celt ? S_OK : S_FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE venum_Skip(IEnumVARIANT *This, ULONG celt) {
+    VirtualTokensEnum *e = (VirtualTokensEnum *)This;
+    if (celt == 0) return S_OK;
+    if (e->index == 0) {
+        e->index = 1;
+        return celt == 1 ? S_OK : S_FALSE;
+    }
+    return S_FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE venum_Reset(IEnumVARIANT *This) {
+    ((VirtualTokensEnum *)This)->index = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE venum_Clone(IEnumVARIANT *This, IEnumVARIANT **ppEnum) {
+    VirtualTokensEnum *e = (VirtualTokensEnum *)This;
+    if (!ppEnum) return E_POINTER;
+    VirtualTokensEnum *c = (VirtualTokensEnum *)calloc(1, sizeof(VirtualTokensEnum));
+    if (!c) { *ppEnum = NULL; return E_OUTOFMEMORY; }
+    c->iface.lpVtbl = e->iface.lpVtbl;
+    c->ref_count = 1;
+    c->index = e->index;
+    c->is_audio = e->is_audio;
+    dll_add_ref();
+    *ppEnum = &c->iface;
+    return S_OK;
+}
+
+static IEnumVARIANTVtbl g_venum_vtbl = {
+    venum_QueryInterface, venum_AddRef, venum_Release,
+    venum_Next, venum_Skip, venum_Reset, venum_Clone
+};
+
+static HRESULT STDMETHODCALLTYPE vtoks_QueryInterface(ISpeechObjectTokens *This, REFIID riid, void **ppv) {
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDispatch) || IsEqualIID(riid, &IID_ISpeechObjectTokens)) {
+        *ppv = This;
+        This->lpVtbl->AddRef(This);
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE vtoks_AddRef(ISpeechObjectTokens *This) {
+    return (ULONG)InterlockedIncrement(&((VirtualTokensObj *)This)->ref_count);
+}
+
+static ULONG STDMETHODCALLTYPE vtoks_Release(ISpeechObjectTokens *This) {
+    VirtualTokensObj *obj = (VirtualTokensObj *)This;
+    ULONG r = (ULONG)InterlockedDecrement(&obj->ref_count);
+    if (r == 0) {
+        free(obj);
+        dll_release();
+    }
+    return r;
+}
+
+static HRESULT STDMETHODCALLTYPE vtoks_GetTypeInfoCount(ISpeechObjectTokens *This, UINT *pctinfo) {
+    (void)This;
+    if (!pctinfo) return E_POINTER;
+    *pctinfo = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE vtoks_GetTypeInfo(ISpeechObjectTokens *This, UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) {
+    (void)This; (void)iTInfo; (void)lcid;
+    if (ppTInfo) *ppTInfo = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE vtoks_GetIDsOfNames(ISpeechObjectTokens *This, REFIID riid, LPOLESTR *rgszNames,
+                                                     UINT cNames, LCID lcid, DISPID *rgDispId) {
+    (void)This; (void)riid; (void)lcid;
+    if (!rgszNames || !rgDispId) return E_POINTER;
+    HRESULT hr = S_OK;
+    for (UINT i = 0; i < cNames; i++) {
+        const wchar_t *n = rgszNames[i];
+        if (!n) { rgDispId[i] = DISPID_UNKNOWN; hr = DISP_E_UNKNOWNNAME; }
+        else if (_wcsicmp(n, L"Count") == 0) rgDispId[i] = DISPID_SOTsCount;
+        else if (_wcsicmp(n, L"Item") == 0) rgDispId[i] = DISPID_SOTsItem;
+        else if (_wcsicmp(n, L"_NewEnum") == 0) rgDispId[i] = DISPID_SOTs_NewEnum;
+        else { rgDispId[i] = DISPID_UNKNOWN; hr = DISP_E_UNKNOWNNAME; }
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE vtoks_get_Count(ISpeechObjectTokens *This, LONG *Count) {
+    (void)This;
+    if (!Count) return E_POINTER;
+    *Count = 1;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE vtoks_Item(ISpeechObjectTokens *This, LONG Index, ISpeechObjectToken **Token) {
+    if (!Token) return E_POINTER;
+    if (Index != 0) {
+        *Token = NULL;
+        return E_INVALIDARG;
+    }
+    *Token = create_virtual_token(((VirtualTokensObj *)This)->is_audio);
+    return *Token ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE vtoks_get__NewEnum(ISpeechObjectTokens *This, IUnknown **ppEnumVARIANT) {
+    if (!ppEnumVARIANT) return E_POINTER;
+    VirtualTokensEnum *e = (VirtualTokensEnum *)calloc(1, sizeof(VirtualTokensEnum));
+    if (!e) { *ppEnumVARIANT = NULL; return E_OUTOFMEMORY; }
+    e->iface.lpVtbl = &g_venum_vtbl;
+    e->ref_count = 1;
+    e->index = 0;
+    e->is_audio = ((VirtualTokensObj *)This)->is_audio;
+    dll_add_ref();
+    *ppEnumVARIANT = (IUnknown *)&e->iface;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE vtoks_Invoke(ISpeechObjectTokens *This, DISPID dispIdMember, REFIID riid, LCID lcid,
+                                              WORD wFlags, DISPPARAMS *pDispParams, VARIANT *pVarResult,
+                                              EXCEPINFO *pExcepInfo, UINT *puArgErr) {
+    (void)riid; (void)lcid; (void)wFlags; (void)pExcepInfo; (void)puArgErr;
+    UINT cArgs = pDispParams ? pDispParams->cArgs : 0;
+    if (pVarResult) VariantInit(pVarResult);
+    switch (dispIdMember) {
+        case DISPID_SOTsCount: {
+            if (pVarResult) { pVarResult->vt = VT_I4; pVarResult->lVal = 1; }
+            return S_OK;
+        }
+        case DISPID_SOTsItem: {
+            LONG idx = 0;
+            if (cArgs >= 1) {
+                VARIANT v;
+                VariantInit(&v);
+                if (SUCCEEDED(VariantChangeType(&v, &pDispParams->rgvarg[cArgs - 1], 0, VT_I4))) idx = v.lVal;
+                VariantClear(&v);
+            }
+            ISpeechObjectToken *tok = NULL;
+            HRESULT hr = vtoks_Item(This, idx, &tok);
+            if (SUCCEEDED(hr) && pVarResult) {
+                pVarResult->vt = VT_DISPATCH;
+                pVarResult->pdispVal = (IDispatch *)tok;
+            } else if (tok) {
+                tok->lpVtbl->Release(tok);
+            }
+            return hr;
+        }
+        case DISPID_SOTs_NewEnum: {
+            IUnknown *unk = NULL;
+            HRESULT hr = vtoks_get__NewEnum(This, &unk);
+            if (SUCCEEDED(hr) && pVarResult) {
+                pVarResult->vt = VT_UNKNOWN;
+                pVarResult->punkVal = unk;
+            } else if (unk) {
+                unk->lpVtbl->Release(unk);
+            }
+            return hr;
+        }
+        default:
+            return DISP_E_MEMBERNOTFOUND;
+    }
+}
+
+static ISpeechObjectTokensVtbl g_vtoks_vtbl = {
+    vtoks_QueryInterface, vtoks_AddRef, vtoks_Release,
+    vtoks_GetTypeInfoCount, vtoks_GetTypeInfo, vtoks_GetIDsOfNames, vtoks_Invoke,
+    vtoks_get_Count, vtoks_Item, vtoks_get__NewEnum
+};
+
+static ISpeechObjectTokens *create_virtual_tokens(BOOL is_audio) {
+    VirtualTokensObj *obj = (VirtualTokensObj *)calloc(1, sizeof(VirtualTokensObj));
+    if (!obj) return NULL;
+    obj->iface.lpVtbl = &g_vtoks_vtbl;
+    obj->ref_count = 1;
+    obj->is_audio = is_audio;
+    dll_add_ref();
+    return &obj->iface;
+}
+
 static HRESULT STDMETHODCALLTYPE status_QueryInterface(ISpeechVoiceStatus *This, REFIID riid, void **ppv) {
     if (!ppv) return E_POINTER;
     *ppv = NULL;
@@ -613,10 +1072,8 @@ static HRESULT STDMETHODCALLTYPE sp_Resume(ISpVoice *This) {
 
 static HRESULT STDMETHODCALLTYPE sp_SetVoice(ISpVoice *This, ISpObjectToken *pToken) {
     (void)This;
-    if (pToken == NULL) {
-        return S_OK;
-    }
-    return E_NOTIMPL;
+    (void)pToken;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_GetVoice(ISpVoice *This, ISpObjectToken **ppToken) {
@@ -990,6 +1447,12 @@ static HRESULT STDMETHODCALLTYPE speech_GetIDsOfNames(ISpeechVoice *This, REFIID
             rgDispId[i] = DISPID_SVWaitUntilDone;
         } else if (_wcsicmp(name, L"SpeakCompleteEvent") == 0) {
             rgDispId[i] = DISPID_SVSpeakCompleteEvent;
+        } else if (_wcsicmp(name, L"GetVoices") == 0) {
+            rgDispId[i] = DISPID_SVGetVoices;
+        } else if (_wcsicmp(name, L"GetAudioOutputs") == 0) {
+            rgDispId[i] = DISPID_SVGetAudioOutputs;
+        } else if (_wcsicmp(name, L"AllowAudioOutputFormatChangesOnNextSet") == 0) {
+            rgDispId[i] = DISPID_SVAllowAudioOuputFormatChangesOnNextSet;
         } else {
             rgDispId[i] = DISPID_UNKNOWN;
             hr = DISP_E_UNKNOWNNAME;
@@ -1150,6 +1613,70 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             }
             return DISP_E_MEMBERNOTFOUND;
         }
+        case DISPID_SVGetVoices: {
+            ISpeechObjectTokens *toks = create_virtual_tokens(FALSE);
+            if (!toks) return E_OUTOFMEMORY;
+            if (pVarResult) {
+                pVarResult->vt = VT_DISPATCH;
+                pVarResult->pdispVal = (IDispatch *)toks;
+            } else {
+                toks->lpVtbl->Release(toks);
+            }
+            return S_OK;
+        }
+        case DISPID_SVGetAudioOutputs: {
+            ISpeechObjectTokens *toks = create_virtual_tokens(TRUE);
+            if (!toks) return E_OUTOFMEMORY;
+            if (pVarResult) {
+                pVarResult->vt = VT_DISPATCH;
+                pVarResult->pdispVal = (IDispatch *)toks;
+            } else {
+                toks->lpVtbl->Release(toks);
+            }
+            return S_OK;
+        }
+        case DISPID_SVVoice: {
+            if (wFlags & DISPATCH_PROPERTYGET) {
+                ISpeechObjectToken *tok = create_virtual_token(FALSE);
+                if (!tok) return E_OUTOFMEMORY;
+                if (pVarResult) {
+                    pVarResult->vt = VT_DISPATCH;
+                    pVarResult->pdispVal = (IDispatch *)tok;
+                } else {
+                    tok->lpVtbl->Release(tok);
+                }
+                return S_OK;
+            }
+            if (wFlags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
+                return S_OK;
+            }
+            return DISP_E_MEMBERNOTFOUND;
+        }
+        case DISPID_SVAudioOutput: {
+            if (wFlags & DISPATCH_PROPERTYGET) {
+                ISpeechObjectToken *tok = create_virtual_token(TRUE);
+                if (!tok) return E_OUTOFMEMORY;
+                if (pVarResult) {
+                    pVarResult->vt = VT_DISPATCH;
+                    pVarResult->pdispVal = (IDispatch *)tok;
+                } else {
+                    tok->lpVtbl->Release(tok);
+                }
+                return S_OK;
+            }
+            if (wFlags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
+                return S_OK;
+            }
+            return DISP_E_MEMBERNOTFOUND;
+        }
+        case DISPID_SVAllowAudioOuputFormatChangesOnNextSet: {
+            if (wFlags & DISPATCH_PROPERTYGET) {
+                if (pVarResult) { pVarResult->vt = VT_BOOL; pVarResult->boolVal = VARIANT_TRUE; }
+                return S_OK;
+            }
+            if (wFlags & DISPATCH_PROPERTYPUT) return S_OK;
+            return DISP_E_MEMBERNOTFOUND;
+        }
         case DISPID_SVSpeakStream:
         case DISPID_SVSkip:
             return E_NOTIMPL;
@@ -1166,24 +1693,26 @@ static HRESULT STDMETHODCALLTYPE speech_get_Status(ISpeechVoice *This, ISpeechVo
 
 static HRESULT STDMETHODCALLTYPE speech_get_Voice(ISpeechVoice *This, ISpeechObjectToken **Voice) {
     (void)This;
-    if (Voice) *Voice = NULL;
-    return E_NOTIMPL;
+    if (!Voice) return E_POINTER;
+    *Voice = create_virtual_token(FALSE);
+    return *Voice ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_putref_Voice(ISpeechVoice *This, ISpeechObjectToken *Voice) {
-    (void)This;
-    return Voice ? E_NOTIMPL : S_OK;
+    (void)This; (void)Voice;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_AudioOutput(ISpeechVoice *This, ISpeechObjectToken **AudioOutput) {
     (void)This;
-    if (AudioOutput) *AudioOutput = NULL;
-    return E_NOTIMPL;
+    if (!AudioOutput) return E_POINTER;
+    *AudioOutput = create_virtual_token(TRUE);
+    return *AudioOutput ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_putref_AudioOutput(ISpeechVoice *This, ISpeechObjectToken *AudioOutput) {
-    (void)This;
-    return AudioOutput ? E_NOTIMPL : S_OK;
+    (void)This; (void)AudioOutput;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_AudioOutputStream(ISpeechVoice *This, ISpeechBaseStream **AudioOutputStream) {
@@ -1308,14 +1837,16 @@ static HRESULT STDMETHODCALLTYPE speech_Skip(ISpeechVoice *This, const BSTR Type
 
 static HRESULT STDMETHODCALLTYPE speech_GetVoices(ISpeechVoice *This, BSTR RequiredAttributes, BSTR OptionalAttributes, ISpeechObjectTokens **ObjectTokens) {
     (void)This; (void)RequiredAttributes; (void)OptionalAttributes;
-    if (ObjectTokens) *ObjectTokens = NULL;
-    return E_NOTIMPL;
+    if (!ObjectTokens) return E_POINTER;
+    *ObjectTokens = create_virtual_tokens(FALSE);
+    return *ObjectTokens ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_GetAudioOutputs(ISpeechVoice *This, BSTR RequiredAttributes, BSTR OptionalAttributes, ISpeechObjectTokens **ObjectTokens) {
     (void)This; (void)RequiredAttributes; (void)OptionalAttributes;
-    if (ObjectTokens) *ObjectTokens = NULL;
-    return E_NOTIMPL;
+    if (!ObjectTokens) return E_POINTER;
+    *ObjectTokens = create_virtual_tokens(TRUE);
+    return *ObjectTokens ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_WaitUntilDone(ISpeechVoice *This, LONG msTimeout, VARIANT_BOOL *Done) {
@@ -1514,7 +2045,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv) {
     if (!ppv) return E_POINTER;
     *ppv = NULL;
     if (!IsEqualCLSID(rclsid, &CLSID_SpVoice)) {
-        return CLASS_E_CLASSNOTAVAILABLE;
+        return native_sapi_factory(rclsid, riid, ppv);
     }
     if(!ws_is_available())return native_sapi_factory(rclsid,riid,ppv);
     return g_class_factory.lpVtbl->QueryInterface(&g_class_factory, riid, ppv);

@@ -1,0 +1,8 @@
+EXPORTS
+    PCTKStatus
+    PCTKGetStatus
+    PCTKPRead
+    PCTKPuts
+    PCTKVReset
+    PCTKStop
+    PCTKReset

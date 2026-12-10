@@ -261,6 +261,12 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     public int getSavedRate() { return Math.max(0, Math.min(100, preferences.getInt(PREF_RATE, 50))); }
     public int getSavedPitch() { return Math.max(0, Math.min(100, preferences.getInt(PREF_PITCH, 50))); }
     public int getSavedVolume() { return Math.max(0, Math.min(100, preferences.getInt(PREF_VOLUME, 100))); }
+    public int adjustVolume(int delta) {
+        int next = Math.max(0, Math.min(100, getSavedVolume() + delta));
+        preferences.edit().putInt(PREF_VOLUME, next).putBoolean(PREF_CUSTOM_PARAMS, true).apply();
+        NvdaDiagnosticLog.record("tts.volume.adjusted", "volume=" + next);
+        return next;
+    }
     public List<TextToSpeech.EngineInfo> getEngines() {
         if (tts == null) return Collections.emptyList();
         List<TextToSpeech.EngineInfo> list = tts.getEngines();
@@ -336,7 +342,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     static String diagnosticApi(String value) {
         switch(value) {
-            case "nvda_controller":case "tolk":case "sapi":case "uia_notification":return value;
+            case "nvda_controller":case "tolk":case "sapi":case "uia_notification":case "boyctrl":case "zdsr":case "saapi":case "dolphin":case "universal_speech":case "sral":case "pctalker":case "jaws":case "window_eyes":return value;
             default:return "unknown";
         }
     }

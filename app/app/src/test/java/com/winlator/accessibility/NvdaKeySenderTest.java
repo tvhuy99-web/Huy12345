@@ -130,4 +130,59 @@ public class NvdaKeySenderTest {
         ),out.events);
         assertTrue(out.held.isEmpty());
     }
+
+    @Test public void persistentHoldSurvivesNormalTapsAndReleasesOnToggleOrCancel() {
+        Output out=new Output();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        assertTrue(sender.toggleHold(NvdaShortcut.parse(".Up")));
+        assertTrue(sender.isKeyHeld(XKeycode.KEY_UP));
+        sender.send(NvdaShortcut.parse("Space"),()->{});
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        assertTrue(out.held.contains(XKeycode.KEY_UP));
+        assertFalse(out.held.contains(XKeycode.KEY_SPACE));
+        assertEquals(List.of("+KEY_UP","+KEY_SPACE","-KEY_SPACE"),out.events);
+        assertFalse(sender.toggleHold(NvdaShortcut.parse(".Up")));
+        assertTrue(out.held.isEmpty());
+        assertTrue(sender.toggleHold(NvdaShortcut.parse(".Up+Right")));
+        assertEquals(2,sender.getHeldKeyCount());
+        sender.cancel();
+        assertTrue(out.held.isEmpty());
+        assertFalse(sender.hasHeldKeys());
+    }
+
+    @Test public void multiKeyChordAndCommaSequenceDispatchInOrder() {
+        Output out=new Output();int[] done={0};
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        sender.send(NvdaShortcut.parse("Up+Right"),()->done[0]++);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        assertEquals(List.of("+KEY_UP","+KEY_RIGHT","-KEY_RIGHT","-KEY_UP"),out.events);
+        assertEquals(1,done[0]);
+
+        out.events.clear();done[0]=0;
+        sender.send(NvdaShortcut.parse("I, Down, Enter"),()->done[0]++);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        assertEquals(List.of("+KEY_I","-KEY_I","+KEY_DOWN","-KEY_DOWN","+KEY_ENTER","-KEY_ENTER"),out.events);
+        assertEquals(1,done[0]);
+    }
+
+    @Test public void configurableKeyHoldSupportsZeroMillisAndCustomDuration() {
+        Output out=new Output();int[] done={0};
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        assertEquals(0,NvdaKeySender.DEFAULT_KEY_HOLD_MS);
+        sender.setKeyHoldMs(0);
+        sender.send(NvdaShortcut.parse("Z"),()->done[0]++);
+        assertEquals(List.of("+KEY_Z","-KEY_Z"),out.events);
+        assertEquals(1,done[0]);
+        assertTrue(out.held.isEmpty());
+
+        out.events.clear();done[0]=0;
+        sender.setKeyHoldMs(15);
+        sender.send(NvdaShortcut.parse("Z"),()->done[0]++);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(14));
+        assertEquals(List.of("+KEY_Z"),out.events);
+        assertEquals(0,done[0]);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("+KEY_Z","-KEY_Z"),out.events);
+        assertEquals(1,done[0]);
+    }
 }

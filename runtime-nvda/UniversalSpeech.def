@@ -1,0 +1,12 @@
+EXPORTS
+    speechSay
+    speechSayA
+    brailleDisplay
+    brailleDisplayA
+    speechStop
+    speechGetValue
+    speechSetValue
+    speechGetString
+    speechSetString
+    speechGetStringA
+    speechSetStringA

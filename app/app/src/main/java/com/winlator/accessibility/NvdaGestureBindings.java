@@ -7,10 +7,10 @@ public final class NvdaGestureBindings {
     public static final String EXTRA="nvda_gestures";
     public static final String[] DIRECTIONS={"up","down","left","right"};
     public static final String[] ACTIONS={"none","up","down","left","right","tab","shift_tab","enter","space","escape",
-        "hold_ctrl","hold_windows","hold_alt","hold_shift","cancel_modifiers","menu","function_keys","digit_keys","keyboard",
+        "hold_ctrl","hold_windows","hold_alt","hold_shift","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","menu","function_keys","digit_keys","keyboard",
         "focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu","windows","files","desktop","win_run","start_menu","close_window",
         "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","select_all","copy","cut","paste",
-        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","help","toggle_display","create_shortcut","export_diagnostics","restart","exit","assigned_gestures"};
+        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","restart","exit","assigned_gestures"};
     private static final LinkedHashMap<String,String> DEFAULTS=new LinkedHashMap<>();
     static {
         for(int fingers=1;fingers<=4;fingers++) {
@@ -152,13 +152,16 @@ public final class NvdaGestureBindings {
         return shortcut!=null&&"escape".equalsIgnoreCase(shortcut);
     }
     public static String actionLabel(String action) {
-        if(action.startsWith("key:"))return NvdaShortcut.parse(action.substring(4)).display();
+        if(action.startsWith("key:"))return NvdaShortcut.parse(action.substring(4)).label();
         switch(action) {
             case "none":return "Không gán";
             case "assigned_gestures":return "Bảng cử chỉ";
             case "up":return "Mũi tên lên";case "down":return "Mũi tên xuống";case "left":return "Mũi tên trái";case "right":return "Mũi tên phải";
             case "tab":return "Tab";case "shift_tab":return "Shift+Tab";case "enter":return "Enter";case "space":return "Phím cách";case "escape":return "Escape";
             case "hold_ctrl":return "Ctrl";case "hold_windows":return "Windows";case "hold_alt":return "Alt";case "hold_shift":return "Shift";
+            case "toggle_hold_mode":return "Chế độ nhấn giữ phím";
+            case "combo_2_keys":return "Thao tác 2 phím liên tiếp";
+            case "combo_3_keys":return "Thao tác 3 phím liên tiếp";
             case "cancel_modifiers":return "Nhả các phím đang giữ";
             case "menu":return "Menu điều khiển";case "function_keys":return "Bảng F1–F12";case "digit_keys":return "Bảng số 0–9";case "keyboard":return "Bàn phím chữ";
             case "inspect_controls":return "Duyệt thành phần";case "object_next":return "Thành phần tiếp theo";case "object_previous":return "Thành phần trước";case "object_activate":return "Kích hoạt thành phần";case "dialog_details":return "Đọc đầy đủ thông báo";
@@ -170,6 +173,10 @@ public final class NvdaGestureBindings {
             case "close_window":return "Đóng cửa sổ";case "desktop":return "Windows+D";case "win_run":return "Windows+R";case "start_menu":return "Trình đơn Start";case "alt_tab":return "Alt+Tab";case "alt_shift_tab":return "Alt+Shift+Tab";
             case "home":return "Home";case "end":return "End";case "page_up":return "Page Up";case "page_down":return "Page Down";
             case "backspace":return "Backspace";case "delete":return "Delete";case "select_all":return "Ctrl+A";case "copy":return "Ctrl+C";case "cut":return "Ctrl+X";case "paste":return "Ctrl+V";
+            case "tts_volume_up":return "Tăng âm lượng TTS";
+            case "tts_volume_down":return "Giảm âm lượng TTS";
+            case "music_volume_up":return "Tăng âm lượng nhạc";
+            case "music_volume_down":return "Giảm âm lượng nhạc";
             case "toggle_display":return "Bật hoặc tắt hiển thị hình ảnh";
             case "create_shortcut":return "Tạo lối tắt";
             case "gesture_diagnostics":
