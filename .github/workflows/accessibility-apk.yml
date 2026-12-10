@@ -51,7 +51,7 @@ jobs:
       - name: Verify all Python accessibility regression tests
         run: |
           python3 runtime-nvda/test_diagnostics.py
-          PYTHONPATH=runtime-nvda python3 -m unittest runtime-nvda/test_touch.py runtime-nvda/test_operations.py runtime-nvda/test_shortcuts.py runtime-nvda/test_safe_query.py runtime-nvda/test_win32_xproc.py runtime-nvda/test_win32_listview.py runtime-nvda/test_win32_treeview.py runtime-nvda/test_win32_common_controls.py runtime-nvda/test_win32_labels.py runtime-nvda/test_win32_menu.py runtime-nvda/test_win32_dialogs.py runtime-nvda/test_nvda_object_browser.py runtime-nvda/test_nvda_navigator.py runtime-nvda/test_nvda_native_overlay.py runtime-nvda/test_nvda_focus_speech.py runtime-nvda/test_winlator_shell.py runtime-nvda/test_startup_integration.py
+          PYTHONPATH=runtime-nvda python3 -m unittest runtime-nvda/test_touch.py runtime-nvda/test_operations.py runtime-nvda/test_shortcuts.py runtime-nvda/test_safe_query.py runtime-nvda/test_win32_xproc.py runtime-nvda/test_win32_listview.py runtime-nvda/test_win32_treeview.py runtime-nvda/test_win32_common_controls.py runtime-nvda/test_win32_labels.py runtime-nvda/test_win32_menu.py runtime-nvda/test_win32_dialogs.py runtime-nvda/test_win32_console.py runtime-nvda/test_nvda_object_browser.py runtime-nvda/test_nvda_navigator.py runtime-nvda/test_nvda_native_overlay.py runtime-nvda/test_nvda_focus_speech.py runtime-nvda/test_winlator_shell.py runtime-nvda/test_startup_integration.py
       - name: Restore exactly matching tested Windows runtime
         id: tested-runtime
         uses: actions/cache/restore@v4

@@ -627,6 +627,15 @@ public final class NvdaController implements AutoCloseable {
             queue.execute(task);
         }catch(RejectedExecutionException e) {NvdaDiagnosticLog.error("command.queue.full",e);callback.done(null);}
     }
+    private long lastFocusRecoveryMs = -1000;
+    private void requestFocusRecovery(int session,int epoch) {
+        if(closed||!active||session!=generation||epoch!=inputEpoch)return;
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(now-lastFocusRecoveryMs<500)return;
+        lastFocusRecoveryMs=now;
+        // A failed X delivery must never be replayed: the target may have changed.
+        command("recover_focus","",null);
+    }
     public void shortcut(NvdaShortcut shortcut,CommandResult callback) {
         final long shortcutStartedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
         final int speechTicket=speechEpoch;
@@ -638,6 +647,7 @@ public final class NvdaController implements AutoCloseable {
                 }
             },()->{
                 NvdaDiagnosticLog.record("key.delivery.failed","direct="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
+                requestFocusRecovery(session,epoch);
                 callback.done(false);
             });
             if(!queued) {
@@ -669,6 +679,7 @@ public final class NvdaController implements AutoCloseable {
                 }
             },()->{
                 NvdaDiagnosticLog.record("key.delivery.failed","id="+id);
+                requestFocusRecovery(session,epoch);
                 callback.done(false);
             });
             if(!queued) {

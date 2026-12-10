@@ -157,7 +157,7 @@ _OPEN_SAVE_LABEL_KEYWORDS = (
     "tìm trong",
 )
 
-_STATIC_CLASSES = frozenset({"static", "tstatictext", "tlabel"})
+_STATIC_CLASSES = frozenset({"static", "tstatictext", "tlabel", "_el_label"})
 _EDIT_CLASSES = frozenset({
     "edit",
     "tedit",
@@ -272,7 +272,7 @@ def _get_class_name(user32: Any, hwnd: int) -> str:
     return _clean_text(buf.value)
 
 
-def _get_window_text(user32: Any, hwnd: int, max_chars: int = 512) -> str:
+def _get_window_text(user32: Any, hwnd: int, max_chars: int = 512, timeout_ms: int = 80) -> str:
     if not user32 or not hwnd or not hasattr(user32, "GetWindowTextW"):
         return ""
     buf = ctypes.create_unicode_buffer(max(2, min(max_chars + 1, 2048)))
@@ -285,7 +285,7 @@ def _get_window_text(user32: Any, hwnd: int, max_chars: int = 512) -> str:
             res = ctypes.c_size_t(0)
             user32.SendMessageTimeoutW(
                 hwnd, 0x000D, len(buf), ctypes.addressof(buf),
-                SMTO_ABORTIFHUNG, DEFAULT_TIMEOUT_MS, ctypes.byref(res),
+                SMTO_ABORTIFHUNG, max(1, min(80, timeout_ms)), ctypes.byref(res),
             )
         except Exception:
             pass
@@ -529,7 +529,7 @@ def read_dialog_snapshot(
 
     deadline = clock() + (max(1, timeout_ms) / 1000.0)
     class_name = _get_class_name(u32, hwnd)
-    title = _get_window_text(u32, hwnd)
+    title = _get_window_text(u32, hwnd, timeout_ms=max(1, int((deadline - clock()) * 1000)))
 
     messages: List[str] = []
     seen_messages: set[str] = set()
@@ -546,7 +546,7 @@ def read_dialog_snapshot(
     default_ctrl_id = 0
     limited = False
 
-    def_res = _send_scalar_message(u32, hwnd, DM_GETDEFID, 0, 0, timeout_ms=timeout_ms)
+    def_res = _send_scalar_message(u32, hwnd, DM_GETDEFID, 0, 0, timeout_ms=max(1, min(80, int((deadline - clock()) * 1000))))
     if def_res is not None and ((def_res >> 16) & 0xFFFF) == DC_HASDEFID:
         default_ctrl_id = def_res & 0xFFFF
 
@@ -565,6 +565,8 @@ def read_dialog_snapshot(
 
         c_cls = _get_class_name(u32, child)
         c_cls_low = c_cls.lower()
+        if c_cls_low.startswith("windowsforms10."):
+            c_cls_low = c_cls_low.split(".")[1]
         c_style = _get_window_style(u32, child)
         c_id = _get_ctrl_id(u32, child)
 
@@ -629,7 +631,12 @@ def read_dialog_snapshot(
             })
             continue
 
-        raw_text = _get_window_text(u32, child, max_chars=min(512, char_budget))
+        # Only known labels, links and buttons expose safe descriptive text.
+        # Never query an unknown owner-drawn/custom input for its contents.
+        text_classes = _STATIC_CLASSES | _LINK_CLASSES | {"button", "tbutton", "tbitbtn", "tcheckbox", "tradiobutton", "tgroupbox"}
+        remaining_ms = max(1, min(80, int((deadline - clock()) * 1000)))
+        raw_text = (_get_window_text(u32, child, max_chars=min(512, char_budget), timeout_ms=remaining_ms)
+                    if c_cls_low in text_classes else "")
 
         if c_cls_low in _STATIC_CLASSES:
             role = "static"
@@ -647,10 +654,10 @@ def read_dialog_snapshot(
         elif c_cls_low in _PROGRESS_CLASSES:
             role = "progressbar"
             if progress is None:
-                progress = _read_progressbar(u32, child, timeout_ms=timeout_ms)
+                progress = _read_progressbar(u32, child, timeout_ms=remaining_ms)
         elif c_cls_low in _TAB_CLASSES:
             role = "tabcontrol"
-            tabs.extend(_read_tab_summary(u32, child, timeout_ms=timeout_ms))
+            tabs.extend(_read_tab_summary(u32, child, timeout_ms=remaining_ms))
         elif c_cls_low in ("button", "tbutton", "tbitbtn", "tcheckbox", "tradiobutton", "tgroupbox"):
             btn_type = c_style & BS_TYPEMASK
             clean_btn = _clean_button_text(raw_text)

@@ -292,6 +292,22 @@ class ReadDialogSnapshotTests(unittest.TestCase):
         self.assertIn("Tiến trình 60%", speech)
         self.assertIn("Xem Điều khoản sử dụng", speech)
 
+    def test_known_wrapped_labels_are_read_but_custom_values_are_not(self) -> None:
+        dlg = 0x280
+        u32 = _FakeDialogUser32([
+            _FakeWnd(dlg, "#32770", "Confirm Exit"),
+            _FakeWnd(0x281, "WindowsForms10.STATIC.app.0.test", "Save before closing?", parent=dlg),
+            _FakeWnd(0x282, "_EL_Label", "Choose an action", parent=dlg),
+            _FakeWnd(0x283, "CustomCanvas", "PRIVATE_VALUE", parent=dlg),
+            _FakeWnd(0x284, "WindowsForms10.EDIT.app.0.test", "SECRET", parent=dlg),
+            _FakeWnd(0x285, "Button", "&Yes", parent=dlg),
+        ])
+        snap = wd.read_dialog_snapshot(dlg, user32=u32)
+        self.assertEqual(snap.messages, ["Save before closing?", "Choose an action"])
+        self.assertNotIn(0x283, u32.get_window_text_calls)
+        self.assertNotIn(0x284, u32.get_window_text_calls)
+        self.assertNotIn("PRIVATE_VALUE", wd.format_dialog_speech(snap))
+
     def test_open_save_and_property_sheet_snapshots(self) -> None:
         open_dlg = 0x300
         u32_open = _FakeDialogUser32([

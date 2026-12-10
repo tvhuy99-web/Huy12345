@@ -36,7 +36,7 @@
 #define WM_APP_START_MENU   (WM_APP + 2)
 #define WM_APP_RUN_DIALOG   (WM_APP + 3)
 #define WM_APP_NAV_ACTION   (WM_APP + 4)
-#define IDT_FOCUS_GUARD     301
+#define WM_APP_FOCUS        (WM_APP + 5)
 
 #define NAV_UP              1
 #define NAV_DOWN            2
@@ -833,7 +833,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             wcsncpy(g_nav[0].title, L"Màn hình chính", 255);
             populate_current_view(NULL, 0);
             SetFocus(g_listbox);
-            SetTimer(hwnd, IDT_FOCUS_GUARD, 350, NULL);
             return 0;
         }
         case WM_SIZE:
@@ -865,17 +864,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case WM_APP_NAV_ACTION:
             return handle_nav_action(wp);
-        case WM_TIMER:
-            if (wp == IDT_FOCUS_GUARD) {
-                if ((!g_run_dlg || !IsWindow(g_run_dlg)) &&
-                    GetForegroundWindow() == NULL &&
-                    IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
-                    SetForegroundWindow(hwnd);
-                    if (g_listbox) SetFocus(g_listbox);
-                }
-                return 0;
-            }
-            break;
+        case WM_APP_FOCUS:
+            /* NVDA owns orphan recovery. Never steal focus from a live application. */
+            if (GetForegroundWindow() == hwnd &&
+                (!g_run_dlg || !IsWindow(g_run_dlg)) && g_listbox)
+                SetFocus(g_listbox);
+            return 0;
         case WM_COMMAND:
             if (LOWORD(wp) == IDC_LAUNCHER_LIST && HIWORD(wp) == LBN_DBLCLK) {
                 activate_selected_item();
@@ -903,7 +897,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         case WM_DESTROY:
-            KillTimer(hwnd, IDT_FOCUS_GUARD);
             if (g_font) { DeleteObject(g_font); g_font = NULL; }
             if (g_bg_brush) { DeleteObject(g_bg_brush); g_bg_brush = NULL; }
             PostQuitMessage(0);
@@ -918,12 +911,13 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE hprev, LPWSTR cmdline, int show) 
     (void)hprev;
     (void)show;
     bool open_run = (cmdline && wcsstr(cmdline, L"--run") != NULL);
+    bool open_start = (cmdline && wcsstr(cmdline, L"--start") != NULL);
 
     HWND existing = FindWindowW(LAUNCHER_CLASS, NULL);
     if (existing && IsWindow(existing)) {
         if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
         SetForegroundWindow(existing);
-        PostMessageW(existing, open_run ? WM_APP_RUN_DIALOG : WM_APP_REFRESH, 0, 0);
+        PostMessageW(existing, open_run ? WM_APP_RUN_DIALOG : (open_start ? WM_APP_START_MENU : WM_APP_REFRESH), 0, 0);
         return 0;
     }
 
@@ -959,6 +953,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE hprev, LPWSTR cmdline, int show) 
     ShowWindow(hwnd, SW_SHOWMAXIMIZED);
     UpdateWindow(hwnd);
     if (open_run) PostMessageW(hwnd, WM_APP_RUN_DIALOG, 0, 0);
+    else if (open_start) PostMessageW(hwnd, WM_APP_START_MENU, 0, 0);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {

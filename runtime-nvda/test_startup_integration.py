@@ -191,7 +191,7 @@ class StartupIntegrationTests(unittest.TestCase):
             '_execute',
         })
         cls_node = ast.ClassDef(name='TestPlugin', bases=[], keywords=[], body=methods, decorator_list=[])
-        exec(compile(ast.fix_missing_locations(ast.Module(body=[cls_node], type_ignores=[])), '<winlatorStartup>', 'exec'), ns)
+        exec(compile(ast.fix_missing_locations(ast.Module(body=_extract_top_level({'window_class', 'foreground_is_orphaned'})+[cls_node], type_ignores=[])), '<winlatorStartup>', 'exec'), ns)
         obj = ns['TestPlugin']()
         obj._closed = False
         obj._requestLock = threading.RLock()

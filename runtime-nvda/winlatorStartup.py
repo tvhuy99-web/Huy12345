@@ -273,8 +273,37 @@ def wfm_root():
 
 LAUNCHER_ACTIONS = {
     'up': 1, 'down': 2, 'home': 3, 'end': 4, 'page_up': 5, 'page_down': 6,
-    'activate': 7, 'space': 7, 'back': 8, 'escape': 8, 'left': 8, 'right': 9,
+    'enter': 7, 'activate': 7, 'space': 7, 'backspace': 8, 'back': 8, 'escape': 8, 'left': 8, 'right': 9,
 }
+
+
+def window_class(hwnd):
+    if not hwnd:
+        return ''
+    kind = ctypes.create_unicode_buffer(256)
+    get_class = getattr(globals().get('USER32'), 'GetClassNameW', None)
+    if get_class is not None:
+        get_class(hwnd, kind, len(kind))
+    return kind.value
+
+
+def foreground_is_orphaned(hwnd):
+    """Only absent focus or known Wine shell surfaces, never a real app/dialog."""
+    if not hwnd:
+        return True
+    if window_class(hwnd) not in ('Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'WorkerW'):
+        return False
+    # A live system menu is a legitimate interactive surface.
+    query = getattr(USER32, 'GetGUIThreadInfo', None)
+    if query is not None:
+        try:
+            thread = USER32.GetWindowThreadProcessId(hwnd, None)
+            info = GUIThreadInfo(); info.cbSize = ctypes.sizeof(info)
+            if thread and query(thread, ctypes.byref(info)) and (info.menuOwner or info.flags & 0x1c):
+                return False
+        except Exception:
+            pass
+    return True
 
 
 def launcher_root():
@@ -1056,45 +1085,65 @@ def shell_action(action):
     launcher = USER32.FindWindowW('WL-LauncherWnd', None)
     tray = USER32.FindWindowW('Shell_TrayWnd', None)
     desktop = USER32.FindWindowW('Progman', None)
+    commands = {'desktop': (0x8001, None), 'start_menu': (0x8002, '--start'),
+                'win_run': (0x8003, '--run')}
+    if action not in commands:
+        return 'unavailable'
+    message, params = commands[action]
+    if launcher and USER32.IsWindow(launcher):
+        activate_window(launcher)
+        if USER32.PostMessageW(launcher, message, 0, 0):
+            return 'pending'
+        raise RuntimeError('The launcher rejected the shell command')
+    if _launch_winlator_exe(r'C:\winlator-nvda\launcher\winlator-launcher.exe', params=params):
+        ui.message({'desktop': 'Đang mở Màn hình chính.', 'start_menu': 'Đang mở Chương trình.',
+                    'win_run': 'Đang mở hộp thoại Chạy lệnh.'}[action])
+        return 'pending'
     if action == 'start_menu':
-        if launcher:
-            activate_window(launcher)
-            USER32.PostMessageW(launcher, 0x8002, 0, 0)
-            ui.message('Chương trình.'); return 'changed'
         start = USER32.GetDlgItem(tray, 0) if tray else None
-        kind = ctypes.create_unicode_buffer(64)
-        if start:
-            USER32.GetClassNameW(start, kind, len(kind))
-        if not start or kind.value.lower() != 'button' or not USER32.IsWindowVisible(start):
-            ui.message('Môi trường Wine này không có trình đơn Start. Dùng danh sách cửa sổ để đổi ứng dụng.'); return 'unavailable'
+        if not start or window_class(start).lower() != 'button' or not USER32.IsWindowVisible(start):
+            ui.message('Môi trường Wine này không có trình đơn Start. Dùng danh sách cửa sổ để đổi ứng dụng.')
+            return 'unavailable'
         if not USER32.PostMessageW(start, 0xf5, 0, 0):
             raise RuntimeError('The Wine shell rejected Start')
         return 'pending'
-    if action == 'win_run':
-        if launcher:
-            activate_window(launcher)
-            USER32.PostMessageW(launcher, 0x8003, 0, 0)
-            ui.message('Hộp thoại Chạy lệnh.'); return 'changed'
-        if _launch_winlator_exe(r'C:\winlator-nvda\launcher\winlator-launcher.exe', params='--run'):
-            ui.message('Đang mở hộp thoại Chạy lệnh.'); return 'pending'
-        if not tray:
-            ui.message('Môi trường Wine này không hỗ trợ hộp thoại Run (Windows+R). Dùng Trình quản lý tệp để mở chương trình.'); return 'unavailable'
+    if action == 'win_run' and tray:
         keyboardHandler.KeyboardInputGesture.fromName('windows+r').send()
         return 'pending'
-    elif launcher:
-        activate_window(launcher)
-        USER32.PostMessageW(launcher, 0x8001, 0, 0)
-        ui.message('Màn hình chính.'); return 'changed'
-    elif _launch_winlator_exe(r'C:\winlator-nvda\launcher\winlator-launcher.exe'):
-        ui.message('Đang mở Màn hình chính.'); return 'pending'
-    elif desktop:
-        if not activate_window(desktop):
-            raise RuntimeError('Wine did not activate the desktop')
+    if action == 'desktop' and desktop and activate_window(desktop):
         ui.message('Màn hình nền Windows.'); return 'changed'
-    else:
-        ui.message('Môi trường Wine này chưa cung cấp màn hình nền có thể điều khiển. '
-                   'Computer là đầu danh sách ổ đĩa. Dùng danh sách cửa sổ để đổi ứng dụng.')
-        return 'unavailable'
+    ui.message('Chưa mở được ' + {'desktop': 'Màn hình chính', 'start_menu': 'Chương trình',
+                                  'win_run': 'hộp thoại Chạy lệnh'}[action] + '.')
+    return 'unavailable'
+
+
+def shell_feedback_text(action):
+    """Observe the requested surface, not merely the presence of a foreground HWND."""
+    hwnd = USER32.GetForegroundWindow()
+    kind = window_class(hwnd)
+    if action == 'start_menu' and kind != 'WL-LauncherWnd':
+        if kind not in ('Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', '#32768', '#32769'):
+            return None
+        text = native_menu_text()
+        return 'Trình đơn Start. ' + text if text else None
+    if not hwnd:
+        return None
+    title = ctypes.create_unicode_buffer(256)
+    USER32.GetWindowTextW(hwnd, title, len(title))
+    if action == 'win_run':
+        if kind == 'WL-RunDlgWnd' or (kind == '#32770' and title.value.strip().casefold() in ('run', 'chạy lệnh', '运行')):
+            return 'Hộp thoại Chạy lệnh.'
+        return None
+    if kind != 'WL-LauncherWnd':
+        return None
+    listbox = USER32.GetDlgItem(hwnd, 101)
+    if not listbox or native_focus_identity()[2] != listbox:
+        return None
+    if action == 'desktop' and title.value == 'Màn hình chính':
+        return 'Màn hình chính.'
+    if action == 'start_menu' and title.value.startswith('Chương trình'):
+        return 'Chương trình.'
+    return None
 
 
 def label(control):
@@ -1719,7 +1768,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._diagnosticStop.wait(.2 if self._diagnosticEnabled else .5)
 
     def _spoke(self, speechSequence, **kwargs):
-        if not self._protected_focus() and isinstance(speechSequence, list):
+        protected = self._protected_focus()
+        if not protected and isinstance(speechSequence, list):
+            # Wine's ListBox MSAA can emit a standalone UNKNOWN item even though
+            # the real selected label is available through native list messages.
+            # Restrict the substitution to our own list, never another app.
+            placeholders = {'không xác định', 'unknown'}
+            if not self._controlSpeech and not self._bridgeSpeech and any(
+                    isinstance(part, str) and part.strip().rstrip('.').casefold() in placeholders
+                    for part in speechSequence):
+                try:
+                    root = USER32.GetForegroundWindow()
+                    if window_class(root) == 'WL-LauncherWnd' and native_focus_identity()[2] == USER32.GetDlgItem(root, 101):
+                        if time.monotonic() < getattr(self, '_launcherDirectUntil', 0):
+                            speechSequence[:] = [part for part in speechSequence if not (
+                                isinstance(part, str) and part.strip().rstrip('.').casefold() in placeholders)]
+                        else:
+                            selected = native_focus_text()
+                            if selected and not selected.startswith(('Danh sách.', 'Mục được chọn')):
+                                for index, part in enumerate(speechSequence):
+                                    if isinstance(part, str) and part.strip().rstrip('.').casefold() in placeholders:
+                                        speechSequence[index] = selected
+                except Exception:
+                    pass
             for index, part in enumerate(speechSequence):
                 if isinstance(part, str):
                     recovered = recover_legacy_text(part)
@@ -1729,13 +1800,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         speechSequence[index] = recovered
         if any(isinstance(part, str) and part.strip() for part in speechSequence):
             if getattr(self, '_diagnosticEnabled', True):
-                self._trace('speech', '[protected or unknown focus: speech hidden]' if self._protected_focus() else ' '.join(part for part in speechSequence if isinstance(part, str)))
+                self._trace('speech', '[protected or unknown focus: speech hidden]' if protected else ' '.join(part for part in speechSequence if isinstance(part, str)))
             self._lastSpeech = time.monotonic()
             if not self._controlSpeech and not self._bridgeSpeech:
                 self._lastNaturalSpeech = self._lastSpeech
                 self._naturalSpeechFocus = native_focus_identity()
                 sc = getattr(self, '_speechCoord', None)
-                if sc is not None and not self._protected_focus():
+                if sc is not None and not protected:
                     try:
                         spoken_str = ' '.join(part for part in speechSequence if isinstance(part, str)).strip()
                         if spoken_str:
@@ -1863,36 +1934,70 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         return False
 
     def _restore_launcher_if_orphaned(self, announce=True):
-        if USER32.GetForegroundWindow():
+        """Restore only when no real application is foreground or awaiting activation.
+        Launch a missing home at most twice per orphan episode; verify actual focus.
+        This runs on the NVDA GUI thread, never on the key mailbox thread.
+        """
+        if self._closed:
+            return False
+        foreground = USER32.GetForegroundWindow()
+        if not foreground_is_orphaned(foreground):
+            self._launcherRecoveryAttempts = 0
             return False
         find_window = getattr(USER32, 'FindWindowW', None)
         if find_window is None:
             return False
         launcher = find_window('WL-LauncherWnd', None)
-        if not launcher or not USER32.IsWindow(launcher):
+        # Do not cover another application or a modal confirmation dialog.
+        if any(row[0] != launcher for row in runtime_windows()):
             return False
-        if hasattr(USER32, 'IsWindowVisible') and not USER32.IsWindowVisible(launcher):
+        if not foreground_is_orphaned(USER32.GetForegroundWindow()):
+            return False
+        if not launcher or not USER32.IsWindow(launcher):
+            now = time.monotonic()
+            attempts = getattr(self, '_launcherRecoveryAttempts', 0)
+            if attempts >= 2 or (attempts and now - getattr(self, '_launcherRecoveryAt', 0) < 8):
+                return False
+            self._launcherRecoveryAttempts = attempts + 1
+            self._launcherRecoveryAt = now
+            launched = _launch_winlator_exe(r'C:\winlator-nvda\launcher\winlator-launcher.exe')
+            self._trace('launcher.recovery', 'state=' + ('launch-requested' if launched else 'launch-failed'))
+            if announce and launched:
+                self._announce_feedback('Đang mở Màn hình chính.')
             return False
         try:
-            activate_window(launcher)
-            if hasattr(USER32, 'GetDlgItem'):
-                listbox = USER32.GetDlgItem(launcher, 101)
-                if listbox:
-                    focus_native_control(listbox, launcher)
-        except Exception:
+            if not USER32.IsWindowVisible(launcher) or not USER32.IsWindowEnabled(launcher):
+                return False
+            if not activate_window(launcher) or USER32.GetForegroundWindow() != launcher:
+                self._trace('launcher.recovery', 'state=activation-not-observed')
+                return False
+            listbox = USER32.GetDlgItem(launcher, 101)
+            if not listbox:
+                return False
+            if native_focus_identity()[2] != listbox:
+                # Let the launcher set focus on its own GUI thread as well.
+                USER32.PostMessageW(launcher, 0x8005, 0, 0)
+                focus_native_control(listbox, launcher)
+            if USER32.GetForegroundWindow() != launcher or native_focus_identity()[2] != listbox:
+                self._trace('launcher.recovery', 'state=list-focus-pending')
+                return False
+        except Exception as error:
+            self._trace_error('launcher.recovery.error', error)
             return False
+        self._launcherRecoveryAttempts = 0
+        self._trace('launcher.recovery', 'state=restored; hwnd=' + str(int(launcher)))
         if announce:
             item = native_focus_text()
             self._announce_feedback('Màn hình chính. ' + item if item else 'Màn hình chính.')
         return True
 
     def _focus(self, edit_action=None):
-        if not USER32.GetForegroundWindow():
+        if foreground_is_orphaned(USER32.GetForegroundWindow()):
             restore = getattr(self, '_restore_launcher_if_orphaned', None)
             if restore and restore(announce=True):
                 return
-            if not runtime_windows():
-                ui.message('Không còn cửa sổ nào đang mở. Dùng menu điều khiển để kiểm tra cửa sổ hoặc thoát môi trường.')
+            if foreground_is_orphaned(USER32.GetForegroundWindow()):
+                ui.message('Chưa có cửa sổ ứng dụng nhận tiêu điểm. Dùng Màn hình chính hoặc danh sách cửa sổ để tiếp tục.')
                 return
         try:
             text = native_focus_text(edit_action)
@@ -2166,22 +2271,31 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             signature = (snapshot['hwnd'], native_window_text(snapshot)) if snapshot['dialog'] else None
             announced = False
             if signature and signature != self._lastDialog:
-                body_available = any(control['family'] == 'static' for control in snapshot['controls'])
-                snapshot['bodyAvailable'] = body_available
-                if getattr(self, '_diagnosticEnabled', True):
-                    self._trace('dialog', json.dumps(snapshot, ensure_ascii=False))
+                body_available = any(control['family'] == 'static' and control.get('text','').strip() for control in snapshot['controls'])
                 rds = globals().get('read_dialog_snapshot')
                 wt = getattr(self, '_wizardTracker', None)
                 content = native_window_text(snapshot)
-                if rds is not None and wt is not None:
+                if rds is not None:
                     try:
-                        dsnap = rds(snapshot['hwnd'])
-                        wres = wt.update(dsnap)
-                        if wres.changed and wres.speech:
-                            content = wres.speech
+                        dsnap = rds(snapshot['hwnd'], timeout_ms=240)
+                        messages = [text.strip() for text in dsnap.messages if text.strip()]
+                        if messages and not body_available:
+                            content = '. '.join([content.rstrip('. ')] + messages).strip('. ')
+                        body_available = body_available or bool(messages)
+                        if wt is not None:
+                            wres = wt.update(dsnap)
+                            if wres.changed and wres.speech:
+                                content = wres.speech
                     except Exception:
                         pass
-                self._dialogDetails = content
+                snapshot['bodyAvailable'] = body_available
+                if getattr(self, '_diagnosticEnabled', True):
+                    self._trace('dialog', json.dumps(snapshot, ensure_ascii=False))
+                if not body_available and snapshot['hwnd'] == getattr(self, '_closeConfirmationHwnd', 0):
+                    # We know this is the result of the user's close request.
+                    # Explain the action without inventing the inaccessible body.
+                    content = 'Hộp thoại xác nhận đóng cửa sổ. ' + native_window_text(snapshot, True)
+                self._dialogDetails = content.rstrip('. ') + ('' if body_available else '. Chưa lấy được nguyên văn nội dung thông báo.')
                 pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(snapshot['hwnd'], ctypes.byref(pid))
                 now = time.monotonic()
                 self._registrationFailures = {key: value for key, value in self._registrationFailures.items() if now-value < 300}
@@ -2192,9 +2306,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._trace('compatibility.failure', 'pid=' + str(pid.value) + '; facility=dotnet-register-assembly; not treated as installation success')
                 content = dialog_brief(content, pid.value in self._registrationFailures)
                 if not body_available:
-                    content += '. Chưa lấy được nội dung thông báo.'
+                    content = content.rstrip('. ') + '. Chưa lấy được nguyên văn nội dung thông báo.'
                 focused = native_focus_text()
-                self._announce_feedback(content + ('. ' + focused if focused else ''))
+                self._announce_feedback(content.rstrip('. ') + ('. ' + focused if focused else ''))
                 announced = True
             self._lastDialog = signature
             if not announced:
@@ -2240,7 +2354,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 if focused:
                                     self._unchangedFocus = None; self._unchangedCount = 0
                                     self._lastRootSnapshot = None
-                if not snapshot['hwnd']:
+                if foreground_is_orphaned(snapshot['hwnd']):
                     restore = getattr(self, '_restore_launcher_if_orphaned', None)
                     if restore and restore(announce=True):
                         self._unchangedFocus = None; self._unchangedCount = 0
@@ -2354,16 +2468,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             ui.message('Wine chưa chuyển được sang cửa sổ đã chọn. Hãy thử lại từ danh sách cửa sổ.')
             self._reply(request, False, 'unchanged')
 
-    def _shell_feedback(self, request):
-        if self._closed:
+    def _shell_feedback(self, request, attempt=0):
+        if self._closed or getattr(self, '_shellRequestId', None) != request['id']:
             return
-        text = native_menu_text()
+        action = request['action']
+        text = shell_feedback_text(action)
         if text:
-            ui.message('Trình đơn Start. ' + text)
-            self._reply(request, True, 'changed')
-        else:
-            ui.message('Wine chưa mở được trình đơn Start. Dùng danh sách cửa sổ để đổi ứng dụng.')
-            self._reply(request, True, 'unavailable')
+            self._shellRequestId = None
+            self._trace('shell.result', 'id=' + request['id'] + '; action=' + action + '; state=observed')
+            if getattr(self, '_feedbackSerial', 0) == request.get('_shellSerial'):
+                item = native_focus_text() if action in ('desktop', 'start_menu') else None
+                self._announce_feedback(text + (' ' + item if item else ''))
+            return
+        if attempt < 39:
+            wx.CallLater(150, self._shell_feedback, request, attempt+1)
+            return
+        self._shellRequestId = None
+        self._trace('shell.result', 'id=' + request['id'] + '; action=' + action + '; state=unconfirmed')
+        if getattr(self, '_feedbackSerial', 0) == request.get('_shellSerial'):
+            label = {'desktop': 'Màn hình chính', 'start_menu': 'Chương trình', 'win_run': 'hộp thoại Chạy lệnh'}[action]
+            self._control_message('Chưa xác nhận được ' + label + ' đã mở. Dùng danh sách cửa sổ để kiểm tra.')
 
     def _wfm_start(self, request, root, action):
         marker = USER32.GetDlgItem(root, 0x7e02)
@@ -2528,30 +2652,48 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if request.get('_closeTarget', (int(hwnd or 0), pid.value)) != (int(hwnd or 0), pid.value):
             self._reply(request, False, 'window-changed'); return
+        if foreground_is_orphaned(hwnd):
+            restore = getattr(self, '_restore_launcher_if_orphaned', None)
+            if restore:
+                restore(announce=True)
+            self._reply(request, False, 'no-application-window'); return
+        if window_class(hwnd) == 'WL-LauncherWnd':
+            # Alt+F4 on the home itself returns to its root, not a fake close timeout.
+            request = dict(request, action='desktop', _shellSerial=self._feedbackSerial)
+            self._shellRequestId = request['id']
+            if USER32.PostMessageW(hwnd, 0x8001, 0, 0):
+                self._reply(request, True, 'pending')
+                wx.CallLater(100, self._shell_feedback, request)
+            else:
+                self._reply(request, False, 'rejected')
+            return
         if not hwnd or pid.value == os.getpid() or not USER32.IsWindowEnabled(hwnd):
             if not hwnd and not runtime_windows():
                 self._control_message('Không có cửa sổ nào đang mở để đóng.')
             self._reply(request, False, 'unavailable'); return
         if not USER32.PostMessageW(hwnd, 0x112, 0xf060, 0):
             self._reply(request, False, 'rejected'); return
+        self._closeWatchId = request['id']
+        self._closeConfirmationHwnd = 0
         self._trace('window.close.requested', 'id=' + request['id'] + '; hwnd=' + str(int(hwnd)) + '; pid=' + str(pid.value))
         self._reply(request, True, 'pending')
         wx.CallLater(100, self._close_poll, request['id'], hwnd, pid.value, 0)
 
     def _close_poll(self, identifier, hwnd, pid, attempt):
-        if self._closed:
+        if self._closed or getattr(self, '_closeWatchId', identifier) != identifier:
             return
         current_pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(current_pid))
         if not USER32.IsWindow(hwnd) or current_pid.value != pid:
             self._trace('window.close.result', 'id=' + identifier + '; state=closed')
-            if not USER32.GetForegroundWindow():
+            self._closeConfirmationHwnd = 0
+            if foreground_is_orphaned(USER32.GetForegroundWindow()):
                 restore = getattr(self, '_restore_launcher_if_orphaned', None)
                 if restore and restore(announce=False):
                     item = native_focus_text()
                     self._control_message('Đã đóng cửa sổ. Màn hình chính. ' + item if item else 'Đã đóng cửa sổ. Màn hình chính.')
                     return
-                if not runtime_windows():
-                    self._control_message('Đã đóng cửa sổ. Không còn cửa sổ nào đang mở.')
+                if foreground_is_orphaned(USER32.GetForegroundWindow()) and not runtime_windows():
+                    self._control_message('Đã đóng cửa sổ. Đang khôi phục Màn hình chính.')
                     return
             self._control_message('Đã đóng cửa sổ.')
             return
@@ -2565,12 +2707,40 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if (not USER32.IsWindowEnabled(hwnd) or owner == hwnd
                     or (fg_pid.value == pid and fg_cls.value == '#32770')):
                 self._trace('window.close.result', 'id=' + identifier + '; state=confirmation; hwnd=' + str(int(foreground or 0)))
+                self._closeConfirmationHwnd = int(foreground)
                 self._feedbackSerial += 1
-                wx.CallLater(120, self._external_feedback, identifier, self._feedbackSerial); return
+                wx.CallLater(120, self._external_feedback, identifier, self._feedbackSerial)
+                wx.CallLater(250, self._close_confirmation_poll, identifier, hwnd, pid, int(foreground), 0)
+                return
         if attempt < 19:
             wx.CallLater(100, self._close_poll, identifier, hwnd, pid, attempt+1); return
         self._trace('window.close.result', 'id=' + identifier + '; state=unconfirmed; foreground=' + str(int(foreground or 0)))
         self._control_message('Ứng dụng chưa đóng cửa sổ.')
+
+    def _close_confirmation_poll(self, identifier, hwnd, pid, dialog, attempt):
+        if self._closed or getattr(self, '_closeWatchId', identifier) != identifier:
+            return
+        current_pid = wintypes.DWORD()
+        USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(current_pid))
+        if not USER32.IsWindow(hwnd) or current_pid.value != pid:
+            self._close_poll(identifier, hwnd, pid, 0)
+            return
+        if attempt >= 480:
+            self._closeConfirmationHwnd = 0
+            self._trace('window.close.result', 'id=' + identifier + '; state=confirmation-timeout')
+            return
+        if not USER32.IsWindow(dialog) and USER32.IsWindowEnabled(hwnd):
+            # Give the application's close handler a short grace period.
+            if getattr(self, '_confirmationGoneId', None) != identifier:
+                self._confirmationGoneId = identifier
+                self._confirmationGoneAt = attempt
+            elif attempt - self._confirmationGoneAt >= 4:
+                self._closeConfirmationHwnd = 0
+                self._trace('window.close.result', 'id=' + identifier + '; state=window-remains-open')
+                return
+        else:
+            self._confirmationGoneId = None
+        wx.CallLater(250, self._close_confirmation_poll, identifier, hwnd, pid, dialog, attempt+1)
 
     def _browse_objects(self, action):
         root = USER32.GetForegroundWindow()
@@ -2743,8 +2913,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _execute(self, request):
         action = request['action']
-        if action != 'external_feedback':
+        if action not in ('external_feedback', 'recover_focus'):
             self._feedbackSerial += 1
+        if action == 'recover_focus':
+            # X delivery failed after routing. Recover only orphan focus; never replay the key.
+            if not foreground_is_orphaned(USER32.GetForegroundWindow()):
+                self._reply(request, True, 'unchanged'); return
+            restored = self._restore_launcher_if_orphaned(announce=False)
+            self._reply(request, restored, 'focus-restored' if restored else 'focus-recovering'); return
         if action == 'close_window':
             self._close_window(request); return
         if action == 'shortcut_target':
@@ -2797,6 +2973,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         external = action == 'shortcut'
         if external:
             action=shortcut_action(request.get('text',''))
+            if foreground_is_orphaned(USER32.GetForegroundWindow()) and action not in (
+                    'close_window', 'desktop', 'start_menu', 'win_run', 'alt_tab', 'alt_shift_tab'):
+                restore = getattr(self, '_restore_launcher_if_orphaned', None)
+                restored = bool(restore and restore(announce=False))
+                if not restored or action not in LAUNCHER_ACTIONS:
+                    self._trace('key.recovery', 'id=' + request['id'] + '; no replay to shell')
+                    self._reply(request, False, 'focus-recovering'); return
             if action is None:
                 self._reply(request,True,'external'); return
             request=dict(request,action=action)
@@ -2867,7 +3050,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if action in ('desktop', 'start_menu', 'win_run'):
             effect = shell_action(action)
             if effect == 'pending':
-                self._feedbackTimer = wx.CallLater(250, self._shell_feedback, request)
+                request = dict(request, _shellSerial=self._feedbackSerial)
+                self._shellRequestId = request['id']
+                self._reply(request, True, 'pending')
+                wx.CallLater(100, self._shell_feedback, request)
                 return
             self._reply(request, True, effect)
             return
@@ -2932,23 +3118,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
             lroot = launcher_root() if action in LAUNCHER_ACTIONS else None
             if lroot:
-                prev_text = native_focus_text() if action in ('activate', 'space') else None
+                prev_text = native_focus_text() if action in ('enter', 'activate', 'space') else None
+                self._launcherDirectUntil = time.monotonic() + .5
                 result = _message(lroot, 0x8004, LAUNCHER_ACTIONS[action], 0, timeout=1600)
                 if result not in (1, 2, 3):
                     if external:
                         self._reply(request, True, 'external'); return
                     raise RuntimeError('Launcher did not handle the action')
                 effect = {1: 'handled', 2: 'changed', 3: 'boundary'}[result]
-                if effect == 'handled' and action in ('activate', 'space'):
+                if effect == 'handled' and action in ('enter', 'activate', 'space'):
                     if prev_text:
                         label = prev_text.split('.')[0].strip()
-                        speech.cancelSpeech(); ui.message('Đang mở ' + label + '.')
+                        self._announce_feedback('Đang mở ' + label + '.')
                     self._reply(request, True, effect)
                     return
                 request['_wfmRoot'] = lroot
                 self._feedbackTimer = wx.CallLater(1, self._feedback, request, started, effect, True)
                 return
             if external and action not in ('window','read_all'):
+                if foreground_is_orphaned(USER32.GetForegroundWindow()):
+                    self._reply(request, False, 'focus-recovering'); return
                 self._reply(request,True,'external'); return
             gesture = keyboardHandler.KeyboardInputGesture.fromName(KEYS[action])
             if action == 'read_all':
@@ -3032,7 +3221,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         kind = ctypes.create_unicode_buffer(256)
         USER32.GetClassNameW(hwnd, kind, len(kind))
         pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        return bool(hwnd and pid.value != os.getpid() and kind.value not in ('WFM-MainWnd', 'WL-LauncherWnd'))
+        return bool(hwnd and pid.value != os.getpid() and kind.value not in ('WFM-MainWnd', 'WL-LauncherWnd')
+                    and not foreground_is_orphaned(hwnd))
 
     def _check_pending_key(self):
         with self._requestLock:
@@ -3041,7 +3231,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
             cancelled = self._key_cancelled(request)
             expired = not -5 < time.time()-request['created'] < 3
-            external = not cancelled and not expired and shortcut_action(request.get('text', '')) != 'close_window' and self._foreign_foreground()
+            external = not cancelled and not expired and shortcut_action(request.get('text', '')) not in ('close_window', 'desktop', 'start_menu', 'win_run', 'alt_tab', 'alt_shift_tab') and self._foreign_foreground()
             if not cancelled and not expired and not external:
                 return
             request['_guiState'] = 'cancelled' if cancelled else 'expired' if expired else 'routed'
@@ -3070,7 +3260,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if action == 'close_window':
                     identity = native_focus_identity()
                     request['_closeTarget'] = identity[:2]
-                if action != 'close_window' and self._foreign_foreground():
+                if action not in ('close_window', 'desktop', 'start_menu', 'win_run', 'alt_tab', 'alt_shift_tab') and self._foreign_foreground():
                     self._reply(request, True, 'external')
                 elif self._wfmPending:
                     self._reply(request, False, 'busy')
@@ -3127,14 +3317,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._commandTimer = wx.CallLater(15, self._commands)
 
     def _heartbeat(self):
+        if self._closed:
+            return
         try:
             root = USER32.FindWindowW('WFM-MainWnd', None)
             self._collect_launches(root)
             self._observe_launches()
-            if not USER32.GetForegroundWindow():
+            if foreground_is_orphaned(USER32.GetForegroundWindow()):
                 restore = getattr(self, '_restore_launcher_if_orphaned', None)
                 if restore:
                     restore(announce=False)
+            else:
+                self._launcherRecoveryAttempts = 0
         except Exception as error:
             self._trace_error('process.monitor.error', error)
         if self._closed:

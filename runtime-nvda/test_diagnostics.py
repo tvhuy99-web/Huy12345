@@ -7,6 +7,7 @@ import json
 import time
 import types
 import unittest
+from unittest.mock import patch
 import threading
 import ctypes
 from ctypes import wintypes
@@ -22,10 +23,10 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample'}]
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
@@ -1041,6 +1042,103 @@ class DiagnosticTests(unittest.TestCase):
             def GetWindowThreadProcessId(self,hwnd,pid):pid._obj.value=os.getpid()+10
         namespace['USER32']=User32()
         self.assertFalse(obj._foreign_foreground())
+
+    def test_shell_surface_recovers_launcher_without_sending_keys(self):
+        obj = self.subject()
+        class User32:
+            fg = 99
+            classes = {99: 'Shell_TrayWnd', 20: 'WL-LauncherWnd', 30: '#32770'}
+            def GetForegroundWindow(self): return self.fg
+            def GetClassNameW(self, hwnd, buf, size): buf.value = self.classes.get(hwnd, '')
+            def GetWindowThreadProcessId(self, hwnd, pid):
+                if pid is not None: pid._obj.value = os.getpid() + 1
+                return 1
+            def FindWindowW(self, cls, name): return 20
+            def IsWindow(self, hwnd): return bool(hwnd)
+            def IsWindowEnabled(self, hwnd): return True
+            def IsWindowVisible(self, hwnd): return True
+            def GetDlgItem(self, hwnd, child): return 101
+        user = User32()
+        calls = []
+        def activate(hwnd):
+            calls.append(hwnd)
+            user.fg = hwnd
+            return True
+        with patch.dict(namespace, USER32=user, runtime_windows=lambda: [(20, 'Màn hình chính', 'WL-LauncherWnd')],
+                        activate_window=activate, native_focus_identity=lambda: (user.fg, 123, 101)):
+            self.assertTrue(namespace['foreground_is_orphaned'](99))
+            self.assertFalse(obj._foreign_foreground())
+            self.assertTrue(obj._restore_launcher_if_orphaned(announce=False))
+            self.assertEqual(calls, [20])
+            user.fg = 30
+            self.assertFalse(obj._restore_launcher_if_orphaned(announce=False))
+            self.assertEqual(calls, [20])
+            user.fg = 99
+            with patch.dict(namespace, runtime_windows=lambda: [(20, 'Home', 'WL-LauncherWnd'), (30, 'Confirm', '#32770')]):
+                self.assertFalse(obj._restore_launcher_if_orphaned(announce=False))
+            self.assertEqual(calls, [20])
+            with patch.dict(namespace, activate_window=lambda hwnd: False):
+                self.assertFalse(obj._restore_launcher_if_orphaned(announce=False))
+
+    def test_missing_launcher_launches_once_per_recovery_interval(self):
+        obj = self.subject()
+        class User32:
+            def GetForegroundWindow(self): return 99
+            def GetClassNameW(self, hwnd, buf, size): buf.value = 'Shell_TrayWnd'
+            def FindWindowW(self, cls, name): return 0
+        calls = []
+        with patch.dict(namespace, USER32=User32(), runtime_windows=lambda: [],
+                        _launch_winlator_exe=lambda path: calls.append(path) or True):
+            self.assertFalse(obj._restore_launcher_if_orphaned(announce=False))
+            self.assertFalse(obj._restore_launcher_if_orphaned(announce=False))
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].endswith('winlator-launcher.exe'))
+
+    def test_shell_feedback_distinguishes_home_start_and_run_and_verifies_list_focus(self):
+        class User32:
+            cls = 'WL-LauncherWnd'
+            title = 'Màn hình chính'
+            def GetForegroundWindow(self): return 20
+            def GetClassNameW(self, hwnd, buf, size): buf.value = self.cls
+            def GetWindowTextW(self, hwnd, buf, size): buf.value = self.title
+            def GetDlgItem(self, hwnd, child): return 101
+        user = User32()
+        focus = [101]
+        with patch.dict(namespace, USER32=user, native_focus_identity=lambda: (20, 123, focus[0]),
+                        native_menu_text=lambda: 'unrelated menu'):
+            check = namespace['shell_feedback_text']
+            self.assertEqual(check('desktop'), 'Màn hình chính.')
+            self.assertIsNone(check('start_menu'))
+            self.assertIsNone(check('win_run'))
+            focus[0] = 0
+            self.assertIsNone(check('desktop'))
+            focus[0] = 101
+            user.title = 'Chương trình — Màn hình chính'
+            self.assertEqual(check('start_menu'), 'Chương trình.')
+            self.assertIsNone(check('desktop'))
+            user.cls = 'WL-RunDlgWnd'
+            self.assertEqual(check('win_run'), 'Hộp thoại Chạy lệnh.')
+            self.assertIsNone(check('desktop'))
+            user.cls = 'OtherApp'
+            self.assertIsNone(check('start_menu'))
+
+    def test_launcher_placeholder_is_removed_only_for_our_focused_list(self):
+        obj = self.subject()
+        class User32:
+            cls = 'WL-LauncherWnd'
+            def GetForegroundWindow(self): return 20
+            def GetClassNameW(self, hwnd, buf, size): buf.value = self.cls
+            def GetDlgItem(self, hwnd, child): return 101
+        user = User32()
+        obj._launcherDirectUntil = time.monotonic() + 1
+        with patch.dict(namespace, USER32=user, native_focus_identity=lambda: (20, 123, 101)):
+            sequence = ['không xác định']
+            obj._spoke(sequence)
+            self.assertEqual(sequence, [])
+            user.cls = 'OtherApp'
+            sequence = ['không xác định']
+            obj._spoke(sequence)
+            self.assertEqual(sequence, ['không xác định'])
 
 if __name__ == '__main__':
     unittest.main()

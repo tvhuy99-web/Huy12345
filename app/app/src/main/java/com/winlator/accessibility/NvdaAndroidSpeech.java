@@ -429,6 +429,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         }
     }
     private void handleNvdaClient(Peer accepted) {
+        boolean attachedToHost=false;
         try {
             CountDownLatch attached=new CountDownLatch(1);
             main.post(()-> {
@@ -439,6 +440,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 attached.countDown();
             });
             if(!attached.await(2,TimeUnit.SECONDS) || closed || !active || peer!=accepted)throw new IOException("Speech host unavailable");
+            attachedToHost=true;
             accepted.send(new JSONObject().put("type","ready").put("version",1));
             accepted.socket.setSoTimeout(15000);
             while(!closed) {
@@ -450,7 +452,11 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                     catch(Exception ignored) {speech.reset();failed=true;changed.run();accepted.close();}
                 });
             }
-        } catch(Exception e) {if(!closed && !(e instanceof EOFException))NvdaDiagnosticLog.error("tts.connection",e);}
+        } catch(Exception e) {
+            // A deliberate pause/stop or replacement of this peer is not a connection failure.
+            if(!closed && active && (!attachedToHost || peer==accepted) && !(e instanceof EOFException))
+                NvdaDiagnosticLog.error("tts.connection",e);
+        }
         finally {
             accepted.close();clients.remove(accepted);
             main.post(()->{if(!closed && peer==accepted) {speech.reset();peer=null;changed.run();}});
