@@ -266,7 +266,7 @@ public final class NvdaController implements AutoCloseable {
                         "winlator_safe_query.py", "win32_xproc.py", "win32_listview.py", "win32_treeview.py",
                         "win32_common_controls.py", "win32_labels.py", "win32_menu.py", "win32_dialogs.py",
                         "nvda_object_browser.py", "nvda_navigator.py", "nvda_native_overlay.py",
-                        "nvda_focus_speech.py", "winlator_shell.py", "native_hook_receiver.py"}) {
+                        "nvda_focus_speech.py", "winlator_shell.py", "native_hook_receiver.py", "win32_console.py"}) {
                     new File(plugin, helper).delete();
                     copyAsset("nvda/" + helper, new File(addonLib, helper), false);
                 }
@@ -820,6 +820,11 @@ public final class NvdaController implements AutoCloseable {
         autoEdit.setOnCheckedChangeListener((v,checked)->{preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply();if(!checked)clearEditPrompt();});
         box.addView(autoEdit);
         button(box,R.string.gestures,()->new NvdaGestureSettingsDialog(activity,activity.getContainer()).show());
+        Button keyHoldButton=new Button(activity);
+        keyHoldButton.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));
+        keyHoldButton.setText(activity.getString(R.string.nvda_key_hold_button,NvdaKeySender.readKeyHoldMs(preferences)));
+        box.addView(keyHoldButton,new LinearLayout.LayoutParams(-1,-2));
+        keyHoldButton.setOnClickListener(v->showKeyHoldDialog(keyHoldButton));
         NvdaGestureSensitivityControls.add(activity,box,preferences);
         ScrollView scroll=new ScrollView(activity);
         scroll.setFillViewport(true);
@@ -873,11 +878,6 @@ public final class NvdaController implements AutoCloseable {
         button(root,R.string.nvda_actions,activity::showNvdaGestureActions);
         button(root,R.string.nvda_voice_menu,this::showVoiceSettings);
         button(root,R.string.nvda_settings_menu,this::showAccessibilitySettings);
-        Button keyHoldButton=new Button(activity);
-        keyHoldButton.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));
-        keyHoldButton.setText(activity.getString(R.string.nvda_key_hold_button,NvdaKeySender.readKeyHoldMs(preferences)));
-        root.addView(keyHoldButton,new LinearLayout.LayoutParams(-1,-2));
-        keyHoldButton.setOnClickListener(v->showKeyHoldDialog(keyHoldButton));
         button(root,R.string.nvda_export_log,activity::exportNvdaDiagnostics);
         button(root,R.string.nvda_close_short,()->dialog.dismiss());
         dialog.setOnDismissListener(d->{toggleButton=null;statusView=null;AccessibilitySupport.restoreFocus(focus);});dialog.show();

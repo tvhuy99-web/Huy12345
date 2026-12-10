@@ -61,4 +61,18 @@ public class NvdaShortcutTest {
         assertEquals("I, Down, Enter",seq.display());
         assertEquals("Chuỗi I, Down, Enter",seq.label());
     }
+
+    @Test public void numpadKeysAndAliasesParseCleanly() {
+        assertEquals("numpad0",NvdaShortcut.parse("Numpad0").canonical());
+        assertEquals("numpad5",NvdaShortcut.parse("np5").canonical());
+        assertEquals("numpad9",NvdaShortcut.parse("kp9").canonical());
+        assertEquals("NumpadAdd",NvdaShortcut.parse("kpplus").display());
+        assertEquals("NumpadSubtract",NvdaShortcut.parse("npminus").display());
+        assertEquals("NumpadMultiply",NvdaShortcut.parse("kpstar").display());
+        assertEquals("NumpadDivide",NvdaShortcut.parse("kpslash").display());
+        assertEquals("NumpadEnter",NvdaShortcut.parse("kpenter").display());
+        assertEquals("NumpadDecimal",NvdaShortcut.parse("kpdel").display());
+        assertEquals("NumLock",NvdaShortcut.parse("num_lock").display());
+        assertEquals("control+numpad1",NvdaShortcut.parse("Ctrl+NP1").canonical());
+    }
 }

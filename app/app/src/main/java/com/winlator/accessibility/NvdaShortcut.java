@@ -107,16 +107,35 @@ public final class NvdaShortcut {
             case "bksp": return "backspace";
             case "ins": return "insert";
             case "spacebar": return "space";
+            case "kp0": case "np0": return "numpad0";
+            case "kp1": case "np1": return "numpad1";
+            case "kp2": case "np2": return "numpad2";
+            case "kp3": case "np3": return "numpad3";
+            case "kp4": case "np4": return "numpad4";
+            case "kp5": case "np5": return "numpad5";
+            case "kp6": case "np6": return "numpad6";
+            case "kp7": case "np7": return "numpad7";
+            case "kp8": case "np8": return "numpad8";
+            case "kp9": case "np9": return "numpad9";
+            case "kpadd": case "npadd": case "numpadplus": case "kpplus": case "npplus": return "numpadadd";
+            case "kpsubtract": case "npsubtract": case "numpadminus": case "kpminus": case "npminus": return "numpadsubtract";
+            case "kpmultiply": case "npmultiply": case "kpstar": case "npstar": return "numpadmultiply";
+            case "kpdivide": case "npdivide": case "kpslash": case "npslash": return "numpaddivide";
+            case "kpenter": case "npenter": return "numpadenter";
+            case "kpdel": case "npdel": case "kpdecimal": case "npdecimal": case "numpaddot": case "numpadperiod": case "numpaddel": return "numpaddecimal";
+            case "num_lock": case "numlk": return "numlock";
             default: return value;
         }
     }
 
     private static boolean isKey(String key) {
-        return key.matches("[a-z0-9]|f([1-9]|1[0-2])") || Arrays.asList(
+        return key.matches("[a-z0-9]|f([1-9]|1[0-2])|numpad[0-9]") || Arrays.asList(
             "up", "down", "left", "right", "enter", "escape", "tab", "space",
             "home", "end", "pageup", "pagedown", "insert", "delete", "backspace",
             "minus", "equal", "comma", "period", "slash", "backslash",
-            "semicolon", "apostrophe", "bracketleft", "bracketright"
+            "semicolon", "apostrophe", "bracketleft", "bracketright",
+            "numpadadd", "numpadsubtract", "numpadmultiply", "numpaddivide",
+            "numpadenter", "numpaddecimal", "numlock"
         ).contains(key);
     }
 
@@ -151,6 +170,13 @@ public final class NvdaShortcut {
             String value = values.get(i);
             values.set(i, value.equals("control") ? "Ctrl"
                 : value.equals("windows") ? "Windows"
+                : value.equals("numlock") ? "NumLock"
+                : value.equals("numpadadd") ? "NumpadAdd"
+                : value.equals("numpadsubtract") ? "NumpadSubtract"
+                : value.equals("numpadmultiply") ? "NumpadMultiply"
+                : value.equals("numpaddivide") ? "NumpadDivide"
+                : value.equals("numpadenter") ? "NumpadEnter"
+                : value.equals("numpaddecimal") ? "NumpadDecimal"
                 : value.length() == 1 || value.matches("f\\d+") ? value.toUpperCase(Locale.ROOT)
                 : Character.toUpperCase(value.charAt(0)) + value.substring(1));
         }

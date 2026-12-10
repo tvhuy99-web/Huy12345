@@ -132,7 +132,11 @@ public final class NvdaKeySender {
             case "escape":name="ESC";break;case "backspace":name="BKSP";break;case "delete":name="DEL";break;
             case "pageup":name="PRIOR";break;case "pagedown":name="NEXT";break;
             case "bracketleft":name="BRACKET_LEFT";break;case "bracketright":name="BRACKET_RIGHT";break;
-            default:name=key.toUpperCase(Locale.ROOT);
+            case "numpadadd":name="KP_ADD";break;case "numpadsubtract":name="KP_SUBTRACT";break;
+            case "numpadmultiply":name="KP_MULTIPLY";break;case "numpaddivide":name="KP_DIVIDE";break;
+            case "numpadenter":name="KP_ENTER";break;case "numpaddecimal":name="KP_DEL";break;
+            case "numlock":name="NUM_LOCK";break;
+            default:name=(key.startsWith("numpad")&&key.length()==7&&Character.isDigit(key.charAt(6)))?"KP_"+key.charAt(6):key.toUpperCase(Locale.ROOT);
         }
         return XKeycode.valueOf("KEY_"+name);
     }

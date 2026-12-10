@@ -185,4 +185,17 @@ public class NvdaKeySenderTest {
         assertEquals(List.of("+KEY_Z","-KEY_Z"),out.events);
         assertEquals(1,done[0]);
     }
+
+    @Test public void numpadKeysResolveToExpectedXKeycodes() {
+        assertEquals(XKeycode.KEY_KP_0,NvdaKeySender.key("numpad0"));
+        assertEquals(XKeycode.KEY_KP_5,NvdaKeySender.key("numpad5"));
+        assertEquals(XKeycode.KEY_KP_9,NvdaKeySender.key("numpad9"));
+        assertEquals(XKeycode.KEY_KP_ADD,NvdaKeySender.key("numpadadd"));
+        assertEquals(XKeycode.KEY_KP_SUBTRACT,NvdaKeySender.key("numpadsubtract"));
+        assertEquals(XKeycode.KEY_KP_MULTIPLY,NvdaKeySender.key("numpadmultiply"));
+        assertEquals(XKeycode.KEY_KP_DIVIDE,NvdaKeySender.key("numpaddivide"));
+        assertEquals(XKeycode.KEY_KP_ENTER,NvdaKeySender.key("numpadenter"));
+        assertEquals(XKeycode.KEY_KP_DEL,NvdaKeySender.key("numpaddecimal"));
+        assertEquals(XKeycode.KEY_NUM_LOCK,NvdaKeySender.key("numlock"));
+    }
 }

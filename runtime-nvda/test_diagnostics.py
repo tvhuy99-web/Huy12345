@@ -997,5 +997,50 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIsNone(change(before,self.sample((0,'New'),identity=(99,123,100))))
         self.assertIsNone(change(before,self.sample((-1,'Danh sách. Chưa chọn mục nào.'))))
 
+    def test_close_poll_detects_same_pid_dialog_even_when_parent_stays_enabled(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        tasks=[];namespace['wx']=types.SimpleNamespace(CallLater=lambda *args:tasks.append(args))
+        spoken=[];obj._control_message=spoken.append
+        class User32:
+            def IsWindow(self,hwnd):return True
+            def GetForegroundWindow(self):return 197054
+            def GetWindowThreadProcessId(self,hwnd,pid):pid._obj.value=400
+            def IsWindowEnabled(self,hwnd):return True
+            def GetClassNameW(self,hwnd,buf,size):buf.value='#32770'
+            def GetWindow(self,hwnd,cmd):return 0
+        namespace['USER32']=User32()
+        obj._close_poll('close-confirm',65866,400,0)
+        self.assertEqual(spoken,[])
+        self.assertTrue(any(e['kind']=='window.close.result' and 'state=confirmation' in e['details'] for e in obj._diagnosticEvents))
+        self.assertTrue(tasks and tasks[0][0]==120)
+
+    def test_close_poll_restores_launcher_when_wine_leaves_foreground_empty(self):
+        obj=self.subject();obj._trace_context=lambda *a,**kw:None
+        spoken=[];obj._control_message=spoken.append
+        restored=[]
+        obj._restore_launcher_if_orphaned=lambda announce=True:(restored.append(announce) or True)
+        old_focus_text=namespace.get('native_focus_text')
+        namespace['native_focus_text']=lambda *a:'Máy tính (Trình quản lý tệp). Mục 1.'
+        try:
+            class User32:
+                def IsWindow(self,hwnd):return False
+                def GetForegroundWindow(self):return 0
+                def GetWindowThreadProcessId(self,hwnd,pid):pid._obj.value=0
+            namespace['USER32']=User32()
+            obj._close_poll('close-orphan',65866,400,0)
+            self.assertEqual(restored,[False])
+            self.assertEqual(spoken,['Đã đóng cửa sổ. Màn hình chính. Máy tính (Trình quản lý tệp). Mục 1.'])
+        finally:
+            if old_focus_text is not None:namespace['native_focus_text']=old_focus_text
+
+    def test_foreign_foreground_exempts_launcher_window(self):
+        obj=self.subject()
+        class User32:
+            def GetForegroundWindow(self):return 65636
+            def GetClassNameW(self,hwnd,buf,size):buf.value='WL-LauncherWnd'
+            def GetWindowThreadProcessId(self,hwnd,pid):pid._obj.value=os.getpid()+10
+        namespace['USER32']=User32()
+        self.assertFalse(obj._foreign_foreground())
+
 if __name__ == '__main__':
     unittest.main()

@@ -27,9 +27,27 @@
 #include <wchar.h>
 
 #define LAUNCHER_CLASS      L"WL-LauncherWnd"
+#define RUN_DLG_CLASS       L"WL-RunDlgWnd"
 #define IDC_LAUNCHER_LIST   101
+#define IDC_RUN_EDIT        201
+#define IDC_RUN_OK          202
+#define IDC_RUN_CANCEL      203
 #define WM_APP_REFRESH      (WM_APP + 1)
 #define WM_APP_START_MENU   (WM_APP + 2)
+#define WM_APP_RUN_DIALOG   (WM_APP + 3)
+#define WM_APP_NAV_ACTION   (WM_APP + 4)
+#define IDT_FOCUS_GUARD     301
+
+#define NAV_UP              1
+#define NAV_DOWN            2
+#define NAV_HOME            3
+#define NAV_END             4
+#define NAV_PAGE_UP         5
+#define NAV_PAGE_DOWN       6
+#define NAV_ACTIVATE        7
+#define NAV_BACK            8
+#define NAV_RIGHT           9
+#define NAV_REFRESH         10
 
 #define MAX_ITEMS           512
 #define MAX_NAV_DEPTH       16
@@ -42,6 +60,7 @@ typedef enum {
     ITEM_START_MENU_ROOT,
     ITEM_FOLDER,
     ITEM_SYSTEM_TOOLS,
+    ITEM_RUN_DIALOG,
     ITEM_EMPTY
 } ItemKind;
 
@@ -72,6 +91,9 @@ static HWND g_listbox = NULL;
 static HFONT g_font = NULL;
 static HBRUSH g_bg_brush = NULL;
 static WNDPROC g_orig_list_proc = NULL;
+static HWND g_run_dlg = NULL;
+static HWND g_run_edit = NULL;
+static WNDPROC g_orig_edit_proc = NULL;
 
 static LauncherItem g_items[MAX_ITEMS];
 static int g_item_count = 0;
@@ -439,6 +461,7 @@ static void populate_current_view(const wchar_t *prefer_label, int fallback_inde
             add_item(ITEM_EMPTY, L"Thư mục trống", NULL, NULL, NULL);
         }
     } else if (frame->kind == VIEW_SYSTEM_TOOLS) {
+        add_item(ITEM_RUN_DIALOG, L"Chạy lệnh (Windows+R)", NULL, NULL, NULL);
         add_item(ITEM_EXEC, L"Cấu hình Wine (winecfg)", L"C:\\windows\\system32\\winecfg.exe", L"C:\\windows\\system32", NULL);
         add_item(ITEM_EXEC, L"Bảng điều khiển (Control Panel)", L"C:\\windows\\system32\\control.exe", L"C:\\windows\\system32", NULL);
         add_item(ITEM_EXEC, L"Trình quản lý tác vụ (Task Manager)", L"C:\\windows\\system32\\taskmgr.exe", L"C:\\windows\\system32", NULL);
@@ -481,6 +504,137 @@ static void launch_target(const wchar_t *target, const wchar_t *workdir, const w
     sei.lpDirectory = (workdir && workdir[0]) ? workdir : NULL;
     sei.nShow = SW_SHOWNORMAL;
     ShellExecuteExW(&sei);
+}
+
+
+static void execute_run_command(const wchar_t *raw_cmd) {
+    if (!raw_cmd) return;
+    wchar_t buf[MAX_PATH_BUF];
+    wcsncpy(buf, raw_cmd, MAX_PATH_BUF - 1);
+    buf[MAX_PATH_BUF - 1] = L'\0';
+    trim_wstr(buf);
+    if (!buf[0]) return;
+
+    wchar_t file[MAX_PATH_BUF] = {0};
+    wchar_t params[MAX_PATH_BUF] = {0};
+    if (buf[0] == L'"') {
+        const wchar_t *endq = wcschr(buf + 1, L'"');
+        if (endq) {
+            size_t flen = (size_t)(endq - (buf + 1));
+            if (flen >= MAX_PATH_BUF) flen = MAX_PATH_BUF - 1;
+            wcsncpy(file, buf + 1, flen);
+            file[flen] = L'\0';
+            wcsncpy(params, endq + 1, MAX_PATH_BUF - 1);
+            trim_wstr(params);
+        } else {
+            wcsncpy(file, buf + 1, MAX_PATH_BUF - 1);
+        }
+    } else if (GetFileAttributesW(buf) != INVALID_FILE_ATTRIBUTES) {
+        wcsncpy(file, buf, MAX_PATH_BUF - 1);
+    } else {
+        wchar_t *sp = wcschr(buf, L' ');
+        if (sp) {
+            size_t flen = (size_t)(sp - buf);
+            if (flen >= MAX_PATH_BUF) flen = MAX_PATH_BUF - 1;
+            wcsncpy(file, buf, flen);
+            file[flen] = L'\0';
+            wcsncpy(params, sp + 1, MAX_PATH_BUF - 1);
+            trim_wstr(params);
+        } else {
+            wcsncpy(file, buf, MAX_PATH_BUF - 1);
+        }
+    }
+    wchar_t workdir[MAX_PATH_BUF] = {0};
+    extract_parent_dir(file, workdir, MAX_PATH_BUF);
+    launch_target(file, workdir[0] ? workdir : L"C:\\", params[0] ? params : NULL);
+}
+
+static LRESULT CALLBACK run_edit_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_KEYDOWN) {
+        if (wp == VK_RETURN) {
+            PostMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(IDC_RUN_OK, BN_CLICKED), 0);
+            return 0;
+        }
+        if (wp == VK_ESCAPE) {
+            PostMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(IDC_RUN_CANCEL, BN_CLICKED), 0);
+            return 0;
+        }
+    }
+    return CallWindowProcW(g_orig_edit_proc, hwnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK run_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE: {
+            HWND lbl = CreateWindowExW(0, L"STATIC", L"Nhập tên chương trình hoặc đường dẫn tệp EXE:",
+                WS_CHILD | WS_VISIBLE, 16, 16, 420, 26, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+            g_run_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                16, 48, 420, 32, hwnd, (HMENU)(INT_PTR)IDC_RUN_EDIT, GetModuleHandleW(NULL), NULL);
+            HWND ok_btn = CreateWindowExW(0, L"BUTTON", L"Chạy",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                236, 96, 96, 34, hwnd, (HMENU)(INT_PTR)IDC_RUN_OK, GetModuleHandleW(NULL), NULL);
+            HWND cancel_btn = CreateWindowExW(0, L"BUTTON", L"Hủy",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                340, 96, 96, 34, hwnd, (HMENU)(INT_PTR)IDC_RUN_CANCEL, GetModuleHandleW(NULL), NULL);
+            if (g_font) {
+                SendMessageW(lbl, WM_SETFONT, (WPARAM)g_font, TRUE);
+                SendMessageW(g_run_edit, WM_SETFONT, (WPARAM)g_font, TRUE);
+                SendMessageW(ok_btn, WM_SETFONT, (WPARAM)g_font, TRUE);
+                SendMessageW(cancel_btn, WM_SETFONT, (WPARAM)g_font, TRUE);
+            }
+            g_orig_edit_proc = (WNDPROC)SetWindowLongPtrW(g_run_edit, GWLP_WNDPROC, (LONG_PTR)run_edit_proc);
+            SetFocus(g_run_edit);
+            return 0;
+        }
+        case WM_COMMAND:
+            if (LOWORD(wp) == IDC_RUN_OK) {
+                wchar_t cmd[MAX_PATH_BUF] = {0};
+                if (g_run_edit) GetWindowTextW(g_run_edit, cmd, MAX_PATH_BUF - 1);
+                DestroyWindow(hwnd);
+                execute_run_command(cmd);
+                return 0;
+            }
+            if (LOWORD(wp) == IDC_RUN_CANCEL) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            g_run_dlg = NULL;
+            g_run_edit = NULL;
+            g_orig_edit_proc = NULL;
+            if (g_listbox) SetFocus(g_listbox);
+            return 0;
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void open_run_dialog(void) {
+    if (g_run_dlg && IsWindow(g_run_dlg)) {
+        SetForegroundWindow(g_run_dlg);
+        if (g_run_edit) SetFocus(g_run_edit);
+        return;
+    }
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    int dw = 460, dh = 175;
+    int x = (sw > dw) ? (sw - dw) / 2 : 20;
+    int y = (sh > dh) ? (sh - dh) / 2 : 20;
+    g_run_dlg = CreateWindowExW(
+        WS_EX_DLGMODALFRAME, RUN_DLG_CLASS, L"Chạy lệnh (Run)",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        x, y, dw, dh, g_hwnd, NULL, GetModuleHandleW(NULL), NULL);
+    if (g_run_dlg) {
+        ShowWindow(g_run_dlg, SW_SHOWNORMAL);
+        SetForegroundWindow(g_run_dlg);
+        if (g_run_edit) SetFocus(g_run_edit);
+    }
 }
 
 static void open_or_focus_file_manager(void) {
@@ -532,6 +686,9 @@ static void activate_selected_item(void) {
         case ITEM_SYSTEM_TOOLS:
             push_view(VIEW_SYSTEM_TOOLS, L"Công cụ hệ thống — Màn hình chính", NULL);
             break;
+        case ITEM_RUN_DIALOG:
+            open_run_dialog();
+            break;
         case ITEM_FOLDER: {
             wchar_t title[256];
             _snwprintf(title, 255, L"%ls — Màn hình chính", it->label);
@@ -551,6 +708,73 @@ static void refresh_current_view(void) {
         wcsncpy(cur_label, g_items[idx].label, 255);
     }
     populate_current_view(cur_label, idx >= 0 ? idx : 0);
+}
+
+static LRESULT handle_nav_action(WPARAM action) {
+    if (!g_listbox) return 0;
+    if (GetFocus() != g_listbox) SetFocus(g_listbox);
+    int count = (int)SendMessageW(g_listbox, LB_GETCOUNT, 0, 0);
+    int sel = (int)SendMessageW(g_listbox, LB_GETCURSEL, 0, 0);
+    if (sel < 0 && count > 0) sel = 0;
+
+    switch (action) {
+        case NAV_UP:
+            if (count <= 0 || sel <= 0) return 3;
+            SendMessageW(g_listbox, LB_SETCURSEL, (WPARAM)(sel - 1), 0);
+            return 2;
+        case NAV_DOWN:
+            if (count <= 0 || sel >= count - 1) return 3;
+            SendMessageW(g_listbox, LB_SETCURSEL, (WPARAM)(sel + 1), 0);
+            return 2;
+        case NAV_HOME:
+            if (count <= 0 || sel <= 0) return 3;
+            SendMessageW(g_listbox, LB_SETCURSEL, 0, 0);
+            return 2;
+        case NAV_END:
+            if (count <= 0 || sel >= count - 1) return 3;
+            SendMessageW(g_listbox, LB_SETCURSEL, (WPARAM)(count - 1), 0);
+            return 2;
+        case NAV_PAGE_UP: {
+            if (count <= 0 || sel <= 0) return 3;
+            int next = sel - 5;
+            if (next < 0) next = 0;
+            SendMessageW(g_listbox, LB_SETCURSEL, (WPARAM)next, 0);
+            return 2;
+        }
+        case NAV_PAGE_DOWN: {
+            if (count <= 0 || sel >= count - 1) return 3;
+            int next = sel + 5;
+            if (next >= count) next = count - 1;
+            SendMessageW(g_listbox, LB_SETCURSEL, (WPARAM)next, 0);
+            return 2;
+        }
+        case NAV_ACTIVATE: {
+            if (sel < 0 || sel >= g_item_count) return 3;
+            ItemKind k = g_items[sel].kind;
+            if (k == ITEM_EMPTY) return 3;
+            activate_selected_item();
+            return (k == ITEM_START_MENU_ROOT || k == ITEM_SYSTEM_TOOLS || k == ITEM_FOLDER) ? 2 : 1;
+        }
+        case NAV_BACK:
+            if (g_nav_depth <= 0) return 3;
+            pop_view();
+            return 2;
+        case NAV_RIGHT: {
+            if (sel >= 0 && sel < g_item_count) {
+                ItemKind k = g_items[sel].kind;
+                if (k == ITEM_START_MENU_ROOT || k == ITEM_SYSTEM_TOOLS || k == ITEM_FOLDER) {
+                    activate_selected_item();
+                    return 2;
+                }
+            }
+            return 3;
+        }
+        case NAV_REFRESH:
+            refresh_current_view();
+            return 2;
+        default:
+            return 0;
+    }
 }
 
 static LRESULT CALLBACK listbox_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -609,6 +833,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             wcsncpy(g_nav[0].title, L"Màn hình chính", 255);
             populate_current_view(NULL, 0);
             SetFocus(g_listbox);
+            SetTimer(hwnd, IDT_FOCUS_GUARD, 350, NULL);
             return 0;
         }
         case WM_SIZE:
@@ -635,6 +860,22 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             populate_current_view(NULL, 0);
             push_view(VIEW_START_MENU_ROOT, L"Chương trình — Màn hình chính", NULL);
             return 0;
+        case WM_APP_RUN_DIALOG:
+            open_run_dialog();
+            return 0;
+        case WM_APP_NAV_ACTION:
+            return handle_nav_action(wp);
+        case WM_TIMER:
+            if (wp == IDT_FOCUS_GUARD) {
+                if ((!g_run_dlg || !IsWindow(g_run_dlg)) &&
+                    GetForegroundWindow() == NULL &&
+                    IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+                    SetForegroundWindow(hwnd);
+                    if (g_listbox) SetFocus(g_listbox);
+                }
+                return 0;
+            }
+            break;
         case WM_COMMAND:
             if (LOWORD(wp) == IDC_LAUNCHER_LIST && HIWORD(wp) == LBN_DBLCLK) {
                 activate_selected_item();
@@ -662,6 +903,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         case WM_DESTROY:
+            KillTimer(hwnd, IDT_FOCUS_GUARD);
             if (g_font) { DeleteObject(g_font); g_font = NULL; }
             if (g_bg_brush) { DeleteObject(g_bg_brush); g_bg_brush = NULL; }
             PostQuitMessage(0);
@@ -674,14 +916,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE hprev, LPWSTR cmdline, int show) {
     (void)hprev;
-    (void)cmdline;
     (void)show;
+    bool open_run = (cmdline && wcsstr(cmdline, L"--run") != NULL);
 
     HWND existing = FindWindowW(LAUNCHER_CLASS, NULL);
     if (existing && IsWindow(existing)) {
         if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
         SetForegroundWindow(existing);
-        PostMessageW(existing, WM_APP_REFRESH, 0, 0);
+        PostMessageW(existing, open_run ? WM_APP_RUN_DIALOG : WM_APP_REFRESH, 0, 0);
         return 0;
     }
 
@@ -693,6 +935,15 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE hprev, LPWSTR cmdline, int show) 
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     if (!RegisterClassW(&wc)) return 1;
+
+    WNDCLASSW rwc;
+    memset(&rwc, 0, sizeof(rwc));
+    rwc.lpfnWndProc = run_dlg_proc;
+    rwc.hInstance = hinst;
+    rwc.lpszClassName = RUN_DLG_CLASS;
+    rwc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    rwc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    RegisterClassW(&rwc);
 
     int w = GetSystemMetrics(SM_CXSCREEN);
     int h = GetSystemMetrics(SM_CYSCREEN);
@@ -707,9 +958,11 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE hprev, LPWSTR cmdline, int show) 
 
     ShowWindow(hwnd, SW_SHOWMAXIMIZED);
     UpdateWindow(hwnd);
+    if (open_run) PostMessageW(hwnd, WM_APP_RUN_DIALOG, 0, 0);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (g_run_dlg && IsDialogMessageW(g_run_dlg, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

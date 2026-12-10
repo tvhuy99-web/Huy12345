@@ -213,4 +213,15 @@ public class NvdaGestureBindingsTest {
         assertEquals("Chuỗi I, Down, Enter", NvdaGestureBindings.actionLabel(restored.action("2:up_down")));
         assertEquals("toggle_hold_mode", restored.action("2:down_up"));
     }
+
+    @Test public void contextMenuActionIsUnboundByDefaultAndMapsToShiftF10() {
+        assertTrue(java.util.Arrays.asList(NvdaGestureBindings.ACTIONS).contains("context_menu"));
+        assertEquals("Shift+F10", NvdaGestureBindings.shortcutFor("context_menu"));
+        assertEquals("Trình đơn ngữ cảnh", NvdaGestureBindings.actionLabel("context_menu"));
+        assertTrue(java.util.Arrays.asList(NvdaTouchController.menuItems("navigation")).contains("context_menu"));
+        NvdaGestureBindings defaults = new NvdaGestureBindings("");
+        for (String gestureId : defaults.assignedGestures()) {
+            assertNotEquals("context_menu", defaults.action(gestureId));
+        }
+    }
 }
