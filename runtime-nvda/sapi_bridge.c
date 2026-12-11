@@ -415,11 +415,12 @@ static HRESULT STDMETHODCALLTYPE vtok_MatchesAttributes(ISpeechObjectToken *This
 static HRESULT STDMETHODCALLTYPE vtok_Invoke(ISpeechObjectToken *This, DISPID dispIdMember, REFIID riid, LCID lcid,
                                              WORD wFlags, DISPPARAMS *pDispParams, VARIANT *pVarResult,
                                              EXCEPINFO *pExcepInfo, UINT *puArgErr) {
-    (void)riid; (void)lcid; (void)wFlags; (void)pExcepInfo; (void)puArgErr;
+    (void)riid; (void)lcid; (void)pExcepInfo; (void)puArgErr;
     UINT cArgs = pDispParams ? pDispParams->cArgs : 0;
     if (pVarResult) VariantInit(pVarResult);
     switch (dispIdMember) {
         case DISPID_SOTId: {
+            if (!(wFlags & DISPATCH_PROPERTYGET)) return DISP_E_MEMBERNOTFOUND;
             BSTR b = NULL;
             HRESULT hr = vtok_get_Id(This, &b);
             if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BSTR; pVarResult->bstrVal = b; }
@@ -427,6 +428,7 @@ static HRESULT STDMETHODCALLTYPE vtok_Invoke(ISpeechObjectToken *This, DISPID di
             return hr;
         }
         case DISPID_SOTGetDescription: {
+            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
             BSTR b = NULL;
             HRESULT hr = vtok_GetDescription(This, 0, &b);
             if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BSTR; pVarResult->bstrVal = b; }
@@ -434,6 +436,7 @@ static HRESULT STDMETHODCALLTYPE vtok_Invoke(ISpeechObjectToken *This, DISPID di
             return hr;
         }
         case DISPID_SOTGetAttribute: {
+            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
             BSTR attr = NULL;
             VARIANT v;
             VariantInit(&v);
@@ -448,6 +451,7 @@ static HRESULT STDMETHODCALLTYPE vtok_Invoke(ISpeechObjectToken *This, DISPID di
             return hr;
         }
         case DISPID_SOTMatchesAttributes: {
+            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
             VARIANT_BOOL m = VARIANT_TRUE;
             HRESULT hr = vtok_MatchesAttributes(This, NULL, &m);
             if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BOOL; pVarResult->boolVal = m; }
@@ -640,15 +644,17 @@ static HRESULT STDMETHODCALLTYPE vtoks_get__NewEnum(ISpeechObjectTokens *This, I
 static HRESULT STDMETHODCALLTYPE vtoks_Invoke(ISpeechObjectTokens *This, DISPID dispIdMember, REFIID riid, LCID lcid,
                                               WORD wFlags, DISPPARAMS *pDispParams, VARIANT *pVarResult,
                                               EXCEPINFO *pExcepInfo, UINT *puArgErr) {
-    (void)riid; (void)lcid; (void)wFlags; (void)pExcepInfo; (void)puArgErr;
+    (void)riid; (void)lcid; (void)pExcepInfo; (void)puArgErr;
     UINT cArgs = pDispParams ? pDispParams->cArgs : 0;
     if (pVarResult) VariantInit(pVarResult);
     switch (dispIdMember) {
         case DISPID_SOTsCount: {
+            if (!(wFlags & DISPATCH_PROPERTYGET)) return DISP_E_MEMBERNOTFOUND;
             if (pVarResult) { pVarResult->vt = VT_I4; pVarResult->lVal = 1; }
             return S_OK;
         }
         case DISPID_SOTsItem: {
+            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
             LONG idx = 0;
             if (cArgs >= 1) {
                 VARIANT v;
@@ -667,6 +673,7 @@ static HRESULT STDMETHODCALLTYPE vtoks_Invoke(ISpeechObjectTokens *This, DISPID 
             return hr;
         }
         case DISPID_SOTs_NewEnum: {
+            if (!(wFlags & (DISPATCH_PROPERTYGET | DISPATCH_METHOD))) return DISP_E_MEMBERNOTFOUND;
             IUnknown *unk = NULL;
             HRESULT hr = vtoks_get__NewEnum(This, &unk);
             if (SUCCEEDED(hr) && pVarResult) {
@@ -1614,6 +1621,7 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             return DISP_E_MEMBERNOTFOUND;
         }
         case DISPID_SVGetVoices: {
+            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
             ISpeechObjectTokens *toks = create_virtual_tokens(FALSE);
             if (!toks) return E_OUTOFMEMORY;
             if (pVarResult) {
@@ -1625,6 +1633,7 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             return S_OK;
         }
         case DISPID_SVGetAudioOutputs: {
+            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
             ISpeechObjectTokens *toks = create_virtual_tokens(TRUE);
             if (!toks) return E_OUTOFMEMORY;
             if (pVarResult) {
