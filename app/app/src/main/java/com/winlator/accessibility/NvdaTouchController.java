@@ -147,6 +147,24 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         pendingComboRemaining=count;
         announce("Chọn "+count+" phím liên tiếp.",manual);
     }
+    static String physicalKeyFor(char ch,boolean withModifier) {
+        if(ch>='a'&&ch<='z')return String.valueOf(ch);
+        if(ch>='A'&&ch<='Z')return withModifier?String.valueOf(Character.toLowerCase(ch)):"Shift+"+Character.toLowerCase(ch);
+        if(ch>='0'&&ch<='9')return String.valueOf(ch);
+        switch(ch) {
+            case '.':return "period";
+            case ',':return "comma";
+            case '-':return "minus";
+            case '=':return "equal";
+            case '/':return "slash";
+            case '\\':return "backslash";
+            case ';':return "semicolon";
+            case '\'':return "apostrophe";
+            case '[':return "bracketleft";
+            case ']':return "bracketright";
+            default:return null;
+        }
+    }
     private void key(String value,boolean manual) {
         try {
             NvdaShortcut shortcut=modifiers.consume(NvdaShortcut.parse(value));
@@ -579,8 +597,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             if(fingers==1&&(kind.equals("up")||kind.equals("down"))) {group=Math.floorMod(group+(kind.equals("down")?1:-1),ALPHABETS.length);character=0;speakCharacter();}
             else if(fingers==1&&(kind.equals("right")||kind.equals("left"))) {character=Math.floorMod(character+(kind.equals("right")?1:-1),ALPHABETS[group].length());speakCharacter();}
             else if(fingers==1&&kind.equals("double")) {
-                String text=String.valueOf(ALPHABETS[group].charAt(character));
-                if(modifiers.isHeld())key(text);else command("text",text);
+                char ch=ALPHABETS[group].charAt(character);
+                String physical=physicalKeyFor(ch,modifiers.isHeld());
+                if(physical!=null)key(physical);
+                else if(modifiers.isHeld())key(String.valueOf(ch));
+                else command("text",String.valueOf(ch));
             }else if(fingers==3&&kind.equals("right"))key("Space");
             else if(fingers==2&&(kind.equals("up")||kind.equals("down")))key(kind.equals("up")?"Tab":"Shift+Tab");
             else if(fingers==2&&kind.equals("right"))key("Backspace");

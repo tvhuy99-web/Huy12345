@@ -750,6 +750,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
         return TRUE;
     }
 
+    patch_all_loaded_modules();
     HMODULE exe = GetModuleHandleW(NULL);
     if (exe) {
         patch_module_iat(exe);

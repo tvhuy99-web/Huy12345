@@ -198,4 +198,23 @@ public class NvdaKeySenderTest {
         assertEquals(XKeycode.KEY_KP_DEL,NvdaKeySender.key("numpaddecimal"));
         assertEquals(XKeycode.KEY_NUM_LOCK,NvdaKeySender.key("numlock"));
     }
+
+    @Test public void keyboardCharactersMapToPhysicalKeysWhenSupported() {
+        assertEquals("m",NvdaTouchController.physicalKeyFor('m',false));
+        assertEquals("Shift+m",NvdaTouchController.physicalKeyFor('M',false));
+        assertEquals("m",NvdaTouchController.physicalKeyFor('M',true));
+        assertEquals("5",NvdaTouchController.physicalKeyFor('5',false));
+        assertEquals("period",NvdaTouchController.physicalKeyFor('.',false));
+        assertEquals("comma",NvdaTouchController.physicalKeyFor(',',false));
+        assertEquals("bracketleft",NvdaTouchController.physicalKeyFor('[',false));
+        assertEquals("bracketright",NvdaTouchController.physicalKeyFor(']',false));
+        assertNull(NvdaTouchController.physicalKeyFor('ă',false));
+        assertNull(NvdaTouchController.physicalKeyFor('@',false));
+        for(char ch:new char[]{'a','z','A','Z','0','9','.',',','-','=','/','\\',';','\'','[',']'}) {
+            String mapped=NvdaTouchController.physicalKeyFor(ch,false);
+            assertNotNull(mapped);
+            NvdaShortcut parsed=NvdaShortcut.parse(mapped);
+            for(String name:parsed.allKeys())assertNotNull(NvdaKeySender.key(name));
+        }
+    }
 }
