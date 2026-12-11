@@ -2659,7 +2659,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if getattr(self, '_diagnosticEnabled', True):
                     self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=sorted(live), elapsedMs=round(age*1000))))
                 if USER32.GetForegroundWindow() == watch['root']:
-                    self._control_message('Đã gửi yêu cầu mở ' + watch['name'] + ', nhưng chưa thấy cửa sổ chương trình. Chi tiết đã ghi trong nhật ký.')
+                    if live:
+                        self._control_message(watch['name'] + ' đang chạy và đang tải, chưa hiện cửa sổ. Vui lòng chờ thêm.')
+                    else:
+                        self._control_message('Đã gửi yêu cầu mở ' + watch['name'] + ', nhưng chương trình đã thoát trước khi hiện cửa sổ. Chi tiết đã ghi trong nhật ký.')
             if age >= 120 or (age >= 5 and all(row['state'] == 'exited' for row in states)):
                 self._finish_launch_watch(key, 'time-budget' if age >= 120 else 'observed-processes-exited')
 

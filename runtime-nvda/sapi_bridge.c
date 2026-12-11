@@ -18,6 +18,46 @@ static void dll_release(void) {
     InterlockedDecrement(&g_dll_ref_count);
 }
 
+static const GUID k_libid_speechlib = {
+    0xC866CA3A, 0x32F7, 0x11D2, { 0x96, 0x02, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28 }
+};
+
+static HRESULT get_sapi_typeinfo(REFIID riid, ITypeInfo **ppTInfo) {
+    if (!ppTInfo) return E_POINTER;
+    *ppTInfo = NULL;
+    ITypeLib *tlb = NULL;
+    HRESULT hr = LoadRegTypeLib(&k_libid_speechlib, 5, 4, 0, &tlb);
+    if (FAILED(hr) || !tlb) {
+        hr = LoadRegTypeLib(&k_libid_speechlib, 5, 0, 0, &tlb);
+    }
+    if (FAILED(hr) || !tlb) {
+        wchar_t sys_path[MAX_PATH];
+        UINT n = GetSystemDirectoryW(sys_path, MAX_PATH);
+        if (n > 0 && n + 10 < MAX_PATH) {
+            if (sys_path[n - 1] != L'\\') sys_path[n++] = L'\\';
+            memcpy(sys_path + n, L"sapi.dll", sizeof(L"sapi.dll"));
+            hr = LoadTypeLibEx(sys_path, REGKIND_NONE, &tlb);
+        }
+    }
+    if (FAILED(hr) || !tlb) return E_NOTIMPL;
+    hr = ITypeLib_GetTypeInfoOfGuid(tlb, riid, ppTInfo);
+    ITypeLib_Release(tlb);
+    return hr;
+}
+
+static HRESULT get_sapi_typeinfo_count(REFIID riid, UINT *pctinfo) {
+    if (!pctinfo) return E_POINTER;
+    ITypeInfo *ti = NULL;
+    if (SUCCEEDED(get_sapi_typeinfo(riid, &ti)) && ti) {
+        ITypeInfo_Release(ti);
+        *pctinfo = 1;
+    } else {
+        *pctinfo = 0;
+    }
+    return S_OK;
+}
+
+
 static wchar_t *strip_xml_tags(const wchar_t *src) {
     if (!src) return NULL;
     size_t len = wcslen(src);
@@ -298,15 +338,15 @@ static ULONG STDMETHODCALLTYPE vtok_Release(ISpeechObjectToken *This) {
 
 static HRESULT STDMETHODCALLTYPE vtok_GetTypeInfoCount(ISpeechObjectToken *This, UINT *pctinfo) {
     (void)This;
-    if (!pctinfo) return E_POINTER;
-    *pctinfo = 0;
-    return S_OK;
+    return get_sapi_typeinfo_count(&IID_ISpeechObjectToken, pctinfo);
 }
 
 static HRESULT STDMETHODCALLTYPE vtok_GetTypeInfo(ISpeechObjectToken *This, UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) {
-    (void)This; (void)iTInfo; (void)lcid;
-    if (ppTInfo) *ppTInfo = NULL;
-    return E_NOTIMPL;
+    (void)This; (void)lcid;
+    if (!ppTInfo) return E_POINTER;
+    *ppTInfo = NULL;
+    if (iTInfo != 0) return DISP_E_BADINDEX;
+    return get_sapi_typeinfo(&IID_ISpeechObjectToken, ppTInfo);
 }
 
 static HRESULT STDMETHODCALLTYPE vtok_GetIDsOfNames(ISpeechObjectToken *This, REFIID riid, LPOLESTR *rgszNames,
@@ -584,15 +624,15 @@ static ULONG STDMETHODCALLTYPE vtoks_Release(ISpeechObjectTokens *This) {
 
 static HRESULT STDMETHODCALLTYPE vtoks_GetTypeInfoCount(ISpeechObjectTokens *This, UINT *pctinfo) {
     (void)This;
-    if (!pctinfo) return E_POINTER;
-    *pctinfo = 0;
-    return S_OK;
+    return get_sapi_typeinfo_count(&IID_ISpeechObjectTokens, pctinfo);
 }
 
 static HRESULT STDMETHODCALLTYPE vtoks_GetTypeInfo(ISpeechObjectTokens *This, UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) {
-    (void)This; (void)iTInfo; (void)lcid;
-    if (ppTInfo) *ppTInfo = NULL;
-    return E_NOTIMPL;
+    (void)This; (void)lcid;
+    if (!ppTInfo) return E_POINTER;
+    *ppTInfo = NULL;
+    if (iTInfo != 0) return DISP_E_BADINDEX;
+    return get_sapi_typeinfo(&IID_ISpeechObjectTokens, ppTInfo);
 }
 
 static HRESULT STDMETHODCALLTYPE vtoks_GetIDsOfNames(ISpeechObjectTokens *This, REFIID riid, LPOLESTR *rgszNames,
@@ -735,15 +775,15 @@ static ULONG STDMETHODCALLTYPE status_Release(ISpeechVoiceStatus *This) {
 
 static HRESULT STDMETHODCALLTYPE status_GetTypeInfoCount(ISpeechVoiceStatus *This, UINT *pctinfo) {
     (void)This;
-    if (!pctinfo) return E_POINTER;
-    *pctinfo = 0;
-    return S_OK;
+    return get_sapi_typeinfo_count(&IID_ISpeechVoiceStatus, pctinfo);
 }
 
 static HRESULT STDMETHODCALLTYPE status_GetTypeInfo(ISpeechVoiceStatus *This, UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) {
-    (void)This; (void)iTInfo; (void)lcid;
-    if (ppTInfo) *ppTInfo = NULL;
-    return E_NOTIMPL;
+    (void)This; (void)lcid;
+    if (!ppTInfo) return E_POINTER;
+    *ppTInfo = NULL;
+    if (iTInfo != 0) return DISP_E_BADINDEX;
+    return get_sapi_typeinfo(&IID_ISpeechVoiceStatus, ppTInfo);
 }
 
 static HRESULT STDMETHODCALLTYPE status_GetIDsOfNames(ISpeechVoiceStatus *This, REFIID riid, LPOLESTR *rgszNames,
@@ -1401,15 +1441,15 @@ static ULONG STDMETHODCALLTYPE speech_Release(ISpeechVoice *This) {
 
 static HRESULT STDMETHODCALLTYPE speech_GetTypeInfoCount(ISpeechVoice *This, UINT *pctinfo) {
     (void)This;
-    if (!pctinfo) return E_POINTER;
-    *pctinfo = 0;
-    return S_OK;
+    return get_sapi_typeinfo_count(&IID_ISpeechVoice, pctinfo);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_GetTypeInfo(ISpeechVoice *This, UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) {
-    (void)This; (void)iTInfo; (void)lcid;
-    if (ppTInfo) *ppTInfo = NULL;
-    return E_NOTIMPL;
+    (void)This; (void)lcid;
+    if (!ppTInfo) return E_POINTER;
+    *ppTInfo = NULL;
+    if (iTInfo != 0) return DISP_E_BADINDEX;
+    return get_sapi_typeinfo(&IID_ISpeechVoice, ppTInfo);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_GetIDsOfNames(ISpeechVoice *This, REFIID riid, LPOLESTR *rgszNames,

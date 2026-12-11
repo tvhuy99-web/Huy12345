@@ -455,7 +455,17 @@ class DiagnosticTests(unittest.TestCase):
         obj._launchWatch['hidden']=dict(pid=11,name='Game.exe',root=77,started=time.monotonic()-7,
                                       processes={11:dict(handle=11,pid=11,created=100)},signature=None,warned=False,seenWindow=False)
         obj._observe_launches();obj._observe_launches()
-        self.assertEqual(len(spoken),1);self.assertIn('chưa thấy cửa sổ',spoken[0]);self.assertIn('hidden',obj._launchWatch)
+        self.assertEqual(len(spoken),1);self.assertIn('đang chạy',spoken[0]);self.assertNotIn('nhật ký',spoken[0]);self.assertIn('hidden',obj._launchWatch)
+
+    def test_exited_game_without_a_visible_window_reports_exit(self):
+        obj=self.subject();spoken=[];closed=[];obj._control_message=spoken.append
+        namespace['KERNEL32']=types.SimpleNamespace(WaitForSingleObject=lambda *args:0,GetExitCodeProcess=lambda h,p:False,CloseHandle=closed.append)
+        namespace['USER32']=types.SimpleNamespace(GetForegroundWindow=lambda:77)
+        namespace['process_snapshot']=lambda:[];namespace['process_windows']=lambda pids:[]
+        obj._launchWatch['exited']=dict(pid=12,name='Game.exe',root=77,started=time.monotonic()-7,
+                                       processes={12:dict(handle=12,pid=12,created=100)},signature=None,warned=False,seenWindow=False)
+        obj._observe_launches()
+        self.assertEqual(len(spoken),1);self.assertIn('đã thoát',spoken[0]);self.assertNotIn('exited',obj._launchWatch)
 
     def test_ci_guard_blocks_bridge_injection_but_allows_nvdas_own_caret_replay(self):
         guard=ast.parse(Path(__file__).with_name('test_no_injection_plugin.py').read_text())
