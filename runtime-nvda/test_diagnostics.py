@@ -23,10 +23,10 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text'}]
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text', 'shell_action'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
@@ -1080,6 +1080,44 @@ class DiagnosticTests(unittest.TestCase):
             with patch.dict(namespace, activate_window=lambda hwnd: False):
                 self.assertFalse(obj._restore_launcher_if_orphaned(announce=False))
 
+    def test_desktop_unavailable_retains_explicit_wine_explanation(self):
+        class User32:
+            def FindWindowW(self, cls, name): return 0
+        spoken = []
+        with patch.dict(namespace, USER32=User32(), _launch_winlator_exe=lambda *a, **kw: False,
+                        ui=types.SimpleNamespace(message=spoken.append)):
+            self.assertEqual(namespace['shell_action']('desktop'), 'unavailable')
+        self.assertIn('chưa cung cấp màn hình nền', spoken[0])
+        self.assertIn('danh sách cửa sổ', spoken[0])
+
+    def test_close_dialog_feedback_does_not_read_a_replaced_dialog(self):
+        obj = self.subject()
+        class User32:
+            fg = 20
+            valid = True
+            pid = 400
+            def GetForegroundWindow(self): return self.fg
+            def IsWindow(self, hwnd): return self.valid
+            def GetWindowThreadProcessId(self, hwnd, pid): pid._obj.value = self.pid
+        user = User32()
+        calls = []
+        obj._closeWatchId = 'close'
+        obj._feedbackSerial = 3
+        obj._external_feedback = lambda *args: calls.append(args)
+        with patch.dict(namespace, USER32=user):
+            obj._close_dialog_feedback('close', 3, 20, 400)
+            self.assertEqual(calls, [('close', 3)])
+            user.fg = 99
+            obj._close_dialog_feedback('close', 3, 20, 400)
+            user.fg = 20
+            user.valid = False
+            obj._close_dialog_feedback('close', 3, 20, 400)
+            user.valid = True
+            user.pid = 401
+            obj._close_dialog_feedback('close', 3, 20, 400)
+            obj._close_dialog_feedback('old', 3, 20, 401)
+        self.assertEqual(calls, [('close', 3)])
+
     def test_missing_launcher_launches_once_per_recovery_interval(self):
         obj = self.subject()
         class User32:
@@ -1093,6 +1131,7 @@ class DiagnosticTests(unittest.TestCase):
             self.assertFalse(obj._restore_launcher_if_orphaned(announce=False))
         self.assertEqual(len(calls), 1)
         self.assertTrue(calls[0].endswith('winlator-launcher.exe'))
+        self.assertTrue(obj._launcherLaunchPending)
 
     def test_shell_feedback_distinguishes_home_start_and_run_and_verifies_list_focus(self):
         class User32:

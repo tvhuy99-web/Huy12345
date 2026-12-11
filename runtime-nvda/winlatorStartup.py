@@ -1110,9 +1110,16 @@ def shell_action(action):
     if action == 'win_run' and tray:
         keyboardHandler.KeyboardInputGesture.fromName('windows+r').send()
         return 'pending'
-    if action == 'desktop' and desktop and activate_window(desktop):
-        ui.message('Màn hình nền Windows.'); return 'changed'
-    ui.message('Chưa mở được ' + {'desktop': 'Màn hình chính', 'start_menu': 'Chương trình',
+    if action == 'desktop':
+        if desktop and activate_window(desktop):
+            ui.message('Màn hình nền Windows.'); return 'changed'
+        if not desktop:
+            ui.message('Môi trường Wine này chưa cung cấp màn hình nền có thể điều khiển. '
+                       'Computer là đầu danh sách ổ đĩa. Dùng danh sách cửa sổ để đổi ứng dụng.')
+        else:
+            ui.message('Wine chưa chuyển được sang màn hình nền. Dùng danh sách cửa sổ để kiểm tra.')
+        return 'unavailable'
+    ui.message('Chưa mở được ' + {'start_menu': 'Chương trình',
                                   'win_run': 'hộp thoại Chạy lệnh'}[action] + '.')
     return 'unavailable'
 
@@ -1943,6 +1950,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         foreground = USER32.GetForegroundWindow()
         if not foreground_is_orphaned(foreground):
             self._launcherRecoveryAttempts = 0
+            self._launcherLaunchPending = False
             return False
         find_window = getattr(USER32, 'FindWindowW', None)
         if find_window is None:
@@ -1961,6 +1969,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._launcherRecoveryAttempts = attempts + 1
             self._launcherRecoveryAt = now
             launched = _launch_winlator_exe(r'C:\winlator-nvda\launcher\winlator-launcher.exe')
+            self._launcherLaunchPending = bool(launched)
             self._trace('launcher.recovery', 'state=' + ('launch-requested' if launched else 'launch-failed'))
             if announce and launched:
                 self._announce_feedback('Đang mở Màn hình chính.')
@@ -1985,6 +1994,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace_error('launcher.recovery.error', error)
             return False
         self._launcherRecoveryAttempts = 0
+        self._launcherLaunchPending = False
         self._trace('launcher.recovery', 'state=restored; hwnd=' + str(int(launcher)))
         if announce:
             item = native_focus_text()
@@ -2277,7 +2287,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 content = native_window_text(snapshot)
                 if rds is not None:
                     try:
+                        if USER32.GetForegroundWindow() != snapshot['hwnd'] or not USER32.IsWindow(snapshot['hwnd']):
+                            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=dialog-gone')
+                            return
                         dsnap = rds(snapshot['hwnd'], timeout_ms=240)
+                        if USER32.GetForegroundWindow() != snapshot['hwnd'] or not USER32.IsWindow(snapshot['hwnd']):
+                            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=dialog-gone')
+                            return
                         messages = [text.strip() for text in dsnap.messages if text.strip()]
                         if messages and not body_available:
                             content = '. '.join([content.rstrip('. ')] + messages).strip('. ')
@@ -2693,7 +2709,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._control_message('Đã đóng cửa sổ. Màn hình chính. ' + item if item else 'Đã đóng cửa sổ. Màn hình chính.')
                     return
                 if foreground_is_orphaned(USER32.GetForegroundWindow()) and not runtime_windows():
-                    self._control_message('Đã đóng cửa sổ. Đang khôi phục Màn hình chính.')
+                    if getattr(self, '_launcherLaunchPending', False):
+                        self._control_message('Đã đóng cửa sổ. Đang khôi phục Màn hình chính.')
+                    else:
+                        self._control_message('Đã đóng cửa sổ. Chưa có cửa sổ ứng dụng nhận tiêu điểm.')
                     return
             self._control_message('Đã đóng cửa sổ.')
             return
@@ -2709,13 +2728,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._trace('window.close.result', 'id=' + identifier + '; state=confirmation; hwnd=' + str(int(foreground or 0)))
                 self._closeConfirmationHwnd = int(foreground)
                 self._feedbackSerial += 1
-                wx.CallLater(120, self._external_feedback, identifier, self._feedbackSerial)
+                wx.CallLater(120, self._close_dialog_feedback, identifier, self._feedbackSerial, int(foreground), fg_pid.value)
                 wx.CallLater(250, self._close_confirmation_poll, identifier, hwnd, pid, int(foreground), 0)
                 return
         if attempt < 19:
             wx.CallLater(100, self._close_poll, identifier, hwnd, pid, attempt+1); return
         self._trace('window.close.result', 'id=' + identifier + '; state=unconfirmed; foreground=' + str(int(foreground or 0)))
         self._control_message('Ứng dụng chưa đóng cửa sổ.')
+
+    def _close_dialog_feedback(self, identifier, serial, dialog, dialog_pid):
+        # The user can dismiss a modal before delayed speech runs. Never read
+        # the former dialog (or an unrelated replacement) during its teardown.
+        if self._closed or getattr(self, '_closeWatchId', identifier) != identifier:
+            return
+        if serial != self._feedbackSerial or USER32.GetForegroundWindow() != dialog or not USER32.IsWindow(dialog):
+            self._trace('feedback.superseded', 'trigger=' + identifier + '; reason=close-dialog-gone')
+            return
+        pid = wintypes.DWORD()
+        USER32.GetWindowThreadProcessId(dialog, ctypes.byref(pid))
+        if pid.value != dialog_pid:
+            return
+        self._external_feedback(identifier, serial)
 
     def _close_confirmation_poll(self, identifier, hwnd, pid, dialog, attempt):
         if self._closed or getattr(self, '_closeWatchId', identifier) != identifier:
@@ -3329,6 +3362,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     restore(announce=False)
             else:
                 self._launcherRecoveryAttempts = 0
+                self._launcherLaunchPending = False
         except Exception as error:
             self._trace_error('process.monitor.error', error)
         if self._closed:
