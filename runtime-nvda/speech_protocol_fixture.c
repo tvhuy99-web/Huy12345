@@ -92,6 +92,11 @@ int main(int argc,char **argv) {
     VARIANT result;VariantInit(&result);
     CHECK(SUCCEEDED(IDispatch_Invoke(dispatch,dispid,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_METHOD,&params,&result,NULL,NULL)));
     VariantClear(&result);VariantClear(&args[1]);
+    UINT tinfo_count=0;
+    CHECK(SUCCEEDED(IDispatch_GetTypeInfoCount(dispatch,&tinfo_count)) && tinfo_count==1);
+    ITypeInfo *tinfo=NULL;
+    CHECK(SUCCEEDED(IDispatch_GetTypeInfo(dispatch,0,LOCALE_USER_DEFAULT,&tinfo)) && tinfo!=NULL);
+    ITypeInfo_Release(tinfo);
     LPOLESTR get_voices_name=L"GetVoices";
     DISPID gv_id=0;
     CHECK(SUCCEEDED(IDispatch_GetIDsOfNames(dispatch,&IID_NULL,&get_voices_name,1,LOCALE_USER_DEFAULT,&gv_id)));
