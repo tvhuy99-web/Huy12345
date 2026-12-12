@@ -12,6 +12,10 @@ static const GUID k_libid_speechlib = {
     0xC866CA3A, 0x32F7, 0x11D2, { 0x96, 0x02, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28 }
 };
 
+static const GUID k_libid_stdole = {
+    0x00020430, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 }
+};
+
 typedef struct TlbParamSpec {
     const wchar_t *name;
     VARTYPE vt;
@@ -137,7 +141,7 @@ static int fail_hr(const char *step, HRESULT hr) {
     return 1;
 }
 
-static HRESULT add_dispinterface(ICreateTypeLib2 *ctlib, const TlbIfaceSpec *spec, ITypeInfo **out_ti) {
+static HRESULT add_dispinterface(ICreateTypeLib2 *ctlib, ITypeInfo *idisp_ti, const TlbIfaceSpec *spec, ITypeInfo **out_ti) {
     ICreateTypeInfo *cti = NULL;
     HRESULT hr = ICreateTypeLib2_CreateTypeInfo(ctlib, (LPOLESTR)spec->name, TKIND_DISPATCH, &cti);
     if (FAILED(hr)) return hr;
@@ -147,6 +151,13 @@ static HRESULT add_dispinterface(ICreateTypeLib2 *ctlib, const TlbIfaceSpec *spe
     if (FAILED(hr)) { ICreateTypeInfo_Release(cti); return hr; }
     hr = ICreateTypeInfo_SetVersion(cti, 5, 4);
     if (FAILED(hr)) { ICreateTypeInfo_Release(cti); return hr; }
+    if (idisp_ti) {
+        HREFTYPE href = 0;
+        hr = ICreateTypeInfo_AddRefTypeInfo(cti, idisp_ti, &href);
+        if (FAILED(hr)) { ICreateTypeInfo_Release(cti); return hr; }
+        hr = ICreateTypeInfo_AddImplType(cti, 0, href);
+        if (FAILED(hr)) { ICreateTypeInfo_Release(cti); return hr; }
+    }
 
     for (UINT i = 0; i < spec->func_count; i++) {
         const TlbFuncSpec *fn = &spec->funcs[i];
@@ -253,8 +264,11 @@ static HRESULT verify_typelib(LPCOLESTR path) {
             UINT nc = 0;
             hr = ITypeInfo_GetNames(ti, fd->memid, names, 4, &nc);
             for (UINT ni = 0; ni < nc; ni++) SysFreeString(names[ni]);
+            MEMBERID mid = fd->memid;
             ITypeInfo_ReleaseFuncDesc(ti, fd);
             if (FAILED(hr) || nc < 1) {
+                fprintf(stderr, "verify GetNames failed: ti=%u fi=%u memid=0x%08lx nc=%u hr=0x%08lx\n",
+                        ti_idx, fi, (unsigned long)mid, nc, (unsigned long)hr);
                 ITypeInfo_ReleaseTypeAttr(ti, tattr);
                 ITypeInfo_Release(ti);
                 ITypeLib_Release(tlb);
@@ -295,17 +309,26 @@ int main(int argc, char **argv) {
     hr = ICreateTypeLib2_SetName(ctlib, (LPOLESTR)L"SpeechLib");
     if (FAILED(hr)) { ICreateTypeLib2_Release(ctlib); CoUninitialize(); return fail_hr("SetName", hr); }
 
+    ITypeLib *stdole = NULL;
+    ITypeInfo *idisp_ti = NULL;
+    if (SUCCEEDED(LoadRegTypeLib(&k_libid_stdole, 2, 0, 0, &stdole)) && stdole) {
+        ITypeLib_GetTypeInfoOfGuid(stdole, &IID_IDispatch, &idisp_ti);
+        ITypeLib_Release(stdole);
+    }
+
     ITypeInfo *voice_ti = NULL;
     UINT iface_count = (UINT)(sizeof(k_tlb_ifaces) / sizeof(k_tlb_ifaces[0]));
     for (UINT i = 0; i < iface_count; i++) {
-        hr = add_dispinterface(ctlib, &k_tlb_ifaces[i], (i == 0) ? &voice_ti : NULL);
+        hr = add_dispinterface(ctlib, idisp_ti, &k_tlb_ifaces[i], (i == 0) ? &voice_ti : NULL);
         if (FAILED(hr)) {
+            if (idisp_ti) ITypeInfo_Release(idisp_ti);
             if (voice_ti) ITypeInfo_Release(voice_ti);
             ICreateTypeLib2_Release(ctlib);
             CoUninitialize();
             return fail_hr("add_dispinterface", hr);
         }
     }
+    if (idisp_ti) ITypeInfo_Release(idisp_ti);
 
     ICreateTypeInfo *coclass = NULL;
     hr = ICreateTypeLib2_CreateTypeInfo(ctlib, (LPOLESTR)L"SpVoice", TKIND_COCLASS, &coclass);

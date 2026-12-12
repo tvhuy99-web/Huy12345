@@ -43,7 +43,7 @@ i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static -static-
   -lws2_32 -o app/app/src/main/assets/nvda/Tolk32.dll
 
 sapi_tlb_dir="$(mktemp -d)"
-trap 'rm -rf "$sapi_tlb_dir"' EXIT
+trap 'WINEPREFIX="$sapi_tlb_dir/prefix" wineserver -k -w >/dev/null 2>&1 || true; rm -rf "$sapi_tlb_dir"' EXIT
 x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -static -static-libgcc \
   runtime-nvda/gen_sapi_tlb.c -lole32 -loleaut32 -luuid \
   -o "$sapi_tlb_dir/gen_sapi_tlb.exe"
