@@ -868,6 +868,14 @@ public final class NvdaController implements AutoCloseable {
             .setNegativeButton(android.R.string.cancel,null)
             .show();
     }
+    String statusText() {return activity!=null?activity.getString(status):"";}
+    boolean isRunningOrStarting() {return starting || ready;}
+    NvdaAndroidSpeech speech() {return androidSpeech;}
+    void setKeyHoldMs(int ms) {
+        if(preferences!=null)preferences.edit().putInt(NvdaKeySender.PREF_KEY_HOLD_MS,ms).apply();
+        keySender.setKeyHoldMs(ms);
+    }
+    void onAutoEditPreferenceChanged(boolean enabled) {if(!enabled)clearEditPrompt();}
     public void dismissForTouch() {if(dialog!=null && dialog.isShowing())dialog.dismiss();}
     private Button button(LinearLayout root,int label,Runnable action) {
         Button b=new Button(activity);b.setText(label);b.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));

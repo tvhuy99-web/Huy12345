@@ -254,4 +254,13 @@ public class NvdaGestureBindingsTest {
             org.junit.Assert.assertEquals(action,new NvdaGestureBindings(profile.json()).action("1:up_down"));
         }
     }
+
+    @org.junit.Test public void nvdaAccessibilityModeIsAssignableAndNotMappedToXKey() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        org.junit.Assert.assertNull(NvdaGestureBindings.shortcutFor("nvda_accessibility"));
+        org.junit.Assert.assertEquals("NVDA trợ năng",NvdaGestureBindings.actionLabel("nvda_accessibility"));
+        org.junit.Assert.assertTrue(java.util.Arrays.asList(NvdaTouchController.menuItems("tools")).contains("nvda_accessibility"));
+        profile.set("2:hold","nvda_accessibility");
+        org.junit.Assert.assertEquals("nvda_accessibility",new NvdaGestureBindings(profile.json()).action("2:hold"));
+    }
 }

@@ -11,7 +11,7 @@ public final class NvdaGestureBindings {
         "focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu","windows","files","desktop","win_run","start_menu","close_window",
         "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","permanent_delete","select_all","copy","cut","paste",
         "undo","redo","new_folder","rename","properties","address_bar","parent_folder","nav_back","nav_forward","refresh",
-        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","restart","exit","assigned_gestures"};
+        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","nvda_accessibility","restart","exit","assigned_gestures"};
     private static final LinkedHashMap<String,String> DEFAULTS=new LinkedHashMap<>();
     static {
         for(int fingers=1;fingers<=4;fingers++) {
@@ -190,6 +190,7 @@ public final class NvdaGestureBindings {
             case "create_shortcut":return "Tạo lối tắt";
             case "gesture_diagnostics":
             case "export_diagnostics":return "Nhật ký công cụ";
+            case "nvda_accessibility":return "NVDA trợ năng";
             case "help":return "Hướng dẫn cử chỉ";case "restart":return "Khởi động lại NVDA";case "exit":return "Thoát môi trường";
             default:throw new IllegalArgumentException();
         }
