@@ -30,7 +30,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private final Set<Integer> editKeysDown=new HashSet<>();
     private android.app.AlertDialog shortcutNameDialog;
     private boolean shortcutPending;
-    private int selection,group,character,voiceGeneration;
+    private int selection,voiceGeneration;
+    private final NvdaVirtualKeyboard virtualKeyboard=new NvdaVirtualKeyboard();
     private boolean assignedEscapeDown;
     private String pendingRescue,profileData="";
     private String currentGesture="chưa có";
@@ -47,10 +48,6 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","win_run","start_menu","close_window"});
         MENUS.put("tools",new String[]{"tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
     }
-    private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",
-        "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ",
-        ".,:;!?@#%&*()-_+=/\\\"'"};
-    private final int[] groupNames={R.string.nvda_lowercase,R.string.nvda_uppercase,R.string.nvda_digits,R.string.nvda_vietnamese_characters,R.string.nvda_symbols};
     public NvdaTouchController(XServerDisplayActivity activity,NvdaController nvda,FrameLayout root) {
         this.activity=activity;this.nvda=nvda;
         gestures=new NvdaGestureRecognizer(main,activity.getResources().getDisplayMetrics().density,this::gesture);
@@ -424,7 +421,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "combo_2_keys":startCombo(2,manual);return;
             case "combo_3_keys":startCombo(3,manual);return;
             case "cancel_modifiers":modifiers.clear();clearHoldAndCombo(true);announce(activity.getString(R.string.nvda_modifiers_cleared),manual);return;
-            case "keyboard":mode=Mode.KEYBOARD;group=character=0;surface.invalidate();speakCharacter();return;
+            case "keyboard":mode=Mode.KEYBOARD;virtualKeyboard.reset();speakKeyboard(virtualKeyboard.announceCurrent());return;
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
             case "create_shortcut":createShortcut(manual);return;
             case "gesture_diagnostics":copyDiagnostics();return;
@@ -583,6 +580,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             else if(fingers==1)editControl(kind.equals("double")?"enter":kind);
             return;
         }
+        if(mode==Mode.KEYBOARD) {keyboardOverlay(fingers,kind);return;}
         if(fingers==3&&kind.equals("tap")) {openMenu("chạm ba ngón trong bảng");return;}
         boolean escape=fingers==3&&kind.equals("left");
         if(escape) {
@@ -593,22 +591,6 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         }
         if(mode==Mode.ASSIGNED) {assignedOverlay(fingers,kind);return;}
         if(mode==Mode.EXIT) {if(fingers==1&&kind.equals("double"))activity.exitFromNvdaTouch();else announce(activity.getString(R.string.nvda_exit_confirm));return;}
-        if(mode==Mode.KEYBOARD) {
-            if(fingers==1&&(kind.equals("up")||kind.equals("down"))) {group=Math.floorMod(group+(kind.equals("down")?1:-1),ALPHABETS.length);character=0;speakCharacter();}
-            else if(fingers==1&&(kind.equals("right")||kind.equals("left"))) {character=Math.floorMod(character+(kind.equals("right")?1:-1),ALPHABETS[group].length());speakCharacter();}
-            else if(fingers==1&&kind.equals("double")) {
-                char ch=ALPHABETS[group].charAt(character);
-                String physical=physicalKeyFor(ch,modifiers.isHeld());
-                if(physical!=null)key(physical);
-                else if(modifiers.isHeld())key(String.valueOf(ch));
-                else command("text",String.valueOf(ch));
-            }else if(fingers==3&&kind.equals("right"))key("Space");
-            else if(fingers==2&&(kind.equals("up")||kind.equals("down")))key(kind.equals("up")?"Tab":"Shift+Tab");
-            else if(fingers==2&&kind.equals("right"))key("Backspace");
-            else if(fingers==2&&kind.equals("double"))command("window");
-            else if(fingers==1&&kind.equals("tap"))speakCharacter();
-            return;
-        }
         if(fingers==1&&(kind.equals("up")||kind.equals("down")||kind.equals("left")||kind.equals("right"))) {
             int count=mode==Mode.MENU?menuItems().length:mode==Mode.FUNCTIONS?12:10;
             selection=Math.floorMod(selection+(kind.equals("down")||kind.equals("right")?1:-1),count);
@@ -679,7 +661,32 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         AccessibilitySupport.focusDialog(box);
     }
     public void copyDiagnostics() {exportDiagnostics();}
-    private void speakCharacter() {surface.invalidate();announce(activity.getString(groupNames[group])+". "+ALPHABETS[group].charAt(character));}
+    private void keyboardOverlay(int fingers,String kind) {
+        if(fingers==1) {
+            switch(kind) {
+                case "left":case "right":speakKeyboard(virtualKeyboard.moveHorizontal(kind.equals("right")?1:-1));return;
+                case "up":case "down":speakKeyboard(virtualKeyboard.moveVertical(kind.equals("down")?1:-1));return;
+                case "up_down":case "down_up":speakKeyboard(virtualKeyboard.cycleCase(kind.equals("up_down")?1:-1));return;
+                case "left_right":case "right_left":speakKeyboard(virtualKeyboard.switchLayout(kind.equals("left_right")?1:-1));return;
+                case "tap":speakKeyboard(virtualKeyboard.announceCurrent());return;
+                case "double": {
+                    char ch=virtualKeyboard.commit();
+                    surface.invalidate();
+                    String physical=physicalKeyFor(ch,modifiers.isHeld());
+                    if(physical!=null)key(physical);
+                    else if(modifiers.isHeld())key(String.valueOf(ch));
+                    else command("text",String.valueOf(ch));
+                    return;
+                }
+            }
+        }
+        syncBindings();
+        String id=NvdaGestureBindings.id(fingers,kind);
+        String action=bindings.action(id);
+        if(NvdaGestureBindings.isEscapeAction(action)||"keyboard".equals(action)) {leaveOverlay();return;}
+        if(!"none".equals(action)) {currentGesture=id;perform(action);}
+    }
+    private void speakKeyboard(String text) {surface.invalidate();announce(text);}
     private final class Surface extends View {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         Surface() {super(activity);setKeepScreenOn(true);}
@@ -688,7 +695,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             if(mode==Mode.NORMAL)return;
             canvas.drawColor(0xED101820);paint.setColor(Color.WHITE);paint.setTextSize(20*getResources().getDisplayMetrics().scaledDensity);
             String title=mode==Mode.EDIT_CHOICE?editLabel():mode==Mode.EDIT_NUMBER?Integer.toString(editNumber):mode==Mode.EXIT?activity.getString(R.string.nvda_exit_environment):mode==Mode.KEYBOARD?
-                activity.getString(groupNames[group])+": "+ALPHABETS[group].charAt(character):mode==Mode.MENU?actionLabel(menuItems()[selection]):mode==Mode.ASSIGNED?assignedItem():selectedKey();
+                virtualKeyboard.displayTitle():mode==Mode.MENU?actionLabel(menuItems()[selection]):mode==Mode.ASSIGNED?assignedItem():selectedKey();
             canvas.drawText(title,24,getHeight()/2f,paint);
         }
     }
