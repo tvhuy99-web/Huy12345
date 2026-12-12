@@ -680,6 +680,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 }
             }
         }
+        if(fingers==2&&kind.equals("up")) {
+            normal(false);
+            key("Enter");
+            return;
+        }
         syncBindings();
         String id=NvdaGestureBindings.id(fingers,kind);
         String action=bindings.action(id);
