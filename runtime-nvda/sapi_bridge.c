@@ -96,15 +96,15 @@ static const SapiFuncSpec k_speech_voice_funcs[] = {
     { L"SynchronousSpeakTimeout", DISPID_SVSyncronousSpeakTimeout, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_timeout },
     { L"AllowAudioOutputFormatChangesOnNextSet", DISPID_SVAllowAudioOuputFormatChangesOnNextSet, INVOKE_PROPERTYGET, VT_BOOL, 0, 0, NULL },
     { L"AllowAudioOutputFormatChangesOnNextSet", DISPID_SVAllowAudioOuputFormatChangesOnNextSet, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_allow_fmt },
-    { L"Speak", DISPID_SVSpeak, INVOKE_METHOD, VT_I4, 2, 1, k_param_speak },
-    { L"SpeakStream", DISPID_SVSpeakStream, INVOKE_METHOD, VT_I4, 2, 1, k_param_speak_stream },
-    { L"Pause", DISPID_SVPause, INVOKE_METHOD, VT_VOID, 0, 0, NULL },
-    { L"Resume", DISPID_SVResume, INVOKE_METHOD, VT_VOID, 0, 0, NULL },
-    { L"Skip", DISPID_SVSkip, INVOKE_METHOD, VT_I4, 2, 0, k_param_skip },
-    { L"WaitUntilDone", DISPID_SVWaitUntilDone, INVOKE_METHOD, VT_BOOL, 1, 0, k_param_wait },
-    { L"SpeakCompleteEvent", DISPID_SVSpeakCompleteEvent, INVOKE_METHOD, VT_I4, 0, 0, NULL },
-    { L"GetVoices", DISPID_SVGetVoices, INVOKE_METHOD, VT_DISPATCH, 2, 2, k_param_attrs_opt },
-    { L"GetAudioOutputs", DISPID_SVGetAudioOutputs, INVOKE_METHOD, VT_DISPATCH, 2, 2, k_param_attrs_opt }
+    { L"Speak", DISPID_SVSpeak, INVOKE_FUNC, VT_I4, 2, 1, k_param_speak },
+    { L"SpeakStream", DISPID_SVSpeakStream, INVOKE_FUNC, VT_I4, 2, 1, k_param_speak_stream },
+    { L"Pause", DISPID_SVPause, INVOKE_FUNC, VT_VOID, 0, 0, NULL },
+    { L"Resume", DISPID_SVResume, INVOKE_FUNC, VT_VOID, 0, 0, NULL },
+    { L"Skip", DISPID_SVSkip, INVOKE_FUNC, VT_I4, 2, 0, k_param_skip },
+    { L"WaitUntilDone", DISPID_SVWaitUntilDone, INVOKE_FUNC, VT_BOOL, 1, 0, k_param_wait },
+    { L"SpeakCompleteEvent", DISPID_SVSpeakCompleteEvent, INVOKE_FUNC, VT_I4, 0, 0, NULL },
+    { L"GetVoices", DISPID_SVGetVoices, INVOKE_FUNC, VT_DISPATCH, 2, 2, k_param_attrs_opt },
+    { L"GetAudioOutputs", DISPID_SVGetAudioOutputs, INVOKE_FUNC, VT_DISPATCH, 2, 2, k_param_attrs_opt }
 };
 
 static const SapiFuncSpec k_speech_status_funcs[] = {
@@ -124,14 +124,14 @@ static const SapiFuncSpec k_speech_status_funcs[] = {
 
 static const SapiFuncSpec k_speech_token_funcs[] = {
     { L"Id", DISPID_SOTId, INVOKE_PROPERTYGET, VT_BSTR, 0, 0, NULL },
-    { L"GetDescription", DISPID_SOTGetDescription, INVOKE_METHOD, VT_BSTR, 1, 1, k_param_locale },
-    { L"GetAttribute", DISPID_SOTGetAttribute, INVOKE_METHOD, VT_BSTR, 1, 0, k_param_attr_name },
-    { L"MatchesAttributes", DISPID_SOTMatchesAttributes, INVOKE_METHOD, VT_BOOL, 1, 0, k_param_attrs_req }
+    { L"GetDescription", DISPID_SOTGetDescription, INVOKE_FUNC, VT_BSTR, 1, 1, k_param_locale },
+    { L"GetAttribute", DISPID_SOTGetAttribute, INVOKE_FUNC, VT_BSTR, 1, 0, k_param_attr_name },
+    { L"MatchesAttributes", DISPID_SOTMatchesAttributes, INVOKE_FUNC, VT_BOOL, 1, 0, k_param_attrs_req }
 };
 
 static const SapiFuncSpec k_speech_tokens_funcs[] = {
     { L"Count", DISPID_SOTsCount, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
-    { L"Item", DISPID_SOTsItem, INVOKE_METHOD, VT_DISPATCH, 1, 0, k_param_index },
+    { L"Item", DISPID_SOTsItem, INVOKE_FUNC, VT_DISPATCH, 1, 0, k_param_index },
     { L"_NewEnum", DISPID_SOTs_NewEnum, INVOKE_PROPERTYGET, VT_UNKNOWN, 0, 0, NULL }
 };
 
@@ -401,7 +401,7 @@ static HRESULT STDMETHODCALLTYPE stinfo_GetNames(ITypeInfo *This, MEMBERID memid
     for (UINT i = 0; i < spec->func_count; i++) {
         if (spec->funcs[i].dispid == memid) {
             found = &spec->funcs[i];
-            if (found->invkind == INVOKE_METHOD) break;
+            if (found->invkind == INVOKE_FUNC) break;
         }
     }
     if (!found) return TYPE_E_ELEMENTNOTFOUND;
@@ -409,7 +409,7 @@ static HRESULT STDMETHODCALLTYPE stinfo_GetNames(ITypeInfo *This, MEMBERID memid
     if (cMaxNames > 0) {
         rgBstrNames[count++] = SysAllocString(found->name);
     }
-    if (found->invkind == INVOKE_METHOD) {
+    if (found->invkind == INVOKE_FUNC) {
         for (UINT i = 0; i < found->param_count && count < cMaxNames; i++) {
             rgBstrNames[count++] = SysAllocString(found->params[i].name);
         }
