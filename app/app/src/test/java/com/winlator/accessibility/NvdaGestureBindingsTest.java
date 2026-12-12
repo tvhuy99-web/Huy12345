@@ -224,4 +224,43 @@ public class NvdaGestureBindingsTest {
             assertNotEquals("context_menu", defaults.action(gestureId));
         }
     }
+
+    @org.junit.Test public void fileManagementAndEditingActionsHaveVietnameseLabelsAndValidShortcuts() {
+        String[][] expected={
+            {"select_all","control+a"},
+            {"copy","control+c"},
+            {"cut","control+x"},
+            {"paste","control+v"},
+            {"undo","control+z"},
+            {"redo","control+y"},
+            {"new_folder","control+shift+n"},
+            {"rename","f2"},
+            {"properties","alt+enter"},
+            {"address_bar","alt+d"},
+            {"parent_folder","alt+up"},
+            {"nav_back","alt+left"},
+            {"nav_forward","alt+right"},
+            {"refresh","f5"},
+            {"permanent_delete","shift+delete"}
+        };
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        for(String[] pair:expected) {
+            String action=pair[0];
+            String shortcut=NvdaGestureBindings.shortcutFor(action);
+            org.junit.Assert.assertNotNull(action,shortcut);
+            org.junit.Assert.assertEquals(pair[1],NvdaShortcut.parse(shortcut).canonical());
+            org.junit.Assert.assertFalse(NvdaGestureBindings.actionLabel(action).trim().isEmpty());
+            profile.set("1:up_down",action);
+            org.junit.Assert.assertEquals(action,new NvdaGestureBindings(profile.json()).action("1:up_down"));
+        }
+    }
+
+    @org.junit.Test public void nvdaAccessibilityModeIsAssignableAndNotMappedToXKey() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        org.junit.Assert.assertNull(NvdaGestureBindings.shortcutFor("nvda_accessibility"));
+        org.junit.Assert.assertEquals("NVDA trợ năng",NvdaGestureBindings.actionLabel("nvda_accessibility"));
+        org.junit.Assert.assertTrue(java.util.Arrays.asList(NvdaTouchController.menuItems("tools")).contains("nvda_accessibility"));
+        profile.set("2:hold","nvda_accessibility");
+        org.junit.Assert.assertEquals("nvda_accessibility",new NvdaGestureBindings(profile.json()).action("2:hold"));
+    }
 }

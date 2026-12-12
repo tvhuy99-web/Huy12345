@@ -10,7 +10,7 @@ import com.winlator.XServerDisplayActivity;
 import java.util.*;
 
 public final class NvdaTouchController implements AutoCloseable, NvdaGestureActionDialog.Executor {
-    private enum Mode { NORMAL, MENU, KEYBOARD, FUNCTIONS, DIGITS, EXIT, ASSIGNED, EDIT_CHOICE, EDIT_NUMBER }
+    private enum Mode { NORMAL, MENU, KEYBOARD, FUNCTIONS, DIGITS, EXIT, ASSIGNED, NVDA_ACCESSIBILITY, EDIT_CHOICE, EDIT_NUMBER }
     private final XServerDisplayActivity activity;private final NvdaController nvda;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Surface surface;private final NvdaGestureRecognizer gestures;
@@ -30,7 +30,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private final Set<Integer> editKeysDown=new HashSet<>();
     private android.app.AlertDialog shortcutNameDialog;
     private boolean shortcutPending;
-    private int selection,group,character,voiceGeneration;
+    private int selection,a11yPage,a11yVoiceIndex,voiceGeneration;
+    private static final int A11Y_ROOT=0, A11Y_VOICE=1, A11Y_SETTINGS=2;
+    private final NvdaVirtualKeyboard virtualKeyboard=new NvdaVirtualKeyboard();
     private boolean assignedEscapeDown;
     private String pendingRescue,profileData="";
     private String currentGesture="chưa có";
@@ -41,16 +43,12 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private static final Map<String,String[]> MENUS=new LinkedHashMap<>();
     static {
         MENUS.put("navigation",new String[]{"up","down","left","right","tab","shift_tab","enter","space","escape","context_menu","home","end","page_up","page_down"});
-        MENUS.put("editing",new String[]{"select_all","copy","cut","paste","key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","backspace","delete"});
+        MENUS.put("editing",new String[]{"select_all","copy","cut","paste","undo","redo","new_folder","rename","properties","address_bar","parent_folder","nav_back","nav_forward","refresh","key:Ctrl+F","key:Ctrl+S","backspace","delete","permanent_delete"});
         MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
         MENUS.put("reading",new String[]{"focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","win_run","start_menu","close_window"});
-        MENUS.put("tools",new String[]{"tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
+        MENUS.put("tools",new String[]{"nvda_accessibility","tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
     }
-    private static final String[] ALPHABETS={"abcdefghijklmnopqrstuvwxyz","ABCDEFGHIJKLMNOPQRSTUVWXYZ","0123456789",
-        "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ",
-        ".,:;!?@#%&*()-_+=/\\\"'"};
-    private final int[] groupNames={R.string.nvda_lowercase,R.string.nvda_uppercase,R.string.nvda_digits,R.string.nvda_vietnamese_characters,R.string.nvda_symbols};
     public NvdaTouchController(XServerDisplayActivity activity,NvdaController nvda,FrameLayout root) {
         this.activity=activity;this.nvda=nvda;
         gestures=new NvdaGestureRecognizer(main,activity.getResources().getDisplayMetrics().density,this::gesture);
@@ -424,11 +422,12 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "combo_2_keys":startCombo(2,manual);return;
             case "combo_3_keys":startCombo(3,manual);return;
             case "cancel_modifiers":modifiers.clear();clearHoldAndCombo(true);announce(activity.getString(R.string.nvda_modifiers_cleared),manual);return;
-            case "keyboard":mode=Mode.KEYBOARD;group=character=0;surface.invalidate();speakCharacter();return;
+            case "keyboard":mode=Mode.KEYBOARD;virtualKeyboard.reset();speakKeyboard(virtualKeyboard.announceCurrent());return;
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
             case "create_shortcut":createShortcut(manual);return;
             case "gesture_diagnostics":copyDiagnostics();return;
             case "export_diagnostics":exportDiagnostics();return;
+            case "nvda_accessibility":openNvdaAccessibility();return;
             case "machine_probe":normal(false);announce("Đang kiểm tra thông tin Windows.",manual);activity.getMachineProbe().start(text->announce(text,manual));return;
             case "machine_probe_copy":announce(activity.getMachineProbe().copy(),manual);return;
             case "copy_last": {
@@ -525,9 +524,15 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     public boolean dispatchAssignedEscape(KeyEvent event) {
         if(event.getKeyCode()!=KeyEvent.KEYCODE_ESCAPE)return false;
         if(event.getAction()==KeyEvent.ACTION_DOWN) {
-            if(event.getRepeatCount()==0)assignedEscapeDown=mode==Mode.ASSIGNED&&isEnabled();
+            if(event.getRepeatCount()==0)assignedEscapeDown=mode!=Mode.NORMAL&&isEnabled();
             if(!assignedEscapeDown)return false;
-            if(event.getRepeatCount()==0)closeAssignedOverlay();
+            if(event.getRepeatCount()==0) {
+                if(mode==Mode.ASSIGNED)closeAssignedOverlay();
+                else if(editOverlayActive())editControl("escape");
+                else if(mode==Mode.MENU&&!menuStack.isEmpty()) {menuStack.pop();selection=0;surface.invalidate();announce(item());}
+                else if(mode==Mode.NVDA_ACCESSIBILITY&&a11yPage!=A11Y_ROOT) {a11yPage=A11Y_ROOT;selection=0;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());}
+                else leaveOverlay();
+            }
             return true;
         }
         if(event.getAction()==KeyEvent.ACTION_UP&&assignedEscapeDown) {
@@ -572,7 +577,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         NvdaDiagnosticLog.record("assigned.execute","source=gesture; gesture="+id);
         currentGesture=id;
 
-        if(Arrays.asList("menu","keyboard","function_keys","digit_keys","exit","create_shortcut").contains(action))normal(true);
+        if(Arrays.asList("menu","keyboard","function_keys","digit_keys","exit","create_shortcut","nvda_accessibility").contains(action))normal(true);
         perform(action);
     }
     private String selectedKey() {return mode==Mode.FUNCTIONS?"F"+(selection+1):String.valueOf(selection);}
@@ -583,8 +588,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             else if(fingers==1)editControl(kind.equals("double")?"enter":kind);
             return;
         }
+        if(mode==Mode.KEYBOARD) {keyboardOverlay(fingers,kind);return;}
+        if(mode==Mode.NVDA_ACCESSIBILITY) {nvdaAccessibilityOverlay(fingers,kind);return;}
         if(fingers==3&&kind.equals("tap")) {openMenu("chạm ba ngón trong bảng");return;}
-        boolean escape=fingers==3&&kind.equals("left");
+        syncBindings();
+        boolean escape=assignedExitGesture(bindings,fingers,kind);
         if(escape) {
             if(closeAssignedOverlay())return;
             if(mode==Mode.MENU&&!menuStack.isEmpty()) {menuStack.pop();selection=0;surface.invalidate();announce(item());}
@@ -593,22 +601,6 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         }
         if(mode==Mode.ASSIGNED) {assignedOverlay(fingers,kind);return;}
         if(mode==Mode.EXIT) {if(fingers==1&&kind.equals("double"))activity.exitFromNvdaTouch();else announce(activity.getString(R.string.nvda_exit_confirm));return;}
-        if(mode==Mode.KEYBOARD) {
-            if(fingers==1&&(kind.equals("up")||kind.equals("down"))) {group=Math.floorMod(group+(kind.equals("down")?1:-1),ALPHABETS.length);character=0;speakCharacter();}
-            else if(fingers==1&&(kind.equals("right")||kind.equals("left"))) {character=Math.floorMod(character+(kind.equals("right")?1:-1),ALPHABETS[group].length());speakCharacter();}
-            else if(fingers==1&&kind.equals("double")) {
-                char ch=ALPHABETS[group].charAt(character);
-                String physical=physicalKeyFor(ch,modifiers.isHeld());
-                if(physical!=null)key(physical);
-                else if(modifiers.isHeld())key(String.valueOf(ch));
-                else command("text",String.valueOf(ch));
-            }else if(fingers==3&&kind.equals("right"))key("Space");
-            else if(fingers==2&&(kind.equals("up")||kind.equals("down")))key(kind.equals("up")?"Tab":"Shift+Tab");
-            else if(fingers==2&&kind.equals("right"))key("Backspace");
-            else if(fingers==2&&kind.equals("double"))command("window");
-            else if(fingers==1&&kind.equals("tap"))speakCharacter();
-            return;
-        }
         if(fingers==1&&(kind.equals("up")||kind.equals("down")||kind.equals("left")||kind.equals("right"))) {
             int count=mode==Mode.MENU?menuItems().length:mode==Mode.FUNCTIONS?12:10;
             selection=Math.floorMod(selection+(kind.equals("down")||kind.equals("right")?1:-1),count);
@@ -679,7 +671,201 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         AccessibilitySupport.focusDialog(box);
     }
     public void copyDiagnostics() {exportDiagnostics();}
-    private void speakCharacter() {surface.invalidate();announce(activity.getString(groupNames[group])+". "+ALPHABETS[group].charAt(character));}
+    private void keyboardOverlay(int fingers,String kind) {
+        if(fingers==1) {
+            switch(kind) {
+                case "left":case "right":speakKeyboard(virtualKeyboard.moveHorizontal(kind.equals("right")?1:-1));return;
+                case "up":case "down":speakKeyboard(virtualKeyboard.moveVertical(kind.equals("down")?1:-1));return;
+                case "up_down":case "down_up":speakKeyboard(virtualKeyboard.cycleCase(kind.equals("up_down")?1:-1));return;
+                case "left_right":case "right_left":speakKeyboard(virtualKeyboard.switchLayout(kind.equals("left_right")?1:-1));return;
+                case "tap":speakKeyboard(virtualKeyboard.announceCurrent());return;
+                case "double": {
+                    char ch=virtualKeyboard.commit();
+                    surface.invalidate();
+                    String physical=physicalKeyFor(ch,modifiers.isHeld());
+                    if(physical!=null)key(physical);
+                    else if(modifiers.isHeld())key(String.valueOf(ch));
+                    else command("text",String.valueOf(ch));
+                    return;
+                }
+            }
+        }
+        if(fingers==2&&kind.equals("up")) {
+            normal(false);
+            key("Enter");
+            return;
+        }
+        syncBindings();
+        String id=NvdaGestureBindings.id(fingers,kind);
+        String action=bindings.action(id);
+        if(NvdaGestureBindings.isEscapeAction(action)||"keyboard".equals(action)) {leaveOverlay();return;}
+        if(!"none".equals(action)) {currentGesture=id;perform(action);}
+    }
+    private void speakKeyboard(String text) {surface.invalidate();announce(text);}
+    private void openNvdaAccessibility() {
+        mode=Mode.NVDA_ACCESSIBILITY;a11yPage=A11Y_ROOT;selection=0;
+        surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());
+    }
+    private int a11yItemCount() {
+        if(a11yPage==A11Y_VOICE)return 11;
+        if(a11yPage==A11Y_SETTINGS)return 9;
+        return 7;
+    }
+    private String a11yLevelLabel(int level,int[] resIds) {
+        return activity.getString(resIds[NvdaGesturePreferences.clamp(level)]);
+    }
+    private String a11yItemLabel() {
+        android.content.SharedPreferences prefs=activity.getPreferences();
+        if(a11yPage==A11Y_ROOT) {
+            switch(selection) {
+                case 0:return "Trạng thái: "+nvda.statusText();
+                case 1:return activity.getString(nvda.isRunningOrStarting()?R.string.nvda_stop:R.string.nvda_start);
+                case 2:return activity.getString(R.string.nvda_assigned_gestures);
+                case 3:return activity.getString(R.string.nvda_voice_menu);
+                case 4:return activity.getString(R.string.nvda_settings_menu);
+                case 5:return activity.getString(R.string.nvda_export_log);
+                default:return "Đóng NVDA trợ năng";
+            }
+        }
+        if(a11yPage==A11Y_VOICE) {
+            NvdaAndroidSpeech speech=nvda.speech();
+            int rate=speech!=null?speech.getSavedRate():50;
+            int pitch=speech!=null?speech.getSavedPitch():50;
+            int vol=speech!=null?speech.getSavedVolume():100;
+            switch(selection) {
+                case 0:return "Giọng hiện tại: "+(speech!=null?speech.description():activity.getString(R.string.nvda_android_missing));
+                case 1:return "Tăng tốc độ nói. Hiện tại "+rate+"%";
+                case 2:return "Giảm tốc độ nói. Hiện tại "+rate+"%";
+                case 3:return "Tăng cao độ giọng. Hiện tại "+pitch+"%";
+                case 4:return "Giảm cao độ giọng. Hiện tại "+pitch+"%";
+                case 5:return "Tăng âm lượng giọng đọc. Hiện tại "+vol+"%";
+                case 6:return "Giảm âm lượng giọng đọc. Hiện tại "+vol+"%";
+                case 7:return "Tăng âm lượng nhạc";
+                case 8:return "Giảm âm lượng nhạc";
+                case 9:return "Đổi giọng đọc kế tiếp";
+                default:return "Quay lại NVDA trợ năng";
+            }
+        }
+        NvdaGesturePreferences gp=NvdaGesturePreferences.read(prefs);
+        int holdMs=NvdaKeySender.readKeyHoldMs(prefs);
+        switch(selection) {
+            case 0:return activity.getString(R.string.nvda_auto_start)+": "+(NvdaController.autoStart(prefs)?"Đang bật":"Đang tắt");
+            case 1:return activity.getString(R.string.nvda_auto_edit_dialog)+": "+(prefs.getBoolean(NvdaController.AUTO_EDIT_DIALOG,true)?"Đang bật":"Đang tắt");
+            case 2:return "Thời gian giữ phím: "+(holdMs==0?activity.getString(R.string.nvda_key_hold_instant):holdMs+" ms");
+            case 3:return "Độ dài vuốt: "+a11yLevelLabel(gp.distanceLevel,new int[]{R.string.nvda_swipe_distance_short,R.string.nvda_swipe_distance_standard,R.string.nvda_swipe_distance_long});
+            case 4:return "Thời gian vuốt: "+a11yLevelLabel(gp.durationLevel,new int[]{R.string.nvda_swipe_duration_quick,R.string.nvda_swipe_duration_standard,R.string.nvda_swipe_duration_deliberate});
+            case 5:return "Góc vuốt: "+a11yLevelLabel(gp.angleLevel,new int[]{R.string.nvda_swipe_angle_strict,R.string.nvda_swipe_angle_standard,R.string.nvda_swipe_angle_flexible});
+            case 6:return activity.getString(R.string.nvda_cancelled_risky_recovery)+": "+(NvdaGesturePreferences.allowRiskyRecovery(prefs)?"Đang bật":"Đang tắt");
+            case 7:return activity.getString(R.string.nvda_swipe_reset);
+            default:return "Quay lại NVDA trợ năng";
+        }
+    }
+    private void nvdaAccessibilityOverlay(int fingers,String kind) {
+        syncBindings();
+        String id=NvdaGestureBindings.id(fingers,kind);
+        String action=bindings.action(id);
+        if(assignedExitGesture(bindings,fingers,kind)||"nvda_accessibility".equals(action)) {
+            if(a11yPage!=A11Y_ROOT) {a11yPage=A11Y_ROOT;selection=0;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());}
+            else leaveOverlay();
+            return;
+        }
+        if(fingers!=1)return;
+        if(kind.equals("tap")) {announce(a11yItemLabel());return;}
+        if(Arrays.asList("up","down","left","right").contains(kind)) {
+            selection=Math.floorMod(selection+(kind.equals("down")||kind.equals("right")?1:-1),a11yItemCount());
+            surface.invalidate();announce(a11yItemLabel());return;
+        }
+        if(!kind.equals("double"))return;
+        activateNvdaAccessibilityItem();
+    }
+    private void activateNvdaAccessibilityItem() {
+        android.content.SharedPreferences prefs=activity.getPreferences();
+        if(a11yPage==A11Y_ROOT) {
+            switch(selection) {
+                case 0:announce(a11yItemLabel());return;
+                case 1:
+                    if(nvda.isRunningOrStarting()) {nvda.stop();announce("Đã tắt NVDA.");}
+                    else {nvda.start();announce("Đang khởi động NVDA.");}
+                    surface.invalidate();return;
+                case 2:openAssigned();return;
+                case 3:a11yPage=A11Y_VOICE;selection=0;surface.invalidate();announce("Giọng đọc. "+a11yItemLabel());return;
+                case 4:a11yPage=A11Y_SETTINGS;selection=0;surface.invalidate();announce("Cài đặt trợ năng. "+a11yItemLabel());return;
+                case 5:exportDiagnostics();return;
+                default:leaveOverlay();return;
+            }
+        }
+        if(a11yPage==A11Y_VOICE) {
+            NvdaAndroidSpeech speech=nvda.speech();
+            switch(selection) {
+                case 0:announce(a11yItemLabel());return;
+                case 1:case 2:
+                    if(speech==null) {announce(activity.getString(R.string.nvda_android_missing));return;}
+                    int nextRate=Math.max(0,Math.min(100,speech.getSavedRate()+(selection==1?10:-10)));
+                    speech.applySettings(speech.getEnginePackage(),speech.getLanguageTag(),speech.getVoiceName(),nextRate,speech.getSavedPitch(),speech.getSavedVolume());
+                    surface.invalidate();announce("Tốc độ nói "+nextRate+"%");return;
+                case 3:case 4:
+                    if(speech==null) {announce(activity.getString(R.string.nvda_android_missing));return;}
+                    int nextPitch=Math.max(0,Math.min(100,speech.getSavedPitch()+(selection==3?10:-10)));
+                    speech.applySettings(speech.getEnginePackage(),speech.getLanguageTag(),speech.getVoiceName(),speech.getSavedRate(),nextPitch,speech.getSavedVolume());
+                    surface.invalidate();announce("Cao độ giọng "+nextPitch+"%");return;
+                case 5:case 6:
+                    announce("Âm lượng TTS "+nvda.adjustTtsVolume(selection==5?10:-10)+"%");surface.invalidate();return;
+                case 7:case 8:
+                    announce(adjustMusicVolume(selection==7?1:-1));return;
+                case 9:
+                    if(speech==null) {announce(activity.getString(R.string.nvda_android_missing));return;}
+                    String[] voices=speech.voiceNames();
+                    if(voices.length==0) {announce("Không có giọng đọc khả dụng.");return;}
+                    a11yVoiceIndex=Math.floorMod(a11yVoiceIndex+1,voices.length);
+                    speech.selectVoice(a11yVoiceIndex);
+                    surface.invalidate();announce("Đã chọn giọng "+voices[a11yVoiceIndex]);return;
+                default:
+                    a11yPage=A11Y_ROOT;selection=3;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());return;
+            }
+        }
+        NvdaGesturePreferences gp=NvdaGesturePreferences.read(prefs);
+        switch(selection) {
+            case 0: {
+                boolean next=!NvdaController.autoStart(prefs);
+                prefs.edit().putBoolean(NvdaController.AUTO_START,next).apply();
+                surface.invalidate();announce(a11yItemLabel());return;
+            }
+            case 1: {
+                boolean next=!prefs.getBoolean(NvdaController.AUTO_EDIT_DIALOG,true);
+                prefs.edit().putBoolean(NvdaController.AUTO_EDIT_DIALOG,next).apply();
+                nvda.onAutoEditPreferenceChanged(next);
+                surface.invalidate();announce(a11yItemLabel());return;
+            }
+            case 2: {
+                int current=NvdaKeySender.readKeyHoldMs(prefs), idx=0;
+                for(int i=0;i<NvdaKeySender.KEY_HOLD_OPTIONS.length;i++)if(NvdaKeySender.KEY_HOLD_OPTIONS[i]==current){idx=i;break;}
+                int next=NvdaKeySender.KEY_HOLD_OPTIONS[(idx+1)%NvdaKeySender.KEY_HOLD_OPTIONS.length];
+                nvda.setKeyHoldMs(next);
+                surface.invalidate();announce(a11yItemLabel());return;
+            }
+            case 3:
+                prefs.edit().putInt(NvdaGesturePreferences.DISTANCE,(gp.distanceLevel+1)%3).apply();
+                surface.invalidate();announce(a11yItemLabel());return;
+            case 4:
+                prefs.edit().putInt(NvdaGesturePreferences.DURATION,(gp.durationLevel+1)%3).apply();
+                surface.invalidate();announce(a11yItemLabel());return;
+            case 5:
+                prefs.edit().putInt(NvdaGesturePreferences.ANGLE,(gp.angleLevel+1)%3).apply();
+                surface.invalidate();announce(a11yItemLabel());return;
+            case 6:
+                prefs.edit().putBoolean(NvdaGesturePreferences.RISKY_RECOVERY,!NvdaGesturePreferences.allowRiskyRecovery(prefs)).apply();
+                surface.invalidate();announce(a11yItemLabel());return;
+            case 7: {
+                NvdaGesturePreferences def=NvdaGesturePreferences.defaults();
+                prefs.edit().putInt(NvdaGesturePreferences.DISTANCE,def.distanceLevel)
+                    .putInt(NvdaGesturePreferences.DURATION,def.durationLevel)
+                    .putInt(NvdaGesturePreferences.ANGLE,def.angleLevel).apply();
+                surface.invalidate();announce(activity.getString(R.string.nvda_swipe_reset_done));return;
+            }
+            default:
+                a11yPage=A11Y_ROOT;selection=4;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());return;
+        }
+    }
     private final class Surface extends View {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         Surface() {super(activity);setKeepScreenOn(true);}
@@ -688,7 +874,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             if(mode==Mode.NORMAL)return;
             canvas.drawColor(0xED101820);paint.setColor(Color.WHITE);paint.setTextSize(20*getResources().getDisplayMetrics().scaledDensity);
             String title=mode==Mode.EDIT_CHOICE?editLabel():mode==Mode.EDIT_NUMBER?Integer.toString(editNumber):mode==Mode.EXIT?activity.getString(R.string.nvda_exit_environment):mode==Mode.KEYBOARD?
-                activity.getString(groupNames[group])+": "+ALPHABETS[group].charAt(character):mode==Mode.MENU?actionLabel(menuItems()[selection]):mode==Mode.ASSIGNED?assignedItem():selectedKey();
+                virtualKeyboard.displayTitle():mode==Mode.NVDA_ACCESSIBILITY?a11yItemLabel():mode==Mode.MENU?actionLabel(menuItems()[selection]):mode==Mode.ASSIGNED?assignedItem():selectedKey();
             canvas.drawText(title,24,getHeight()/2f,paint);
         }
     }

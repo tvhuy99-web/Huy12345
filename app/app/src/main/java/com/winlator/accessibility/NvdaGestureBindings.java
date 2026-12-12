@@ -9,8 +9,9 @@ public final class NvdaGestureBindings {
     public static final String[] ACTIONS={"none","up","down","left","right","tab","shift_tab","enter","space","escape","context_menu",
         "hold_ctrl","hold_windows","hold_alt","hold_shift","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","menu","function_keys","digit_keys","keyboard",
         "focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu","windows","files","desktop","win_run","start_menu","close_window",
-        "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","select_all","copy","cut","paste",
-        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","restart","exit","assigned_gestures"};
+        "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","permanent_delete","select_all","copy","cut","paste",
+        "undo","redo","new_folder","rename","properties","address_bar","parent_folder","nav_back","nav_forward","refresh",
+        "key:Ctrl+Z","key:Ctrl+Y","key:Ctrl+F","key:Ctrl+S","key:Alt+F4","key:F2","key:F5","tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","nvda_accessibility","restart","exit","assigned_gestures"};
     private static final LinkedHashMap<String,String> DEFAULTS=new LinkedHashMap<>();
     static {
         for(int fingers=1;fingers<=4;fingers++) {
@@ -143,6 +144,9 @@ public final class NvdaGestureBindings {
             case "up":case "down":case "left":case "right":case "tab":case "enter":case "escape":case "space":case "home":case "end":case "backspace":case "delete":return action;
             case "shift_tab":return "Shift+Tab";case "context_menu":return "Shift+F10";case "page_up":return "PageUp";case "page_down":return "PageDown";
             case "select_all":return "Ctrl+A";case "copy":return "Ctrl+C";case "cut":return "Ctrl+X";case "paste":return "Ctrl+V";
+            case "permanent_delete":return "Shift+Delete";case "undo":return "Ctrl+Z";case "redo":return "Ctrl+Y";
+            case "new_folder":return "Ctrl+Shift+N";case "rename":return "F2";case "properties":return "Alt+Enter";
+            case "address_bar":return "Alt+D";case "parent_folder":return "Alt+Up";case "nav_back":return "Alt+Left";case "nav_forward":return "Alt+Right";case "refresh":return "F5";
             case "alt_tab":return "Alt+Tab";case "alt_shift_tab":return "Alt+Shift+Tab";
             default:return null;
         }
@@ -172,7 +176,12 @@ public final class NvdaGestureBindings {
             case "nvda_menu":return "Trình đơn NVDA";case "windows":return "Danh sách cửa sổ";case "files":return "Trình quản lý tệp";
             case "close_window":return "Đóng cửa sổ";case "desktop":return "Windows+D";case "win_run":return "Windows+R";case "start_menu":return "Trình đơn Start";case "alt_tab":return "Alt+Tab";case "alt_shift_tab":return "Alt+Shift+Tab";
             case "home":return "Home";case "end":return "End";case "page_up":return "Page Up";case "page_down":return "Page Down";
-            case "backspace":return "Backspace";case "delete":return "Delete";case "select_all":return "Ctrl+A";case "copy":return "Ctrl+C";case "cut":return "Ctrl+X";case "paste":return "Ctrl+V";
+            case "backspace":return "Backspace";case "delete":return "Xóa (Delete)";case "permanent_delete":return "Xóa vĩnh viễn (Shift+Delete)";
+            case "select_all":return "Chọn tất cả (Ctrl+A)";case "copy":return "Sao chép (Ctrl+C)";case "cut":return "Cắt (Ctrl+X)";case "paste":return "Dán (Ctrl+V)";
+            case "undo":return "Hoàn tác (Ctrl+Z)";case "redo":return "Làm lại (Ctrl+Y)";
+            case "new_folder":return "Tạo thư mục mới (Ctrl+Shift+N)";case "rename":return "Đổi tên (F2)";case "properties":return "Thuộc tính (Alt+Enter)";
+            case "address_bar":return "Thanh địa chỉ (Alt+D)";case "parent_folder":return "Lên thư mục cha (Alt+Up)";
+            case "nav_back":return "Quay lại thư mục trước (Alt+Left)";case "nav_forward":return "Tiến tới thư mục sau (Alt+Right)";case "refresh":return "Làm mới (F5)";
             case "tts_volume_up":return "Tăng âm lượng TTS";
             case "tts_volume_down":return "Giảm âm lượng TTS";
             case "music_volume_up":return "Tăng âm lượng nhạc";
@@ -181,6 +190,7 @@ public final class NvdaGestureBindings {
             case "create_shortcut":return "Tạo lối tắt";
             case "gesture_diagnostics":
             case "export_diagnostics":return "Nhật ký công cụ";
+            case "nvda_accessibility":return "NVDA trợ năng";
             case "help":return "Hướng dẫn cử chỉ";case "restart":return "Khởi động lại NVDA";case "exit":return "Thoát môi trường";
             default:throw new IllegalArgumentException();
         }
