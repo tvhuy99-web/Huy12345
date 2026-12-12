@@ -524,9 +524,15 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     public boolean dispatchAssignedEscape(KeyEvent event) {
         if(event.getKeyCode()!=KeyEvent.KEYCODE_ESCAPE)return false;
         if(event.getAction()==KeyEvent.ACTION_DOWN) {
-            if(event.getRepeatCount()==0)assignedEscapeDown=mode==Mode.ASSIGNED&&isEnabled();
+            if(event.getRepeatCount()==0)assignedEscapeDown=mode!=Mode.NORMAL&&isEnabled();
             if(!assignedEscapeDown)return false;
-            if(event.getRepeatCount()==0)closeAssignedOverlay();
+            if(event.getRepeatCount()==0) {
+                if(mode==Mode.ASSIGNED)closeAssignedOverlay();
+                else if(editOverlayActive())editControl("escape");
+                else if(mode==Mode.MENU&&!menuStack.isEmpty()) {menuStack.pop();selection=0;surface.invalidate();announce(item());}
+                else if(mode==Mode.NVDA_ACCESSIBILITY&&a11yPage!=A11Y_ROOT) {a11yPage=A11Y_ROOT;selection=0;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());}
+                else leaveOverlay();
+            }
             return true;
         }
         if(event.getAction()==KeyEvent.ACTION_UP&&assignedEscapeDown) {
@@ -585,7 +591,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(mode==Mode.KEYBOARD) {keyboardOverlay(fingers,kind);return;}
         if(mode==Mode.NVDA_ACCESSIBILITY) {nvdaAccessibilityOverlay(fingers,kind);return;}
         if(fingers==3&&kind.equals("tap")) {openMenu("chạm ba ngón trong bảng");return;}
-        boolean escape=fingers==3&&kind.equals("left");
+        syncBindings();
+        boolean escape=assignedExitGesture(bindings,fingers,kind);
         if(escape) {
             if(closeAssignedOverlay())return;
             if(mode==Mode.MENU&&!menuStack.isEmpty()) {menuStack.pop();selection=0;surface.invalidate();announce(item());}
