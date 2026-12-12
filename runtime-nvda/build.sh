@@ -42,13 +42,30 @@ i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static -static-
   runtime-nvda/tolk_shim.c runtime-nvda/Tolk.def \
   -lws2_32 -o app/app/src/main/assets/nvda/Tolk32.dll
 
+sapi_tlb_dir="$(mktemp -d)"
+trap 'WINEPREFIX="$sapi_tlb_dir/prefix" wineserver -k -w >/dev/null 2>&1 || true; rm -rf "$sapi_tlb_dir"' EXIT
+x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -static -static-libgcc \
+  runtime-nvda/gen_sapi_tlb.c -lole32 -loleaut32 -luuid \
+  -o "$sapi_tlb_dir/gen_sapi_tlb.exe"
+tlb_wine=(env WINEPREFIX="$sapi_tlb_dir/prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' wine)
+if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+  tlb_wine=(xvfb-run -a "${tlb_wine[@]}")
+fi
+(cd "$sapi_tlb_dir" && "${tlb_wine[@]}" ./gen_sapi_tlb.exe win64 sapi_bridge_x64.tlb)
+(cd "$sapi_tlb_dir" && "${tlb_wine[@]}" ./gen_sapi_tlb.exe win32 sapi_bridge_x86.tlb)
+WINEPREFIX="$sapi_tlb_dir/prefix" wineserver -k >/dev/null 2>&1 || true
+printf '1 TYPELIB "sapi_bridge_x64.tlb"\n' > "$sapi_tlb_dir/sapi_bridge_x64.rc"
+printf '1 TYPELIB "sapi_bridge_x86.tlb"\n' > "$sapi_tlb_dir/sapi_bridge_x86.rc"
+x86_64-w64-mingw32-windres -I "$sapi_tlb_dir" "$sapi_tlb_dir/sapi_bridge_x64.rc" -O coff -o "$sapi_tlb_dir/sapi_bridge_x64.res"
+i686-w64-mingw32-windres -I "$sapi_tlb_dir" "$sapi_tlb_dir/sapi_bridge_x86.rc" -O coff -o "$sapi_tlb_dir/sapi_bridge_x86.res"
+
 x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static -static-libgcc \
-  runtime-nvda/sapi_bridge.c runtime-nvda/sapi_bridge.def \
+  runtime-nvda/sapi_bridge.c runtime-nvda/sapi_bridge.def "$sapi_tlb_dir/sapi_bridge_x64.res" \
   -lws2_32 -lole32 -loleaut32 -luuid -ladvapi32 \
   -o app/app/src/main/assets/nvda/winlator-sapi-x64.dll
 i686-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -static -static-libgcc \
   -Wl,--kill-at -Wl,--enable-stdcall-fixup \
-  runtime-nvda/sapi_bridge.c runtime-nvda/sapi_bridge.def \
+  runtime-nvda/sapi_bridge.c runtime-nvda/sapi_bridge.def "$sapi_tlb_dir/sapi_bridge_x86.res" \
   -lws2_32 -lole32 -loleaut32 -luuid -ladvapi32 \
   -o app/app/src/main/assets/nvda/winlator-sapi-x86.dll
 

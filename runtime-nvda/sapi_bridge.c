@@ -2687,6 +2687,27 @@ static HRESULT register_in_root(HKEY root, const wchar_t *prefix, const wchar_t 
     path[511] = L'\0';
     reg_set_str(root, path, NULL, clsid_str);
 
+    const wchar_t *libid_str = L"{C866CA3A-32F7-11D2-9602-00C04F8EE628}";
+    _snwprintf(path, 512, L"%sCLSID\\%s\\TypeLib", prefix, clsid_str);
+    path[511] = L'\0';
+    reg_set_str(root, path, NULL, libid_str);
+
+    _snwprintf(path, 512, L"%sCLSID\\%s\\Version", prefix, clsid_str);
+    path[511] = L'\0';
+    reg_set_str(root, path, NULL, L"5.4");
+
+    _snwprintf(path, 512, L"%sTypeLib\\%s\\5.4", prefix, libid_str);
+    path[511] = L'\0';
+    reg_set_str(root, path, NULL, L"Microsoft Speech Object Library");
+
+    _snwprintf(path, 512, L"%sTypeLib\\%s\\5.4\\FLAGS", prefix, libid_str);
+    path[511] = L'\0';
+    reg_set_str(root, path, NULL, L"0");
+
+    _snwprintf(path, 512, L"%sTypeLib\\%s\\5.4\\0\\%s", prefix, libid_str, (sizeof(void *) == 8) ? L"win64" : L"win32");
+    path[511] = L'\0';
+    reg_set_str(root, path, NULL, dll_path);
+
     return S_OK;
 }
 
