@@ -22,27 +22,555 @@ static const GUID k_libid_speechlib = {
     0xC866CA3A, 0x32F7, 0x11D2, { 0x96, 0x02, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28 }
 };
 
-static HRESULT get_sapi_typeinfo(REFIID riid, ITypeInfo **ppTInfo) {
+typedef struct SapiParamSpec {
+    const wchar_t *name;
+    VARTYPE vt;
+    BOOL optional;
+} SapiParamSpec;
+
+typedef struct SapiFuncSpec {
+    const wchar_t *name;
+    DISPID dispid;
+    INVOKEKIND invkind;
+    VARTYPE ret_vt;
+    UINT param_count;
+    UINT opt_count;
+    const SapiParamSpec *params;
+} SapiFuncSpec;
+
+typedef struct SapiIfaceSpec {
+    const wchar_t *name;
+    const GUID *iid;
+    const SapiFuncSpec *funcs;
+    UINT func_count;
+} SapiIfaceSpec;
+
+static const SapiParamSpec k_param_voice[] = { { L"Voice", VT_DISPATCH, FALSE } };
+static const SapiParamSpec k_param_audio_output[] = { { L"AudioOutput", VT_DISPATCH, FALSE } };
+static const SapiParamSpec k_param_audio_stream[] = { { L"AudioOutputStream", VT_DISPATCH, FALSE } };
+static const SapiParamSpec k_param_rate[] = { { L"Rate", VT_I4, FALSE } };
+static const SapiParamSpec k_param_volume[] = { { L"Volume", VT_I4, FALSE } };
+static const SapiParamSpec k_param_priority[] = { { L"Priority", VT_I4, FALSE } };
+static const SapiParamSpec k_param_alert[] = { { L"AlertBoundary", VT_I4, FALSE } };
+static const SapiParamSpec k_param_timeout[] = { { L"SynchronousSpeakTimeout", VT_I4, FALSE } };
+static const SapiParamSpec k_param_allow_fmt[] = { { L"Allow", VT_BOOL, FALSE } };
+static const SapiParamSpec k_param_speak[] = {
+    { L"Text", VT_BSTR, FALSE },
+    { L"Flags", VT_I4, TRUE }
+};
+static const SapiParamSpec k_param_speak_stream[] = {
+    { L"Stream", VT_DISPATCH, FALSE },
+    { L"Flags", VT_I4, TRUE }
+};
+static const SapiParamSpec k_param_skip[] = {
+    { L"Type", VT_BSTR, FALSE },
+    { L"NumItems", VT_I4, FALSE }
+};
+static const SapiParamSpec k_param_wait[] = { { L"msTimeout", VT_I4, FALSE } };
+static const SapiParamSpec k_param_attrs_opt[] = {
+    { L"RequiredAttributes", VT_BSTR, TRUE },
+    { L"OptionalAttributes", VT_BSTR, TRUE }
+};
+static const SapiParamSpec k_param_locale[] = { { L"Locale", VT_I4, TRUE } };
+static const SapiParamSpec k_param_attr_name[] = { { L"AttributeName", VT_BSTR, FALSE } };
+static const SapiParamSpec k_param_attrs_req[] = { { L"Attributes", VT_BSTR, FALSE } };
+static const SapiParamSpec k_param_index[] = { { L"Index", VT_I4, FALSE } };
+
+static const SapiFuncSpec k_speech_voice_funcs[] = {
+    { L"Status", DISPID_SVStatus, INVOKE_PROPERTYGET, VT_DISPATCH, 0, 0, NULL },
+    { L"Voice", DISPID_SVVoice, INVOKE_PROPERTYGET, VT_DISPATCH, 0, 0, NULL },
+    { L"Voice", DISPID_SVVoice, INVOKE_PROPERTYPUTREF, VT_VOID, 1, 0, k_param_voice },
+    { L"AudioOutput", DISPID_SVAudioOutput, INVOKE_PROPERTYGET, VT_DISPATCH, 0, 0, NULL },
+    { L"AudioOutput", DISPID_SVAudioOutput, INVOKE_PROPERTYPUTREF, VT_VOID, 1, 0, k_param_audio_output },
+    { L"AudioOutputStream", DISPID_SVAudioOutputStream, INVOKE_PROPERTYGET, VT_DISPATCH, 0, 0, NULL },
+    { L"AudioOutputStream", DISPID_SVAudioOutputStream, INVOKE_PROPERTYPUTREF, VT_VOID, 1, 0, k_param_audio_stream },
+    { L"Rate", DISPID_SVRate, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"Rate", DISPID_SVRate, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_rate },
+    { L"Volume", DISPID_SVVolume, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"Volume", DISPID_SVVolume, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_volume },
+    { L"Priority", DISPID_SVPriority, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"Priority", DISPID_SVPriority, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_priority },
+    { L"AlertBoundary", DISPID_SVAlertBoundary, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"AlertBoundary", DISPID_SVAlertBoundary, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_alert },
+    { L"SynchronousSpeakTimeout", DISPID_SVSyncronousSpeakTimeout, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"SynchronousSpeakTimeout", DISPID_SVSyncronousSpeakTimeout, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_timeout },
+    { L"AllowAudioOutputFormatChangesOnNextSet", DISPID_SVAllowAudioOuputFormatChangesOnNextSet, INVOKE_PROPERTYGET, VT_BOOL, 0, 0, NULL },
+    { L"AllowAudioOutputFormatChangesOnNextSet", DISPID_SVAllowAudioOuputFormatChangesOnNextSet, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_allow_fmt },
+    { L"Speak", DISPID_SVSpeak, INVOKE_METHOD, VT_I4, 2, 1, k_param_speak },
+    { L"SpeakStream", DISPID_SVSpeakStream, INVOKE_METHOD, VT_I4, 2, 1, k_param_speak_stream },
+    { L"Pause", DISPID_SVPause, INVOKE_METHOD, VT_VOID, 0, 0, NULL },
+    { L"Resume", DISPID_SVResume, INVOKE_METHOD, VT_VOID, 0, 0, NULL },
+    { L"Skip", DISPID_SVSkip, INVOKE_METHOD, VT_I4, 2, 0, k_param_skip },
+    { L"WaitUntilDone", DISPID_SVWaitUntilDone, INVOKE_METHOD, VT_BOOL, 1, 0, k_param_wait },
+    { L"SpeakCompleteEvent", DISPID_SVSpeakCompleteEvent, INVOKE_METHOD, VT_I4, 0, 0, NULL },
+    { L"GetVoices", DISPID_SVGetVoices, INVOKE_METHOD, VT_DISPATCH, 2, 2, k_param_attrs_opt },
+    { L"GetAudioOutputs", DISPID_SVGetAudioOutputs, INVOKE_METHOD, VT_DISPATCH, 2, 2, k_param_attrs_opt }
+};
+
+static const SapiFuncSpec k_speech_status_funcs[] = {
+    { L"CurrentStreamNumber", DISPID_SVSCurrentStreamNumber, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"LastStreamNumberQueued", DISPID_SVSLastStreamNumberQueued, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"LastHResult", DISPID_SVSLastResult, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"RunningState", DISPID_SVSRunningState, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"InputWordPosition", DISPID_SVSInputWordPosition, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"InputWordLength", DISPID_SVSInputWordLength, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"InputSentencePosition", DISPID_SVSInputSentencePosition, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"InputSentenceLength", DISPID_SVSInputSentenceLength, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"LastBookmark", DISPID_SVSLastBookmark, INVOKE_PROPERTYGET, VT_BSTR, 0, 0, NULL },
+    { L"LastBookmarkId", DISPID_SVSLastBookmarkId, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"PhonemeId", DISPID_SVSPhonemeId, INVOKE_PROPERTYGET, VT_I2, 0, 0, NULL },
+    { L"VisemeId", DISPID_SVSVisemeId, INVOKE_PROPERTYGET, VT_I2, 0, 0, NULL }
+};
+
+static const SapiFuncSpec k_speech_token_funcs[] = {
+    { L"Id", DISPID_SOTId, INVOKE_PROPERTYGET, VT_BSTR, 0, 0, NULL },
+    { L"GetDescription", DISPID_SOTGetDescription, INVOKE_METHOD, VT_BSTR, 1, 1, k_param_locale },
+    { L"GetAttribute", DISPID_SOTGetAttribute, INVOKE_METHOD, VT_BSTR, 1, 0, k_param_attr_name },
+    { L"MatchesAttributes", DISPID_SOTMatchesAttributes, INVOKE_METHOD, VT_BOOL, 1, 0, k_param_attrs_req }
+};
+
+static const SapiFuncSpec k_speech_tokens_funcs[] = {
+    { L"Count", DISPID_SOTsCount, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"Item", DISPID_SOTsItem, INVOKE_METHOD, VT_DISPATCH, 1, 0, k_param_index },
+    { L"_NewEnum", DISPID_SOTs_NewEnum, INVOKE_PROPERTYGET, VT_UNKNOWN, 0, 0, NULL }
+};
+
+static const SapiIfaceSpec k_sapi_ifaces[] = {
+    { L"ISpeechVoice", &IID_ISpeechVoice, k_speech_voice_funcs, (UINT)(sizeof(k_speech_voice_funcs) / sizeof(k_speech_voice_funcs[0])) },
+    { L"ISpeechVoiceStatus", &IID_ISpeechVoiceStatus, k_speech_status_funcs, (UINT)(sizeof(k_speech_status_funcs) / sizeof(k_speech_status_funcs[0])) },
+    { L"ISpeechObjectToken", &IID_ISpeechObjectToken, k_speech_token_funcs, (UINT)(sizeof(k_speech_token_funcs) / sizeof(k_speech_token_funcs[0])) },
+    { L"ISpeechObjectTokens", &IID_ISpeechObjectTokens, k_speech_tokens_funcs, (UINT)(sizeof(k_speech_tokens_funcs) / sizeof(k_speech_tokens_funcs[0])) }
+};
+
+#define SAPI_IFACE_COUNT ((UINT)(sizeof(k_sapi_ifaces) / sizeof(k_sapi_ifaces[0])))
+
+typedef struct SapiTypeInfoObj {
+    ITypeInfo iface;
+    UINT index;
+} SapiTypeInfoObj;
+
+static ITypeLibVtbl g_sapi_typelib_vtbl;
+static ITypeLib g_sapi_typelib = { &g_sapi_typelib_vtbl };
+static ITypeInfoVtbl g_sapi_typeinfo_vtbl;
+static SapiTypeInfoObj g_sapi_typeinfos[SAPI_IFACE_COUNT] = {
+    { { &g_sapi_typeinfo_vtbl }, 0 },
+    { { &g_sapi_typeinfo_vtbl }, 1 },
+    { { &g_sapi_typeinfo_vtbl }, 2 },
+    { { &g_sapi_typeinfo_vtbl }, 3 }
+};
+
+static HRESULT STDMETHODCALLTYPE stlib_QueryInterface(ITypeLib *This, REFIID riid, void **ppv) {
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ITypeLib)) {
+        *ppv = This;
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE stlib_AddRef(ITypeLib *This) {
+    (void)This;
+    return 1;
+}
+
+static ULONG STDMETHODCALLTYPE stlib_Release(ITypeLib *This) {
+    (void)This;
+    return 1;
+}
+
+static UINT STDMETHODCALLTYPE stlib_GetTypeInfoCount(ITypeLib *This) {
+    (void)This;
+    return SAPI_IFACE_COUNT;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_GetTypeInfo(ITypeLib *This, UINT index, ITypeInfo **ppTInfo) {
+    (void)This;
+    if (!ppTInfo) return E_POINTER;
+    if (index >= SAPI_IFACE_COUNT) {
+        *ppTInfo = NULL;
+        return TYPE_E_ELEMENTNOTFOUND;
+    }
+    *ppTInfo = &g_sapi_typeinfos[index].iface;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_GetTypeInfoType(ITypeLib *This, UINT index, TYPEKIND *pTKind) {
+    (void)This;
+    if (!pTKind) return E_POINTER;
+    if (index >= SAPI_IFACE_COUNT) return TYPE_E_ELEMENTNOTFOUND;
+    *pTKind = TKIND_DISPATCH;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_GetTypeInfoOfGuid(ITypeLib *This, REFGUID guid, ITypeInfo **ppTInfo) {
+    (void)This;
     if (!ppTInfo) return E_POINTER;
     *ppTInfo = NULL;
-    ITypeLib *tlb = NULL;
-    HRESULT hr = LoadRegTypeLib(&k_libid_speechlib, 5, 4, 0, &tlb);
-    if (FAILED(hr) || !tlb) {
-        hr = LoadRegTypeLib(&k_libid_speechlib, 5, 0, 0, &tlb);
-    }
-    if (FAILED(hr) || !tlb) {
-        wchar_t sys_path[MAX_PATH];
-        UINT n = GetSystemDirectoryW(sys_path, MAX_PATH);
-        if (n > 0 && n + 10 < MAX_PATH) {
-            if (sys_path[n - 1] != L'\\') sys_path[n++] = L'\\';
-            memcpy(sys_path + n, L"sapi.dll", sizeof(L"sapi.dll"));
-            hr = LoadTypeLibEx(sys_path, REGKIND_NONE, &tlb);
+    if (!guid) return E_INVALIDARG;
+    for (UINT i = 0; i < SAPI_IFACE_COUNT; i++) {
+        if (IsEqualGUID(guid, k_sapi_ifaces[i].iid)) {
+            *ppTInfo = &g_sapi_typeinfos[i].iface;
+            return S_OK;
         }
     }
-    if (FAILED(hr) || !tlb) return E_NOTIMPL;
-    hr = ITypeLib_GetTypeInfoOfGuid(tlb, riid, ppTInfo);
-    ITypeLib_Release(tlb);
+    return TYPE_E_ELEMENTNOTFOUND;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_GetLibAttr(ITypeLib *This, TLIBATTR **ppTLibAttr) {
+    (void)This;
+    if (!ppTLibAttr) return E_POINTER;
+    TLIBATTR *attr = (TLIBATTR *)calloc(1, sizeof(TLIBATTR));
+    if (!attr) return E_OUTOFMEMORY;
+    attr->guid = k_libid_speechlib;
+    attr->lcid = LOCALE_NEUTRAL;
+    attr->syskind = (sizeof(void *) == 8) ? SYS_WIN64 : SYS_WIN32;
+    attr->wMajorVerNum = 5;
+    attr->wMinorVerNum = 4;
+    attr->wLibFlags = 0;
+    *ppTLibAttr = attr;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_GetTypeComp(ITypeLib *This, ITypeComp **ppTComp) {
+    (void)This;
+    if (ppTComp) *ppTComp = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_GetDocumentation(ITypeLib *This, INT index, BSTR *pBstrName,
+                                                        BSTR *pBstrDocString, DWORD *pdwHelpContext,
+                                                        BSTR *pBstrHelpFile) {
+    (void)This;
+    const wchar_t *name = NULL;
+    if (index == -1) {
+        name = L"SpeechLib";
+    } else if (index >= 0 && (UINT)index < SAPI_IFACE_COUNT) {
+        name = k_sapi_ifaces[index].name;
+    } else {
+        return TYPE_E_ELEMENTNOTFOUND;
+    }
+    if (pBstrName) *pBstrName = SysAllocString(name);
+    if (pBstrDocString) *pBstrDocString = NULL;
+    if (pdwHelpContext) *pdwHelpContext = 0;
+    if (pBstrHelpFile) *pBstrHelpFile = NULL;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_IsName(ITypeLib *This, LPOLESTR szNameBuf, ULONG lHashVal, BOOL *pfName) {
+    (void)This; (void)lHashVal;
+    if (!szNameBuf || !pfName) return E_POINTER;
+    *pfName = FALSE;
+    for (UINT i = 0; i < SAPI_IFACE_COUNT; i++) {
+        if (_wcsicmp(szNameBuf, k_sapi_ifaces[i].name) == 0) {
+            *pfName = TRUE;
+            return S_OK;
+        }
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stlib_FindName(ITypeLib *This, LPOLESTR szNameBuf, ULONG lHashVal,
+                                                ITypeInfo **ppTInfo, MEMBERID *rgMemId, USHORT *pcFound) {
+    (void)This; (void)szNameBuf; (void)lHashVal; (void)ppTInfo; (void)rgMemId;
+    if (pcFound) *pcFound = 0;
+    return S_OK;
+}
+
+static void STDMETHODCALLTYPE stlib_ReleaseTLibAttr(ITypeLib *This, TLIBATTR *pTLibAttr) {
+    (void)This;
+    free(pTLibAttr);
+}
+
+static ITypeLibVtbl g_sapi_typelib_vtbl = {
+    stlib_QueryInterface,
+    stlib_AddRef,
+    stlib_Release,
+    stlib_GetTypeInfoCount,
+    stlib_GetTypeInfo,
+    stlib_GetTypeInfoType,
+    stlib_GetTypeInfoOfGuid,
+    stlib_GetLibAttr,
+    stlib_GetTypeComp,
+    stlib_GetDocumentation,
+    stlib_IsName,
+    stlib_FindName,
+    stlib_ReleaseTLibAttr
+};
+
+static const SapiIfaceSpec *stinfo_spec(ITypeInfo *This) {
+    SapiTypeInfoObj *obj = (SapiTypeInfoObj *)This;
+    return &k_sapi_ifaces[obj->index];
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_QueryInterface(ITypeInfo *This, REFIID riid, void **ppv) {
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ITypeInfo)) {
+        *ppv = This;
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE stinfo_AddRef(ITypeInfo *This) {
+    (void)This;
+    return 1;
+}
+
+static ULONG STDMETHODCALLTYPE stinfo_Release(ITypeInfo *This) {
+    (void)This;
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetTypeAttr(ITypeInfo *This, TYPEATTR **ppTypeAttr) {
+    if (!ppTypeAttr) return E_POINTER;
+    const SapiIfaceSpec *spec = stinfo_spec(This);
+    TYPEATTR *attr = (TYPEATTR *)calloc(1, sizeof(TYPEATTR));
+    if (!attr) return E_OUTOFMEMORY;
+    attr->guid = *spec->iid;
+    attr->lcid = LOCALE_NEUTRAL;
+    attr->memidConstructor = MEMBERID_NIL;
+    attr->memidDestructor = MEMBERID_NIL;
+    attr->cbSizeInstance = (ULONG)sizeof(void *);
+    attr->typekind = TKIND_DISPATCH;
+    attr->cFuncs = (WORD)spec->func_count;
+    attr->cVars = 0;
+    attr->cImplTypes = 0;
+    attr->cbSizeVft = (WORD)(7 * sizeof(void *));
+    attr->cbAlignment = (WORD)sizeof(void *);
+    attr->wTypeFlags = TYPEFLAG_FDISPATCHABLE;
+    attr->wMajorVerNum = 5;
+    attr->wMinorVerNum = 4;
+    attr->idldescType.wIDLFlags = IDLFLAG_NONE;
+    *ppTypeAttr = attr;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetTypeComp(ITypeInfo *This, ITypeComp **ppTComp) {
+    (void)This;
+    if (ppTComp) *ppTComp = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetFuncDesc(ITypeInfo *This, UINT index, FUNCDESC **ppFuncDesc) {
+    if (!ppFuncDesc) return E_POINTER;
+    *ppFuncDesc = NULL;
+    const SapiIfaceSpec *spec = stinfo_spec(This);
+    if (index >= spec->func_count) return TYPE_E_ELEMENTNOTFOUND;
+    const SapiFuncSpec *fn = &spec->funcs[index];
+    FUNCDESC *fd = (FUNCDESC *)calloc(1, sizeof(FUNCDESC));
+    if (!fd) return E_OUTOFMEMORY;
+    if (fn->param_count > 0) {
+        fd->lprgelemdescParam = (ELEMDESC *)calloc(fn->param_count, sizeof(ELEMDESC));
+        if (!fd->lprgelemdescParam) {
+            free(fd);
+            return E_OUTOFMEMORY;
+        }
+        for (UINT i = 0; i < fn->param_count; i++) {
+            fd->lprgelemdescParam[i].tdesc.vt = fn->params[i].vt;
+            fd->lprgelemdescParam[i].paramdesc.wParamFlags =
+                (USHORT)(PARAMFLAG_FIN | (fn->params[i].optional ? PARAMFLAG_FOPT : 0));
+        }
+    }
+    fd->memid = fn->dispid;
+    fd->funckind = FUNC_DISPATCH;
+    fd->invkind = fn->invkind;
+    fd->callconv = CC_STDCALL;
+    fd->cParams = (SHORT)fn->param_count;
+    fd->cParamsOpt = (SHORT)fn->opt_count;
+    fd->elemdescFunc.tdesc.vt = fn->ret_vt;
+    fd->elemdescFunc.paramdesc.wParamFlags = PARAMFLAG_NONE;
+    fd->wFuncFlags = (fn->dispid == DISPID_SOTs_NewEnum) ? FUNCFLAG_FRESTRICTED : 0;
+    *ppFuncDesc = fd;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetVarDesc(ITypeInfo *This, UINT index, VARDESC **ppVarDesc) {
+    (void)This; (void)index;
+    if (ppVarDesc) *ppVarDesc = NULL;
+    return TYPE_E_ELEMENTNOTFOUND;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetNames(ITypeInfo *This, MEMBERID memid, BSTR *rgBstrNames,
+                                                 UINT cMaxNames, UINT *pcNames) {
+    if (!rgBstrNames || !pcNames) return E_POINTER;
+    *pcNames = 0;
+    const SapiIfaceSpec *spec = stinfo_spec(This);
+    const SapiFuncSpec *found = NULL;
+    for (UINT i = 0; i < spec->func_count; i++) {
+        if (spec->funcs[i].dispid == memid) {
+            found = &spec->funcs[i];
+            if (found->invkind == INVOKE_METHOD) break;
+        }
+    }
+    if (!found) return TYPE_E_ELEMENTNOTFOUND;
+    UINT count = 0;
+    if (cMaxNames > 0) {
+        rgBstrNames[count++] = SysAllocString(found->name);
+    }
+    if (found->invkind == INVOKE_METHOD) {
+        for (UINT i = 0; i < found->param_count && count < cMaxNames; i++) {
+            rgBstrNames[count++] = SysAllocString(found->params[i].name);
+        }
+    }
+    *pcNames = count;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetRefTypeOfImplType(ITypeInfo *This, UINT index, HREFTYPE *pRefType) {
+    (void)This; (void)index;
+    if (pRefType) *pRefType = 0;
+    return TYPE_E_ELEMENTNOTFOUND;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetImplTypeFlags(ITypeInfo *This, UINT index, INT *pImplTypeFlags) {
+    (void)This; (void)index;
+    if (pImplTypeFlags) *pImplTypeFlags = 0;
+    return TYPE_E_ELEMENTNOTFOUND;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetIDsOfNames(ITypeInfo *This, LPOLESTR *rgszNames, UINT cNames,
+                                                      MEMBERID *pMemId) {
+    if (!rgszNames || !pMemId) return E_POINTER;
+    const SapiIfaceSpec *spec = stinfo_spec(This);
+    HRESULT hr = S_OK;
+    for (UINT i = 0; i < cNames; i++) {
+        pMemId[i] = DISPID_UNKNOWN;
+        if (!rgszNames[i]) {
+            hr = DISP_E_UNKNOWNNAME;
+            continue;
+        }
+        BOOL matched = FALSE;
+        for (UINT j = 0; j < spec->func_count; j++) {
+            if (_wcsicmp(rgszNames[i], spec->funcs[j].name) == 0) {
+                pMemId[i] = spec->funcs[j].dispid;
+                matched = TRUE;
+                break;
+            }
+        }
+        if (!matched) hr = DISP_E_UNKNOWNNAME;
+    }
     return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_Invoke(ITypeInfo *This, PVOID pvInstance, MEMBERID memid, WORD wFlags,
+                                               DISPPARAMS *pDispParams, VARIANT *pVarResult,
+                                               EXCEPINFO *pExcepInfo, UINT *puArgErr) {
+    (void)This;
+    if (!pvInstance) return E_POINTER;
+    IDispatch *disp = (IDispatch *)pvInstance;
+    return IDispatch_Invoke(disp, memid, &IID_NULL, LOCALE_USER_DEFAULT, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetDocumentation(ITypeInfo *This, MEMBERID memid, BSTR *pBstrName,
+                                                         BSTR *pBstrDocString, DWORD *pdwHelpContext,
+                                                         BSTR *pBstrHelpFile) {
+    const SapiIfaceSpec *spec = stinfo_spec(This);
+    const wchar_t *name = NULL;
+    if (memid == MEMBERID_NIL) {
+        name = spec->name;
+    } else {
+        for (UINT i = 0; i < spec->func_count; i++) {
+            if (spec->funcs[i].dispid == memid) {
+                name = spec->funcs[i].name;
+                break;
+            }
+        }
+    }
+    if (!name) return TYPE_E_ELEMENTNOTFOUND;
+    if (pBstrName) *pBstrName = SysAllocString(name);
+    if (pBstrDocString) *pBstrDocString = NULL;
+    if (pdwHelpContext) *pdwHelpContext = 0;
+    if (pBstrHelpFile) *pBstrHelpFile = NULL;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetDllEntry(ITypeInfo *This, MEMBERID memid, INVOKEKIND invKind,
+                                                    BSTR *pBstrDllName, BSTR *pBstrName, WORD *pwOrdinal) {
+    (void)This; (void)memid; (void)invKind;
+    if (pBstrDllName) *pBstrDllName = NULL;
+    if (pBstrName) *pBstrName = NULL;
+    if (pwOrdinal) *pwOrdinal = 0;
+    return TYPE_E_BADMODULEKIND;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetRefTypeInfo(ITypeInfo *This, HREFTYPE hRefType, ITypeInfo **ppTInfo) {
+    (void)This; (void)hRefType;
+    if (ppTInfo) *ppTInfo = NULL;
+    return TYPE_E_ELEMENTNOTFOUND;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_AddressOfMember(ITypeInfo *This, MEMBERID memid, INVOKEKIND invKind,
+                                                        PVOID *ppv) {
+    (void)This; (void)memid; (void)invKind;
+    if (ppv) *ppv = NULL;
+    return TYPE_E_BADMODULEKIND;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_CreateInstance(ITypeInfo *This, IUnknown *pUnkOuter, REFIID riid, PVOID *ppvObj) {
+    (void)This; (void)pUnkOuter; (void)riid;
+    if (ppvObj) *ppvObj = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetMops(ITypeInfo *This, MEMBERID memid, BSTR *pBstrMops) {
+    (void)This; (void)memid;
+    if (pBstrMops) *pBstrMops = NULL;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE stinfo_GetContainingTypeLib(ITypeInfo *This, ITypeLib **ppTLib, UINT *pIndex) {
+    SapiTypeInfoObj *obj = (SapiTypeInfoObj *)This;
+    if (ppTLib) *ppTLib = &g_sapi_typelib;
+    if (pIndex) *pIndex = obj->index;
+    return S_OK;
+}
+
+static void STDMETHODCALLTYPE stinfo_ReleaseTypeAttr(ITypeInfo *This, TYPEATTR *pTypeAttr) {
+    (void)This;
+    free(pTypeAttr);
+}
+
+static void STDMETHODCALLTYPE stinfo_ReleaseFuncDesc(ITypeInfo *This, FUNCDESC *pFuncDesc) {
+    (void)This;
+    if (!pFuncDesc) return;
+    free(pFuncDesc->lprgelemdescParam);
+    free(pFuncDesc);
+}
+
+static void STDMETHODCALLTYPE stinfo_ReleaseVarDesc(ITypeInfo *This, VARDESC *pVarDesc) {
+    (void)This;
+    free(pVarDesc);
+}
+
+static ITypeInfoVtbl g_sapi_typeinfo_vtbl = {
+    stinfo_QueryInterface,
+    stinfo_AddRef,
+    stinfo_Release,
+    stinfo_GetTypeAttr,
+    stinfo_GetTypeComp,
+    stinfo_GetFuncDesc,
+    stinfo_GetVarDesc,
+    stinfo_GetNames,
+    stinfo_GetRefTypeOfImplType,
+    stinfo_GetImplTypeFlags,
+    stinfo_GetIDsOfNames,
+    stinfo_Invoke,
+    stinfo_GetDocumentation,
+    stinfo_GetDllEntry,
+    stinfo_GetRefTypeInfo,
+    stinfo_AddressOfMember,
+    stinfo_CreateInstance,
+    stinfo_GetMops,
+    stinfo_GetContainingTypeLib,
+    stinfo_ReleaseTypeAttr,
+    stinfo_ReleaseFuncDesc,
+    stinfo_ReleaseVarDesc
+};
+
+static HRESULT get_sapi_typeinfo(REFIID riid, ITypeInfo **ppTInfo) {
+    return stlib_GetTypeInfoOfGuid(&g_sapi_typelib, riid, ppTInfo);
 }
 
 static HRESULT get_sapi_typeinfo_count(REFIID riid, UINT *pctinfo) {

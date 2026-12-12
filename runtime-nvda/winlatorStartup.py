@@ -195,11 +195,100 @@ def open_observed_process(pid):
     return dict(handle=handle, created=created, pid=pid)
 
 
+class IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_ulonglong) for name in (
+        'ReadOperationCount', 'WriteOperationCount', 'OtherOperationCount',
+        'ReadTransferCount', 'WriteTransferCount', 'OtherTransferCount'
+    )]
+
+
+if hasattr(KERNEL32, 'GetProcessIoCounters'):
+    KERNEL32.GetProcessIoCounters.argtypes = [wintypes.HANDLE, ctypes.POINTER(IoCounters)]
+
+
 def observed_process_end(handle):
     times = [wintypes.FILETIME() for unused in range(4)]
     if not KERNEL32.GetProcessTimes(handle, *(ctypes.byref(value) for value in times)):
         return None
     return (times[1].dwHighDateTime << 32) | times[1].dwLowDateTime
+
+
+def observed_process_activity(handle):
+    cpu = None
+    get_times = getattr(KERNEL32, 'GetProcessTimes', None)
+    if get_times is not None:
+        times = [wintypes.FILETIME() for unused in range(4)]
+        try:
+            if get_times(handle, *(ctypes.byref(value) for value in times)):
+                kernel = (times[2].dwHighDateTime << 32) | times[2].dwLowDateTime
+                user = (times[3].dwHighDateTime << 32) | times[3].dwLowDateTime
+                cpu = kernel + user
+        except Exception:
+            cpu = None
+    io_ops = None
+    io_bytes = None
+    get_io = getattr(KERNEL32, 'GetProcessIoCounters', None)
+    if get_io is not None:
+        counters = IoCounters()
+        try:
+            if get_io(handle, ctypes.byref(counters)):
+                io_ops = int(counters.ReadOperationCount + counters.WriteOperationCount)
+                io_bytes = int(counters.ReadTransferCount + counters.WriteTransferCount)
+        except Exception:
+            io_ops = None
+            io_bytes = None
+    if cpu is None and io_ops is None:
+        return None
+    return (cpu or 0, io_ops or 0, io_bytes or 0)
+
+
+def window_is_responsive(hwnd, timeout=150):
+    if not hwnd:
+        return True
+    send_timeout = getattr(USER32, 'SendMessageTimeoutW', None)
+    if send_timeout is None:
+        return True
+    result = ctypes.c_size_t()
+    try:
+        return bool(send_timeout(hwnd, 0, 0, 0, 2, timeout, ctypes.byref(result)))
+    except Exception:
+        return True
+
+
+def _progress_milestone(age, seen_window, window_age):
+    if not seen_window:
+        if age >= 60:
+            return 50
+        if age >= 35:
+            return 35
+        if age >= 15:
+            return 20
+        if age >= 5:
+            return 8
+        return 0
+    if window_age >= 60:
+        return 90
+    if window_age >= 30:
+        return 80
+    if window_age >= 12:
+        return 65
+    if window_age >= 5:
+        return 50
+    return 0
+
+
+def _busy_progress_milestone(age):
+    if age >= 120:
+        return 90
+    if age >= 75:
+        return 75
+    if age >= 40:
+        return 50
+    if age >= 18:
+        return 20
+    if age >= 8:
+        return 8
+    return 0
 
 
 def process_snapshot():
@@ -1415,6 +1504,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._wfmPending = None
         self._launchSeen = deque(maxlen=128)
         self._launchWatch = {}
+        self._busyWatch = None
         self._externalKeys = deque(maxlen=128)
         self._bridgeSpeech = 0
         self._lastNaturalSpeech = 0
@@ -2594,8 +2684,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if getattr(self, '_diagnosticEnabled', True):
                 self._trace('process.observation.unavailable', json.dumps(dict(pid=pid, name=name, winerror=int(KERNEL32.GetLastError()))))
             return
-        self._launchWatch[key] = dict(pid=pid, name=name, root=root, started=time.monotonic(),
-                                     processes={pid:process}, signature=None, warned=False, seenWindow=False)
+        now = time.monotonic()
+        self._launchWatch[key] = dict(pid=pid, name=name, root=root, started=now,
+                                     processes={pid:process}, signature=None, warned=False, seenWindow=False,
+                                     windowSeenAt=None, lastActivity=None, lastActiveAt=now,
+                                     lastPercent=0, lastAnnouncedAt=0.0, stallWarned=False)
         if getattr(self, '_diagnosticEnabled', True):
             self._trace('process.observation.started', json.dumps(dict(pid=pid, name=name, creationTime=process['created'])))
 
@@ -2644,27 +2737,156 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 exit_code = code.value if got_code else None
                 if state == 'running': live.add(pid)
                 states.append(dict(pid=pid, state=state, exitCode=exit_code))
+            watch.setdefault('windowSeenAt', None)
+            watch.setdefault('lastActivity', None)
+            watch.setdefault('lastActiveAt', watch['started'])
+            watch.setdefault('lastPercent', 0)
+            watch.setdefault('lastAnnouncedAt', 0.0)
+            watch.setdefault('stallWarned', False)
+            activity_samples = [observed_process_activity(processes[pid]['handle']) for pid in live]
+            activity_samples = [sample for sample in activity_samples if sample is not None]
+            if activity_samples:
+                total_activity = (
+                    sum(s[0] for s in activity_samples),
+                    sum(s[1] for s in activity_samples),
+                    sum(s[2] for s in activity_samples),
+                )
+                if watch['lastActivity'] is None:
+                    watch['lastActivity'] = total_activity
+                    watch['lastActiveAt'] = now
+                elif total_activity > watch['lastActivity']:
+                    watch['lastActivity'] = total_activity
+                    watch['lastActiveAt'] = now
+                    watch['stallWarned'] = False
             windows = process_windows(live)
-            visible = any(row['visible'] for row in windows)
+            visible_windows = [row for row in windows if row['visible']]
+            visible = bool(visible_windows)
+            if visible and watch['windowSeenAt'] is None:
+                watch['windowSeenAt'] = now
             watch['seenWindow'] = watch['seenWindow'] or visible
+            responsive = bool(visible_windows) and any(window_is_responsive(row['hwnd']) for row in visible_windows)
+            foreground = int(USER32.GetForegroundWindow() or 0)
             frame = dict(rootPid=watch['pid'], name=watch['name'], processes=states, windows=windows,
-                         foreground=int(USER32.GetForegroundWindow() or 0))
+                         foreground=foreground)
             signature = json.dumps(frame, ensure_ascii=False, sort_keys=True)
             if signature != watch['signature']:
                 watch['signature'] = signature
                 self._trace('process.observation', signature)
-            age = now-watch['started']
-            if age >= 5 and not watch['warned'] and not watch['seenWindow']:
+            age = now - watch['started']
+            on_relevant_window = (
+                foreground == watch['root']
+                or any(int(row['hwnd']) == foreground for row in visible_windows)
+            )
+            if age >= 5 and not watch['warned'] and not watch['seenWindow'] and not live:
                 watch['warned'] = True
                 if getattr(self, '_diagnosticEnabled', True):
-                    self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=sorted(live), elapsedMs=round(age*1000))))
-                if USER32.GetForegroundWindow() == watch['root']:
-                    if live:
-                        self._control_message(watch['name'] + ' đang chạy và đang tải, chưa hiện cửa sổ. Vui lòng chờ thêm.')
-                    else:
-                        self._control_message('Đã gửi yêu cầu mở ' + watch['name'] + ', nhưng chương trình đã thoát trước khi hiện cửa sổ. Chi tiết đã ghi trong nhật ký.')
-            if age >= 120 or (age >= 5 and all(row['state'] == 'exited' for row in states)):
-                self._finish_launch_watch(key, 'time-budget' if age >= 120 else 'observed-processes-exited')
+                    self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=[], elapsedMs=round(age*1000))))
+                if foreground == watch['root']:
+                    self._control_message('Đã gửi yêu cầu mở ' + watch['name'] + ', nhưng chương trình đã thoát trước khi hiện cửa sổ. Chi tiết đã ghi trong nhật ký.')
+            elif live and not (watch['seenWindow'] and responsive) and on_relevant_window:
+                idle_for = (now - watch['lastActiveAt']) if watch['lastActivity'] is not None else 0.0
+                if watch['lastActivity'] is not None and idle_for >= 20 and age >= 20 and not watch['stallWarned']:
+                    watch['stallWarned'] = True
+                    watch['lastAnnouncedAt'] = now
+                    if getattr(self, '_diagnosticEnabled', True):
+                        self._trace('process.stalled', json.dumps(dict(pid=watch['pid'], idleSec=round(idle_for, 1), percent=watch['lastPercent'])))
+                    self._control_message(watch['name'] + ' không thấy tiến triển trong 20 giây, có thể đang bị treo.')
+                elif not watch['stallWarned']:
+                    window_age = (now - watch['windowSeenAt']) if watch['windowSeenAt'] is not None else 0.0
+                    target = _progress_milestone(age, watch['seenWindow'], window_age)
+                    if age >= 5 and not watch['warned'] and not watch['seenWindow']:
+                        watch['warned'] = True
+                        pct = max(8, target)
+                        watch['lastPercent'] = pct
+                        watch['lastAnnouncedAt'] = now
+                        if getattr(self, '_diagnosticEnabled', True):
+                            self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=sorted(live), elapsedMs=round(age*1000), percent=pct)))
+                        self._control_message(watch['name'] + ' đang chạy, đang xử lý ' + str(pct) + '%, chưa hiện cửa sổ. Vui lòng chờ thêm.')
+                    elif target > watch['lastPercent'] and (now - watch['lastAnnouncedAt']) >= 12:
+                        watch['lastPercent'] = target
+                        watch['lastAnnouncedAt'] = now
+                        if getattr(self, '_diagnosticEnabled', True):
+                            self._trace('process.progress', json.dumps(dict(pid=watch['pid'], percent=target, seenWindow=watch['seenWindow'], elapsedMs=round(age*1000))))
+                        self._control_message(watch['name'] + ' vẫn đang hoạt động, đang xử lý ' + str(target) + '%.')
+            if age >= 300 or (age >= 5 and all(row['state'] == 'exited' for row in states)):
+                self._finish_launch_watch(key, 'time-budget' if age >= 300 else 'observed-processes-exited')
+
+    def _clear_busy_watch(self):
+        watch = getattr(self, '_busyWatch', None)
+        if watch is not None:
+            handle = watch.get('handle')
+            if handle:
+                KERNEL32.CloseHandle(handle)
+            self._busyWatch = None
+
+    def _observe_foreground_busy(self):
+        hwnd = int(USER32.GetForegroundWindow() or 0)
+        if not hwnd:
+            self._clear_busy_watch()
+            return
+        get_pid = getattr(USER32, 'GetWindowThreadProcessId', None)
+        if get_pid is None:
+            return
+        pid_val = wintypes.DWORD()
+        get_pid(hwnd, ctypes.byref(pid_val))
+        pid = int(pid_val.value)
+        if not pid or pid == os.getpid():
+            self._clear_busy_watch()
+            return
+        for watch in self._launchWatch.values():
+            if pid in watch.get('processes', {}):
+                self._clear_busy_watch()
+                return
+        cls = window_class(hwnd)
+        if cls in ('WL-LauncherWnd', 'WFM-MainWnd', 'Progman', 'Shell_TrayWnd'):
+            self._clear_busy_watch()
+            return
+        if window_is_responsive(hwnd):
+            self._clear_busy_watch()
+            return
+        now = time.monotonic()
+        busy = getattr(self, '_busyWatch', None)
+        if busy is None or busy.get('hwnd') != hwnd or busy.get('pid') != pid:
+            self._clear_busy_watch()
+            title_buf = ctypes.create_unicode_buffer(256)
+            get_text = getattr(USER32, 'GetWindowTextW', None)
+            if get_text is not None:
+                get_text(hwnd, title_buf, len(title_buf))
+            name = title_buf.value.strip() or ('Ứng dụng ' + str(pid))
+            proc = open_observed_process(pid)
+            handle = proc['handle'] if proc else None
+            activity = observed_process_activity(handle) if handle else None
+            self._busyWatch = dict(hwnd=hwnd, pid=pid, name=name, handle=handle, started=now,
+                                   lastActivity=activity, lastActiveAt=now, lastPercent=0,
+                                   lastAnnouncedAt=0.0, stallWarned=False)
+            return
+        if busy.get('handle'):
+            activity = observed_process_activity(busy['handle'])
+            if activity is not None:
+                if busy['lastActivity'] is None:
+                    busy['lastActivity'] = activity
+                    busy['lastActiveAt'] = now
+                elif activity > busy['lastActivity']:
+                    busy['lastActivity'] = activity
+                    busy['lastActiveAt'] = now
+                    busy['stallWarned'] = False
+        age = now - busy['started']
+        idle_for = (now - busy['lastActiveAt']) if busy['lastActivity'] is not None else 0.0
+        if busy['lastActivity'] is not None and idle_for >= 20 and age >= 20 and not busy['stallWarned']:
+            busy['stallWarned'] = True
+            busy['lastAnnouncedAt'] = now
+            if getattr(self, '_diagnosticEnabled', True):
+                self._trace('process.busy.stalled', json.dumps(dict(pid=pid, hwnd=hwnd, idleSec=round(idle_for, 1), percent=busy['lastPercent'])))
+            self._control_message(busy['name'] + ' không thấy tiến triển trong 20 giây, có thể đang bị treo.')
+            return
+        if not busy['stallWarned']:
+            target = _busy_progress_milestone(age)
+            if target > busy['lastPercent'] and (now - busy['lastAnnouncedAt']) >= 12:
+                busy['lastPercent'] = target
+                busy['lastAnnouncedAt'] = now
+                if getattr(self, '_diagnosticEnabled', True):
+                    self._trace('process.busy.progress', json.dumps(dict(pid=pid, hwnd=hwnd, percent=target, elapsedMs=round(age*1000))))
+                self._control_message(busy['name'] + ' vẫn đang hoạt động, đang xử lý ' + str(target) + '%.')
 
     def _close_window(self, request):
         hwnd = USER32.GetForegroundWindow()
@@ -3359,6 +3581,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             root = USER32.FindWindowW('WFM-MainWnd', None)
             self._collect_launches(root)
             self._observe_launches()
+            self._observe_foreground_busy()
             if foreground_is_orphaned(USER32.GetForegroundWindow()):
                 restore = getattr(self, '_restore_launcher_if_orphaned', None)
                 if restore:
@@ -3397,6 +3620,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._nativeHookReceiver.close()
         for key in list(self._launchWatch):
             self._finish_launch_watch(key, 'nvda-stopped')
+        self._clear_busy_watch()
         self._keyStop.set()
         self._diagnosticStop.set()
         self._diagnosticThread.join(timeout=1)

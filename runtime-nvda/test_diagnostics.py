@@ -23,11 +23,11 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch'}
+names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
-helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text', 'shell_action'}]
-exec(compile(ast.fix_missing_locations(ast.Module(body=helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
+helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text', 'shell_action', 'observed_process_activity', 'window_is_responsive', '_progress_milestone', '_busy_progress_milestone'}]
+exec(compile(ast.fix_missing_locations(ast.Module(body=[node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'IoCounters']+helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
 
 class DiagnosticTests(unittest.TestCase):
@@ -49,7 +49,7 @@ class DiagnosticTests(unittest.TestCase):
         obj._bridgeSpeech=0;obj._lastNaturalSpeech=0;obj._naturalSpeechFocus=None;obj._externalKeys=deque(maxlen=128)
         obj._naturalSpeechOwner=None;obj._observedExternalKeys=deque(maxlen=128)
         obj._lastSpeech=0
-        obj._lastDialog=None;obj._feedbackSerial=0;obj._unchangedCount=0;obj._unchangedFocus=None;obj._launchWatch={}
+        obj._lastDialog=None;obj._feedbackSerial=0;obj._unchangedCount=0;obj._unchangedFocus=None;obj._launchWatch={};obj._busyWatch=None
         obj._protected_focus = lambda: False
         obj.saved = []
         obj._write = lambda name, data: obj.saved.append((name, data))
@@ -466,6 +466,80 @@ class DiagnosticTests(unittest.TestCase):
                                        processes={12:dict(handle=12,pid=12,created=100)},signature=None,warned=False,seenWindow=False)
         obj._observe_launches()
         self.assertEqual(len(spoken),1);self.assertIn('đã thoát',spoken[0]);self.assertNotIn('exited',obj._launchWatch)
+
+    def test_active_game_loading_announces_progress_milestones(self):
+        obj=self.subject();spoken=[];obj._control_message=spoken.append
+        old_act=namespace['observed_process_activity']
+        self.addCleanup(lambda:namespace.__setitem__('observed_process_activity',old_act))
+        activity=[100]
+        namespace['observed_process_activity']=lambda handle:(activity[0],0,0)
+        namespace['KERNEL32']=types.SimpleNamespace(WaitForSingleObject=lambda *args:258,CloseHandle=lambda h:None)
+        namespace['USER32']=types.SimpleNamespace(GetForegroundWindow=lambda:77)
+        namespace['process_snapshot']=lambda:[];namespace['process_windows']=lambda pids:[]
+        now=time.monotonic()
+        obj._launchWatch['prog']=dict(pid=21,name='Game.exe',root=77,started=now-6,
+                                      processes={21:dict(handle=21,pid=21,created=100)},signature=None,warned=False,seenWindow=False)
+        obj._observe_launches()
+        self.assertEqual(len(spoken),1);self.assertIn('8%',spoken[0])
+        activity[0]=500
+        obj._launchWatch['prog']['started']=now-20
+        obj._launchWatch['prog']['lastAnnouncedAt']=now-15
+        obj._observe_launches()
+        self.assertEqual(len(spoken),2);self.assertIn('20%',spoken[1])
+        activity[0]=1200
+        obj._launchWatch['prog']['started']=now-65
+        obj._launchWatch['prog']['lastAnnouncedAt']=now-15
+        obj._observe_launches()
+        self.assertEqual(len(spoken),3);self.assertIn('50%',spoken[2])
+
+    def test_stalled_game_announces_freeze_warning_instead_of_faking_progress(self):
+        obj=self.subject();spoken=[];obj._control_message=spoken.append
+        old_act=namespace['observed_process_activity']
+        self.addCleanup(lambda:namespace.__setitem__('observed_process_activity',old_act))
+        namespace['observed_process_activity']=lambda handle:(250,10,4096)
+        namespace['KERNEL32']=types.SimpleNamespace(WaitForSingleObject=lambda *args:258,CloseHandle=lambda h:None)
+        namespace['USER32']=types.SimpleNamespace(GetForegroundWindow=lambda:77)
+        namespace['process_snapshot']=lambda:[];namespace['process_windows']=lambda pids:[]
+        now=time.monotonic()
+        obj._launchWatch['stall']=dict(pid=22,name='Game.exe',root=77,started=now-25,
+                                       processes={22:dict(handle=22,pid=22,created=100)},signature=None,warned=True,seenWindow=False,
+                                       lastActivity=(250,10,4096),lastActiveAt=now-22,lastPercent=8,lastAnnouncedAt=now-18,stallWarned=False)
+        obj._observe_launches()
+        self.assertEqual(len(spoken),1);self.assertIn('treo',spoken[0]);self.assertEqual(obj._launchWatch['stall']['lastPercent'],8)
+        obj._observe_launches()
+        self.assertEqual(len(spoken),1)
+
+    def test_foreground_busy_window_announces_progress_and_clears_when_responsive(self):
+        obj=self.subject();spoken=[];closed=[];obj._control_message=spoken.append
+        old_act=namespace['observed_process_activity'];old_resp=namespace['window_is_responsive']
+        old_cls=namespace['window_class'];old_open=namespace.get('open_observed_process')
+        self.addCleanup(lambda:(namespace.__setitem__('observed_process_activity',old_act),
+                                namespace.__setitem__('window_is_responsive',old_resp),
+                                namespace.__setitem__('window_class',old_cls),
+                                namespace.__setitem__('open_observed_process',old_open) if old_open is not None else namespace.pop('open_observed_process',None)))
+        responsive=[False];activity=[100]
+        namespace['observed_process_activity']=lambda handle:(activity[0],1,100)
+        namespace['window_is_responsive']=lambda hwnd,timeout=150:responsive[0]
+        namespace['window_class']=lambda hwnd:'pygame'
+        namespace['open_observed_process']=lambda pid:dict(handle=99,created=1,pid=pid)
+        namespace['KERNEL32']=types.SimpleNamespace(CloseHandle=closed.append)
+        def fake_pid(hwnd,ptr):
+            ptr._obj.value=216
+            return 1
+        def fake_text(hwnd,buf,size):
+            buf.value='Puerto Bravo'
+            return len(buf.value)
+        namespace['USER32']=types.SimpleNamespace(GetForegroundWindow=lambda:65692,GetWindowThreadProcessId=fake_pid,GetWindowTextW=fake_text)
+        obj._observe_foreground_busy()
+        self.assertIsNotNone(obj._busyWatch);self.assertEqual(spoken,[])
+        now=time.monotonic()
+        activity[0]=400
+        obj._busyWatch['started']=now-10
+        obj._observe_foreground_busy()
+        self.assertEqual(len(spoken),1);self.assertIn('8%',spoken[0])
+        responsive[0]=True
+        obj._observe_foreground_busy()
+        self.assertIsNone(obj._busyWatch);self.assertEqual(closed,[99])
 
     def test_ci_guard_blocks_bridge_injection_but_allows_nvdas_own_caret_replay(self):
         guard=ast.parse(Path(__file__).with_name('test_no_injection_plugin.py').read_text())

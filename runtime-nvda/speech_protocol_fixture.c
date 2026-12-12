@@ -96,6 +96,25 @@ int main(int argc,char **argv) {
     CHECK(SUCCEEDED(IDispatch_GetTypeInfoCount(dispatch,&tinfo_count)) && tinfo_count==1);
     ITypeInfo *tinfo=NULL;
     CHECK(SUCCEEDED(IDispatch_GetTypeInfo(dispatch,0,LOCALE_USER_DEFAULT,&tinfo)) && tinfo!=NULL);
+    TYPEATTR *tattr=NULL;
+    CHECK(SUCCEEDED(ITypeInfo_GetTypeAttr(tinfo,&tattr)) && tattr!=NULL && tattr->cFuncs>0);
+    for(UINT fi=0;fi<tattr->cFuncs;fi++) {
+        FUNCDESC *fd=NULL;
+        CHECK(SUCCEEDED(ITypeInfo_GetFuncDesc(tinfo,fi,&fd)) && fd!=NULL);
+        BSTR names[4]={NULL,NULL,NULL,NULL};
+        UINT name_count=0;
+        CHECK(SUCCEEDED(ITypeInfo_GetNames(tinfo,fd->memid,names,4,&name_count)) && name_count>=1);
+        for(UINT ni=0;ni<name_count;ni++) SysFreeString(names[ni]);
+        ITypeInfo_ReleaseFuncDesc(tinfo,fd);
+    }
+    ITypeInfo_ReleaseTypeAttr(tinfo,tattr);
+    ITypeLib *tlib=NULL;
+    UINT tlib_idx=999;
+    CHECK(SUCCEEDED(ITypeInfo_GetContainingTypeLib(tinfo,&tlib,&tlib_idx)) && tlib!=NULL && tlib_idx==0);
+    TLIBATTR *lattr=NULL;
+    CHECK(SUCCEEDED(ITypeLib_GetLibAttr(tlib,&lattr)) && lattr!=NULL && lattr->wMajorVerNum==5);
+    ITypeLib_ReleaseTLibAttr(tlib,lattr);
+    ITypeLib_Release(tlib);
     ITypeInfo_Release(tinfo);
     LPOLESTR get_voices_name=L"GetVoices";
     DISPID gv_id=0;
