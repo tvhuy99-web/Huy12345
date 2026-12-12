@@ -113,9 +113,38 @@ int main(int argc,char **argv) {
     CHECK(SUCCEEDED(ITypeInfo_GetContainingTypeLib(tinfo,&tlib,&tlib_idx)) && tlib!=NULL && tlib_idx==0);
     TLIBATTR *lattr=NULL;
     CHECK(SUCCEEDED(ITypeLib_GetLibAttr(tlib,&lattr)) && lattr!=NULL && lattr->wMajorVerNum==5);
+    GUID lib_guid=lattr->guid;
+    WORD lib_major=lattr->wMajorVerNum;
+    WORD lib_minor=lattr->wMinorVerNum;
+    LCID lib_lcid=lattr->lcid;
     ITypeLib_ReleaseTLibAttr(tlib,lattr);
     ITypeLib_Release(tlib);
     ITypeInfo_Release(tinfo);
+    ITypeLib *reg_tlib=NULL;
+    CHECK(SUCCEEDED(LoadRegTypeLib(&lib_guid,lib_major,lib_minor,lib_lcid,&reg_tlib)) && reg_tlib!=NULL);
+    UINT reg_count=ITypeLib_GetTypeInfoCount(reg_tlib);
+    CHECK(reg_count==5);
+    for(UINT ri=0;ri<reg_count;ri++) {
+        ITypeInfo *rti=NULL;
+        CHECK(SUCCEEDED(ITypeLib_GetTypeInfo(reg_tlib,ri,&rti)) && rti!=NULL);
+        TYPEATTR *rtattr=NULL;
+        CHECK(SUCCEEDED(ITypeInfo_GetTypeAttr(rti,&rtattr)) && rtattr!=NULL);
+        for(UINT fi=0;fi<rtattr->cFuncs;fi++) {
+            FUNCDESC *fd=NULL;
+            CHECK(SUCCEEDED(ITypeInfo_GetFuncDesc(rti,fi,&fd)) && fd!=NULL && fd->cScodes==0);
+            for(SHORT pi=0;pi<fd->cParams;pi++) {
+                CHECK((fd->lprgelemdescParam[pi].paramdesc.wParamFlags & PARAMFLAG_FHASDEFAULT)==0);
+            }
+            BSTR names[4]={NULL,NULL,NULL,NULL};
+            UINT name_count=0;
+            CHECK(SUCCEEDED(ITypeInfo_GetNames(rti,fd->memid,names,4,&name_count)) && name_count>=1);
+            for(UINT ni=0;ni<name_count;ni++) SysFreeString(names[ni]);
+            ITypeInfo_ReleaseFuncDesc(rti,fd);
+        }
+        ITypeInfo_ReleaseTypeAttr(rti,rtattr);
+        ITypeInfo_Release(rti);
+    }
+    ITypeLib_Release(reg_tlib);
     LPOLESTR get_voices_name=L"GetVoices";
     DISPID gv_id=0;
     CHECK(SUCCEEDED(IDispatch_GetIDsOfNames(dispatch,&IID_NULL,&get_voices_name,1,LOCALE_USER_DEFAULT,&gv_id)));

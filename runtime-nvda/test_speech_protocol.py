@@ -116,10 +116,17 @@ def main():
                 import shutil
                 shutil.copyfile(ASSETS / f'winlator-sapi-{arch}.dll', shim / 'winlator-sapi.dll')
                 clsid = r'{96749377-3391-11D2-9EE3-00C04F797396}'
+                libid = r'{C866CA3A-32F7-11D2-9602-00C04F8EE628}'
+                dll_path = r'C:\winlator-nvda\shim' + '\\' + arch + r'\winlator-sapi.dll'
                 key = r'HKLM\Software\Classes\CLSID' + '\\' + clsid + r'\InprocServer32'
-                for k, name, value in ((key, '/ve', r'C:\winlator-nvda\shim' + '\\' + arch + r'\winlator-sapi.dll'),
+                tlb_root = r'HKLM\Software\Classes\TypeLib' + '\\' + libid + r'\5.4'
+                tlb_key = tlb_root + '\\0\\' + ('win64' if arch == 'x64' else 'win32')
+                for k, name, value in ((key, '/ve', dll_path),
                                        (key, 'ThreadingModel', 'Both'),
-                                       (r'HKLM\Software\Classes\SAPI.SpVoice\CLSID', '/ve', clsid)):
+                                       (r'HKLM\Software\Classes\SAPI.SpVoice\CLSID', '/ve', clsid),
+                                       (tlb_root, '/ve', 'Microsoft Speech Object Library'),
+                                       (tlb_root + r'\FLAGS', '/ve', '0'),
+                                       (tlb_key, '/ve', dll_path)):
                     name_args = [name] if name == '/ve' else ['/v', name]
                     subprocess.run(['wine', 'reg', 'add', k, *name_args, '/t', 'REG_SZ', '/d', value, '/f', '/reg:'+bits],
                                    env=env, check=True, timeout=20)

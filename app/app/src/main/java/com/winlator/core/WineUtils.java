@@ -155,6 +155,11 @@ public abstract class WineUtils {
                 String current=editor.getStringValue(key,null);
                 boolean ours=bridge.equalsIgnoreCase(current);
                 String saved=editor.getStringValue(key,"WinlatorOriginalServer");
+                String tlbRoot=classes+"TypeLib\\{C866CA3A-32F7-11D2-9602-00C04F8EE628}\\5.4";
+                String tlbKey=tlbRoot+"\\0\\"+("x64".equals(arch)?"win64":"win32");
+                String currentTlb=editor.getStringValue(tlbKey,null);
+                boolean ourTlb=bridge.equalsIgnoreCase(currentTlb);
+                String savedTlb=editor.getStringValue(tlbKey,"WinlatorOriginalTypeLib");
                 if(enabled&&installed) {
                     if(!ours) {
                         editor.setStringValue(key,"WinlatorOriginalServer",current==null?"":current);
@@ -163,18 +168,35 @@ public abstract class WineUtils {
                         editor.setStringValue(key,null,bridge);
                         editor.setStringValue(key,"ThreadingModel","Both");
                     }
+                    if(!ourTlb) {
+                        editor.setStringValue(tlbKey,"WinlatorOriginalTypeLib",currentTlb==null?"":currentTlb);
+                        editor.setStringValue(tlbKey,null,bridge);
+                    }
+                    if(editor.getStringValue(tlbRoot,null)==null)
+                        editor.setStringValue(tlbRoot,null,"Microsoft Speech Object Library");
+                    if(editor.getStringValue(tlbRoot+"\\FLAGS",null)==null)
+                        editor.setStringValue(tlbRoot+"\\FLAGS",null,"0");
+                    editor.setStringValue(clsidRoot+"\\TypeLib",null,"{C866CA3A-32F7-11D2-9602-00C04F8EE628}");
+                    editor.setStringValue(clsidRoot+"\\Version",null,"5.4");
                     if(editor.getStringValue(classes+"SAPI.SpVoice\\CLSID",null)==null)
                         editor.setStringValue(classes+"SAPI.SpVoice\\CLSID",null,"{96749377-3391-11D2-9EE3-00C04F797396}");
                     if(editor.getStringValue(classes+"SAPI.SpVoice.1\\CLSID",null)==null)
                         editor.setStringValue(classes+"SAPI.SpVoice.1\\CLSID",null,"{96749377-3391-11D2-9EE3-00C04F797396}");
-                } else if(ours) {
-                    if(saved==null||saved.isEmpty())editor.removeValue(key,null);
-                    else editor.setStringValue(key,null,saved);
-                    String model=editor.getStringValue(key,"WinlatorOriginalThreadingModel");
-                    if(model==null||model.isEmpty())editor.removeValue(key,"ThreadingModel");
-                    else editor.setStringValue(key,"ThreadingModel",model);
-                    editor.removeValue(key,"WinlatorOriginalServer");
-                    editor.removeValue(key,"WinlatorOriginalThreadingModel");
+                } else {
+                    if(ours) {
+                        if(saved==null||saved.isEmpty())editor.removeValue(key,null);
+                        else editor.setStringValue(key,null,saved);
+                        String model=editor.getStringValue(key,"WinlatorOriginalThreadingModel");
+                        if(model==null||model.isEmpty())editor.removeValue(key,"ThreadingModel");
+                        else editor.setStringValue(key,"ThreadingModel",model);
+                        editor.removeValue(key,"WinlatorOriginalServer");
+                        editor.removeValue(key,"WinlatorOriginalThreadingModel");
+                    }
+                    if(ourTlb) {
+                        if(savedTlb==null||savedTlb.isEmpty())editor.removeValue(tlbKey,null);
+                        else editor.setStringValue(tlbKey,null,savedTlb);
+                        editor.removeValue(tlbKey,"WinlatorOriginalTypeLib");
+                    }
                 }
                 applySpeechComBridge(editor, prefix, arch, enabled,
                         "{CCE5B1E5-B2ED-45D5-B09F-8EC54B75ABF4}", "winlator-jaws.dll", "FreedomSci.JawsApi");
