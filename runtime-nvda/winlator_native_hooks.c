@@ -202,7 +202,7 @@ __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid
         return TRUE;
     }
 
-    winlator_native_hooks_uninstall();
+    if (!winlator_native_hooks_uninstall_checked()) return FALSE;
 
     g_callwnd_hook = SetWindowsHookExW(WH_CALLWNDPROC, callwnd_proc, g_self, tid);
     g_getmsg_hook = SetWindowsHookExW(WH_GETMESSAGE, getmsg_proc, g_self, tid);
@@ -217,15 +217,19 @@ __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid
     return TRUE;
 }
 
-__declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void) {
-    if (g_callwnd_hook) {
-        UnhookWindowsHookEx(g_callwnd_hook);
-        g_callwnd_hook = NULL;
-    }
-    if (g_getmsg_hook) {
-        UnhookWindowsHookEx(g_getmsg_hook);
-        g_getmsg_hook = NULL;
-    }
+static BOOL detach_hook(HHOOK *hook) {
+    if (!*hook) return TRUE;
+    SetLastError(ERROR_SUCCESS);
+    if (!UnhookWindowsHookEx(*hook) && GetLastError() != ERROR_INVALID_HOOK_HANDLE)
+        return FALSE;
+    *hook = NULL;
+    return TRUE;
+}
+
+__declspec(dllexport) BOOL WINAPI winlator_native_hooks_uninstall_checked(void) {
+    BOOL callwnd_ok = detach_hook(&g_callwnd_hook);
+    BOOL getmsg_ok = detach_hook(&g_getmsg_hook);
+    if (!callwnd_ok || !getmsg_ok) return FALSE;
     g_hook_tid = 0;
 
     native_menu_reset_state();
@@ -238,6 +242,11 @@ __declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void) {
         g_ring_count = 0;
         LeaveCriticalSection(&g_ring_lock);
     }
+    return TRUE;
+}
+
+__declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void) {
+    (void)winlator_native_hooks_uninstall_checked();
 }
 
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_poll_event(WinlatorHookEvent *out_event) {

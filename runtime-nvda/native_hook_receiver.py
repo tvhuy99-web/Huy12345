@@ -1,5 +1,6 @@
 """Bounded native event receiver for NVDA, not a second screen reader."""
 import collections
+import mmap
 import os
 import struct
 import subprocess
@@ -7,6 +8,8 @@ import threading
 import time
 
 WIRE = struct.Struct('<IIQQQiiiiI1024s')
+PAUSE_SLOT = struct.Struct('<IIII')
+PAUSE_SLOTS = 8
 
 
 class NativeHookReceiver:
@@ -19,6 +22,14 @@ class NativeHookReceiver:
         self._diagnostic_epoch = ''
         self._diagnostic_counts = {}
         self._threads = []
+        self._pause_lock = threading.Lock()
+        self._pause_slots = {}
+        self._pause_generation = 0
+        # Create the shared table before starting either architecture's host.
+        # No filesystem polling or global disable flag is needed.
+        self._pause_map = mmap.mmap(-1, PAUSE_SLOTS * PAUSE_SLOT.size,
+                                    tagname='Local\\WinlatorA11yClose-' + str(os.getpid()))
+        self._pause_map[:] = bytes(PAUSE_SLOTS * PAUSE_SLOT.size)
         for arch in ('x64', 'x86'):
             exe = os.path.join(shim_dir, arch, 'winlator-hook-host.exe')
             dll = os.path.join(shim_dir, arch, 'winlator-native-hooks.dll')
@@ -34,6 +45,55 @@ class NativeHookReceiver:
             thread = threading.Thread(target=self._read, args=(proc, arch), daemon=True)
             self._threads.append(thread)
             thread.start()
+
+    def suspend_target(self, pid, timeout=.6):
+        """Quiesce injected hooks in just this process before entering a modal loop."""
+        if not 0 < pid <= 0xffffffff:
+            return False
+        with self._pause_lock:
+            if self._closed.is_set():
+                return False
+            new = pid not in self._pause_slots
+            if new:
+                used = {slot for slot, _ in self._pause_slots.values()}
+                slot = next((i for i in range(PAUSE_SLOTS) if i not in used), None)
+                if slot is None:
+                    return False
+                self._pause_generation = self._pause_generation % 0x7fffffff + 1
+                generation = self._pause_generation
+                at = slot * PAUSE_SLOT.size
+                PAUSE_SLOT.pack_into(self._pause_map, at, 0, generation, 0, 0)
+                struct.pack_into('<I', self._pause_map, at, pid)
+                self._pause_slots[pid] = (slot, generation)
+            else:
+                slot, generation = self._pause_slots[pid]
+                at = slot * PAUSE_SLOT.size
+            deadline = time.monotonic() + timeout
+            while True:
+                _, _, x86, x64 = PAUSE_SLOT.unpack_from(self._pause_map, at)
+                acks = {'x86': x86, 'x64': x64}
+                if all(proc.poll() is not None or acks[arch] == generation
+                       for arch, proc in self._architectures.items()):
+                    with self._lock:
+                        self._events = collections.deque(
+                            (event for event in self._events if event[2] != pid), maxlen=64)
+                    return True
+                if time.monotonic() >= deadline:
+                    if new:
+                        self._resume_locked(pid)
+                    return False
+                time.sleep(.005)
+
+    def _resume_locked(self, pid):
+        entry = self._pause_slots.pop(pid, None)
+        if entry is not None:
+            # Clear pid first. A late ack for this generation cannot ack a
+            # later pause because the next request uses a different generation.
+            struct.pack_into('<I', self._pause_map, entry[0] * PAUSE_SLOT.size, 0)
+
+    def resume_target(self, pid):
+        with self._pause_lock:
+            self._resume_locked(pid)
 
     def configure_diagnostics(self, epoch):
         with self._lock:
@@ -89,3 +149,6 @@ class NativeHookReceiver:
             thread.join(timeout=.1)
         with self._lock:
             self._events.clear()
+        with self._pause_lock:
+            self._pause_slots.clear()
+            self._pause_map.close()

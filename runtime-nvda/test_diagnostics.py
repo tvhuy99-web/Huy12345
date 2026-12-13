@@ -23,7 +23,7 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_prepare_swipe', '_commit_swipe', '_execute', '_read_request', '_log_request', '_write', '_diagnostic_loop', '_wake_diagnostics', '_read_diagnostic_policy', '_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_game_natural', '_say_game_change', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
+names = {'_prepare_swipe', '_commit_swipe', '_execute', '_read_request', '_log_request', '_write', '_diagnostic_loop', '_wake_diagnostics', '_read_diagnostic_policy', '_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_finish_close_hook_pause', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_game_natural', '_say_game_change', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(threading=threading, game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text', 'shell_action', 'observed_process_activity', 'window_is_responsive', '_progress_milestone', '_busy_progress_milestone'}]
@@ -442,6 +442,85 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(user.posts,[(77,0x112,0xf060,0)])
         obj._close_poll('close-1',77,os.getpid()+1,0)
         self.assertEqual(len(user.posts),1);self.assertIn('Đã đóng cửa sổ.',spoken)
+
+    def test_close_quiesces_only_target_hooks_before_posting_and_resumes_after_cancel(self):
+        obj=self.subject()
+        calls=[]
+        class User32:
+            fg=77
+            def GetForegroundWindow(self):return self.fg
+            def GetWindowThreadProcessId(self,hwnd,pid):pid._obj.value=444
+            def IsWindowEnabled(self,hwnd):return True
+            def IsWindow(self,hwnd):return hwnd==77
+            def PostMessageW(self,*args):calls.append(('post',args));return True
+        user=User32()
+        obj._nativeHookReceiver=types.SimpleNamespace(
+            suspend_target=lambda pid:calls.append(('suspend',pid)) or True,
+            resume_target=lambda pid:calls.append(('resume',pid)))
+        tasks=[]
+        with patch.dict(namespace, USER32=user, wx=types.SimpleNamespace(CallLater=lambda *args:tasks.append(args))):
+            obj._close_window(dict(id='modal',action='close_window'))
+            self.assertEqual(calls,[('suspend',444),('post',(77,0x112,0xf060,0))])
+            self.assertEqual(obj._closeHookPause,('modal',444))
+            obj._finish_close_hook_pause('stale')
+            self.assertEqual(len(calls),2)
+            for attempt in range(5):
+                obj._close_confirmation_poll('modal',77,444,88,attempt)
+            self.assertEqual(calls[-1],('resume',444))
+            self.assertIsNone(obj._closeHookPause)
+
+    def test_close_never_posts_when_hook_detach_is_unconfirmed_or_focus_changes(self):
+        obj=self.subject()
+        calls=[]
+        class User32:
+            fg=77
+            def GetForegroundWindow(self):return self.fg
+            def GetWindowThreadProcessId(self,hwnd,pid):pid._obj.value=444
+            def IsWindowEnabled(self,hwnd):return True
+            def PostMessageW(self,*args):raise AssertionError('must not close')
+        user=User32()
+        obj._control_message=lambda *args:None
+        obj._nativeHookReceiver=types.SimpleNamespace(
+            suspend_target=lambda pid:False,
+            resume_target=lambda pid:calls.append(pid))
+        with patch.dict(namespace, USER32=user):
+            obj._close_window(dict(id='timeout',action='close_window'))
+            self.assertEqual(obj.saved[-1][1]['effect'],'hook-pause-timeout')
+            def change_focus(pid):
+                user.fg=78
+                return True
+            obj._nativeHookReceiver.suspend_target=change_focus
+            obj._close_window(dict(id='moved',action='close_window'))
+            self.assertEqual(obj.saved[-1][1]['effect'],'window-changed')
+            self.assertEqual(calls,[444])
+
+    def test_close_hook_table_requires_both_architectures_and_rejects_stale_acks(self):
+        from native_hook_receiver import NativeHookReceiver, PAUSE_SLOT, PAUSE_SLOTS
+        receiver=NativeHookReceiver.__new__(NativeHookReceiver)
+        receiver._pause_map=bytearray(PAUSE_SLOT.size*PAUSE_SLOTS)
+        receiver._pause_lock=threading.Lock()
+        receiver._pause_slots={}
+        receiver._pause_generation=0
+        receiver._closed=threading.Event()
+        receiver._lock=threading.Lock()
+        receiver._events=deque(maxlen=64)
+        def x86_ack():
+            pid,generation,_,x64=PAUSE_SLOT.unpack_from(receiver._pause_map,0)
+            PAUSE_SLOT.pack_into(receiver._pause_map,0,pid,generation,generation,x64)
+            return None
+        def x64_ack():
+            pid,generation,x86,_=PAUSE_SLOT.unpack_from(receiver._pause_map,0)
+            PAUSE_SLOT.pack_into(receiver._pause_map,0,pid,generation,x86,generation)
+            return None
+        receiver._architectures={'x86':types.SimpleNamespace(poll=x86_ack),
+                                 'x64':types.SimpleNamespace(poll=lambda:None)}
+        self.assertFalse(receiver.suspend_target(444,timeout=.02))
+        self.assertEqual(PAUSE_SLOT.unpack_from(receiver._pause_map,0)[0],0)
+        receiver._architectures['x64'].poll=x64_ack
+        self.assertTrue(receiver.suspend_target(555,timeout=.1))
+        self.assertEqual(PAUSE_SLOT.unpack_from(receiver._pause_map,0),(555,2,2,2))
+        receiver.resume_target(555)
+        self.assertEqual(PAUSE_SLOT.unpack_from(receiver._pause_map,0)[0],0)
 
     def test_close_shortcut_refuses_to_close_a_different_window_after_queue_delay(self):
         obj=self.subject();obj._trace_context=lambda *a,**kw:None

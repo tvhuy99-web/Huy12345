@@ -131,6 +131,11 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
         journal=wait(fresh_editor_journal)
         assert not any(row['seq']>before_navigation and row['kind']=='speech' and all(word in row['details'] for word in ('FIRST_LINE','SECOND_LINE','THIRD_LINE')) for row in journal),'Navigation read the whole editor document'
         reply=fast_command('alt+f4');assert reply['effect']=='pending',reply
+        close_id=reply['id']
+        def hook_transition(kind, identifier):
+            rows=json.loads((config/'winlator-diagnostics.json').read_text())['events']
+            return any(row['kind']==kind and 'id='+identifier in row['details'] for row in rows)
+        wait(lambda:hook_transition('native.hook.close-pause',close_id))
         def confirmation():
             request=dict(id=str(uuid.uuid4()),operation='snapshot');temporary=config/'winlator-test-inspect.tmp'
             temporary.write_text(json.dumps(request));os.replace(temporary,config/'winlator-test-inspect.json')
@@ -168,6 +173,7 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
         wait(lambda:not visible_windows(modal_title))
         assert fixture.poll() is None,'Cancel should retain the original document window'
         assert owner in visible_windows(owner_title),'Cancel destroyed the original document window'
+        wait(lambda:hook_transition('native.hook.close-resume',close_id))
         subprocess.run(['xdotool','windowfocus','--sync',owner],env=env,stdout=output,stderr=output,timeout=5,check=True)
         wait(lambda:confirmation().get('foregroundClass')=='NvdaTouchFixture')
         reply=fast_command('alt+f4');assert reply['effect']=='pending',reply

@@ -3143,8 +3143,35 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if not hwnd and not runtime_windows():
                 self._control_message('Không có cửa sổ nào đang mở để đóng.')
             self._reply(request, False, 'unavailable'); return
+        receiver = getattr(self, '_nativeHookReceiver', None)
+        previous_pause = getattr(self, '_closeHookPause', None)
+        if receiver is not None:
+            # A native MessageBox can enter a nested Wine message loop.
+            # Wait for both hosts to detach from this PID before posting SC_CLOSE.
+            if not receiver.suspend_target(pid.value):
+                if self._diagnosticEnabled:
+                    self._trace('native.hook.close-pause', 'id=' + request['id'] + '; state=unconfirmed')
+                self._control_message('Chưa thể chuẩn bị đóng cửa sổ an toàn. Hãy thử lại.')
+                self._reply(request, False, 'hook-pause-timeout'); return
+            current_pid = wintypes.DWORD()
+            current = USER32.GetForegroundWindow()
+            USER32.GetWindowThreadProcessId(current, ctypes.byref(current_pid))
+            if (current != hwnd or current_pid.value != pid.value or not USER32.IsWindowEnabled(hwnd)
+                    or (request.get('_keyChannel') and self._key_cancelled(request))):
+                if not previous_pause or previous_pause[1] != pid.value:
+                    receiver.resume_target(pid.value)
+                self._reply(request, False, 'window-changed'); return
+            self._nativeHookPending = None
+            if self._diagnosticEnabled:
+                self._trace('native.hook.close-pause', 'id=' + request['id'] + '; state=acknowledged')
         if not USER32.PostMessageW(hwnd, 0x112, 0xf060, 0):
+            if receiver is not None and (not previous_pause or previous_pause[1] != pid.value):
+                receiver.resume_target(pid.value)
             self._reply(request, False, 'rejected'); return
+        if receiver is not None:
+            if previous_pause and previous_pause[1] != pid.value:
+                receiver.resume_target(previous_pause[1])
+            self._closeHookPause = (request['id'], pid.value)
         self._closeWatchId = request['id']
         self._closeConfirmationHwnd = 0
         if self._diagnosticEnabled:
@@ -3152,11 +3179,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._reply(request, True, 'pending')
         wx.CallLater(100, self._close_poll, request['id'], hwnd, pid.value, 0)
 
+    def _finish_close_hook_pause(self, identifier):
+        pause = getattr(self, '_closeHookPause', None)
+        receiver = getattr(self, '_nativeHookReceiver', None)
+        if pause is not None and pause[0] == identifier:
+            self._closeHookPause = None
+            if receiver is not None:
+                receiver.resume_target(pause[1])
+                if self._diagnosticEnabled:
+                    self._trace('native.hook.close-resume', 'id=' + identifier)
+
     def _close_poll(self, identifier, hwnd, pid, attempt):
         if self._closed or getattr(self, '_closeWatchId', identifier) != identifier:
             return
         current_pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(current_pid))
         if not USER32.IsWindow(hwnd) or current_pid.value != pid:
+            self._finish_close_hook_pause(identifier)
             if self._diagnosticEnabled:
                 self._trace('window.close.result', 'id=' + identifier + '; state=closed')
             self._closeConfirmationHwnd = 0
@@ -3192,6 +3230,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
         if attempt < 19:
             wx.CallLater(100, self._close_poll, identifier, hwnd, pid, attempt+1); return
+        self._finish_close_hook_pause(identifier)
         if self._diagnosticEnabled:
             self._trace('window.close.result', 'id=' + identifier + '; state=unconfirmed; foreground=' + str(int(foreground or 0)))
         self._control_message('Ứng dụng chưa đóng cửa sổ.')
@@ -3220,6 +3259,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._close_poll(identifier, hwnd, pid, 0)
             return
         if attempt >= 480:
+            self._finish_close_hook_pause(identifier)
             self._closeConfirmationHwnd = 0
             if self._diagnosticEnabled:
                 self._trace('window.close.result', 'id=' + identifier + '; state=confirmation-timeout')
@@ -3230,6 +3270,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._confirmationGoneId = identifier
                 self._confirmationGoneAt = attempt
             elif attempt - self._confirmationGoneAt >= 4:
+                self._finish_close_hook_pause(identifier)
                 self._closeConfirmationHwnd = 0
                 if self._diagnosticEnabled:
                     self._trace('window.close.result', 'id=' + identifier + '; state=window-remains-open')

@@ -51,6 +51,17 @@ static inline void winlator_hook_channel_name(wchar_t name[96],DWORD pid,DWORD t
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install_thread(DWORD tid);
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install(void);
 __declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void);
+__declspec(dllexport) BOOL WINAPI winlator_native_hooks_uninstall_checked(void);
+
+/* A per-NVDA-process suspension table, identical in x86 and x64.
+ * Each slot is published with pid last; ack fields contain its generation. */
+#define WINLATOR_HOOK_PAUSE_SLOTS 8
+typedef struct {
+    volatile LONG pid, generation, ack_x86, ack_x64;
+} WinlatorHookPause;
+static inline void winlator_hook_pause_name(wchar_t name[96], DWORD parent_pid) {
+    swprintf(name, 96, L"Local\\WinlatorA11yClose-%lu", (unsigned long)parent_pid);
+}
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_poll_event(WinlatorHookEvent *out_event);
 __declspec(dllexport) void WINAPI winlator_native_hooks_notify_focus_change(HWND hwnd);
 __declspec(dllexport) uint64_t WINAPI winlator_native_hooks_get_focus_gen(void);
