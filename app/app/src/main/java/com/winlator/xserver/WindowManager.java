@@ -26,7 +26,16 @@ public class WindowManager extends XResourceManager {
     public final Window rootWindow;
     private final SparseArray<Window> windows = new SparseArray<>();
     public final DrawableManager drawableManager;
-    private Window focusedWindow;
+    private volatile Window focusedWindow;
+    private volatile Runnable beforeFocusChange;
+    public void setBeforeFocusChange(Runnable listener) {beforeFocusChange=listener;}
+    private void changeFocus(Window next) {
+        if(next==focusedWindow)return;
+        Runnable release=beforeFocusChange;
+        // Release while the previous window is still the key event target.
+        if(release!=null)release.run();
+        focusedWindow=next;
+    }
     private FocusRevertTo focusRevertTo = FocusRevertTo.NONE;
     private final ArrayList<OnWindowModificationListener> onWindowModificationListeners = new ArrayList<>();
 
@@ -135,19 +144,19 @@ public class WindowManager extends XResourceManager {
     public void revertFocus() {
         switch (focusRevertTo) {
             case NONE:
-                focusedWindow = null;
+                changeFocus(null);
                 break;
             case POINTER_ROOT:
-                focusedWindow = rootWindow;
+                changeFocus(rootWindow);
                 break;
             case PARENT:
-                if (focusedWindow.getParent() != null) focusedWindow = focusedWindow.getParent();
+                if (focusedWindow!=null && focusedWindow.getParent()!=null) changeFocus(focusedWindow.getParent());
                 break;
         }
     }
 
     public void setFocus(Window focusedWindow, FocusRevertTo focusRevertTo) {
-        this.focusedWindow = focusedWindow;
+        changeFocus(focusedWindow);
         this.focusRevertTo = focusRevertTo;
     }
 

@@ -12,6 +12,13 @@ import com.winlator.R;
 
 final class NvdaGestureSensitivityControls {
     private NvdaGestureSensitivityControls() { }
+    static final int[] DISTANCES={R.string.nvda_swipe_distance_tiny,R.string.nvda_swipe_distance_short,
+            R.string.nvda_swipe_distance_standard,R.string.nvda_swipe_distance_long};
+    static String speedLabel(Context context,NvdaGesturePreferences prefs) {
+        int label=prefs.speed==NvdaGesturePreferences.GAME?R.string.nvda_speed_game:
+                prefs.speed==NvdaGesturePreferences.FAST?R.string.nvda_speed_fast:R.string.nvda_speed_standard;
+        return context.getString(label,prefs.distanceDp());
+    }
 
     static void add(Context context, LinearLayout parent, SharedPreferences preferences) {
         NvdaGesturePreferences current=NvdaGesturePreferences.read(preferences);
@@ -20,18 +27,34 @@ final class NvdaGestureSensitivityControls {
         heading.setTextSize(18);
         ViewCompat.setAccessibilityHeading(heading,true);
         parent.addView(heading);
+        Button speed=new Button(context);
+        speed.setText(speedLabel(context,current));
+        parent.addView(speed,new LinearLayout.LayoutParams(-1,-2));
         SeekBar distance=slider(context,parent,preferences,NvdaGesturePreferences.DISTANCE,
-                current.distanceLevel,R.string.nvda_swipe_distance_value,new int[]{
-                        R.string.nvda_swipe_distance_short,R.string.nvda_swipe_distance_standard,
-                        R.string.nvda_swipe_distance_long});
+                current.distanceIndex(),R.string.nvda_swipe_distance_value,DISTANCES,speed);
+        speed.setOnClickListener(v->{
+            NvdaGesturePreferences.preset(preferences,(NvdaGesturePreferences.read(preferences).speed+1)%3);
+            NvdaGesturePreferences next=NvdaGesturePreferences.read(preferences);
+            distance.setProgress(next.distanceIndex());
+            speed.setText(speedLabel(context,next));
+            speed.announceForAccessibility(speed.getText());
+        });
+        android.widget.CheckBox slide=new android.widget.CheckBox(context);
+        slide.setText(R.string.nvda_slide_hold);slide.setChecked(current.slide);
+        slide.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(NvdaGesturePreferences.SLIDE,checked).apply());
+        parent.addView(slide,new LinearLayout.LayoutParams(-1,-2));
+        android.widget.CheckBox smart=new android.widget.CheckBox(context);
+        smart.setText(R.string.nvda_smart_double);smart.setChecked(current.smartDouble);
+        smart.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(NvdaGesturePreferences.SMART,checked).apply());
+        parent.addView(smart,new LinearLayout.LayoutParams(-1,-2));
         SeekBar duration=slider(context,parent,preferences,NvdaGesturePreferences.DURATION,
                 current.durationLevel,R.string.nvda_swipe_duration_value,new int[]{
                         R.string.nvda_swipe_duration_quick,R.string.nvda_swipe_duration_standard,
-                        R.string.nvda_swipe_duration_deliberate});
+                        R.string.nvda_swipe_duration_deliberate},null);
         SeekBar angle=slider(context,parent,preferences,NvdaGesturePreferences.ANGLE,
                 current.angleLevel,R.string.nvda_swipe_angle_value,new int[]{
                         R.string.nvda_swipe_angle_strict,R.string.nvda_swipe_angle_standard,
-                        R.string.nvda_swipe_angle_flexible});
+                        R.string.nvda_swipe_angle_flexible},null);
         android.widget.CheckBox risky=new android.widget.CheckBox(context);
         risky.setText(R.string.nvda_cancelled_risky_recovery);
         risky.setChecked(NvdaGesturePreferences.allowRiskyRecovery(preferences));
@@ -47,10 +70,10 @@ final class NvdaGestureSensitivityControls {
         reset.setOnClickListener(v->{
             NvdaGesturePreferences defaults=NvdaGesturePreferences.defaults();
 
-            preferences.edit().putInt(NvdaGesturePreferences.DISTANCE,defaults.distanceLevel)
-                    .putInt(NvdaGesturePreferences.DURATION,defaults.durationLevel)
-                    .putInt(NvdaGesturePreferences.ANGLE,defaults.angleLevel).apply();
-            distance.setProgress(defaults.distanceLevel);
+            NvdaGesturePreferences.reset(preferences);
+            speed.setText(speedLabel(context,defaults));
+            slide.setChecked(false);smart.setChecked(true);
+            distance.setProgress(defaults.distanceIndex());
             duration.setProgress(defaults.durationLevel);
             angle.setProgress(defaults.angleLevel);
             reset.announceForAccessibility(context.getString(R.string.nvda_swipe_reset_done));
@@ -58,13 +81,13 @@ final class NvdaGestureSensitivityControls {
     }
 
     private static SeekBar slider(Context context, LinearLayout parent,
-            SharedPreferences preferences, String key, int level, int format, int[] choices) {
+            SharedPreferences preferences, String key, int level, int format, int[] choices,Button speed) {
         TextView label=new TextView(context);
 
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         parent.addView(label);
         SeekBar bar=new SeekBar(context);
-        bar.setMax(2);
+        bar.setMax(choices.length-1);
         bar.setProgress(level);
         bar.setMinimumHeight(Math.round(48*context.getResources().getDisplayMetrics().density));
         bar.setFocusable(true);
@@ -72,8 +95,10 @@ final class NvdaGestureSensitivityControls {
         updateLabel(context,label,bar,format,choices,level);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar view,int progress,boolean fromUser) {
-                int selected=NvdaGesturePreferences.clamp(progress);
-                preferences.edit().putInt(key,selected).apply();
+                int selected=progress;
+                boolean distance=NvdaGesturePreferences.DISTANCE.equals(key);
+                preferences.edit().putInt(key,distance?NvdaGesturePreferences.DISTANCE_ORDER[selected]:selected).apply();
+                if(distance)speed.setText(speedLabel(context,NvdaGesturePreferences.read(preferences)));
                 updateLabel(context,label,view,format,choices,selected);
                 NvdaDiagnosticLog.record("gesture.tuning",NvdaGesturePreferences.read(preferences).diagnostics());
             }

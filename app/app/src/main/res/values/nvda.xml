@@ -158,4 +158,12 @@
     <string name="nvda_game_priority">Cho phép thông báo ngắt lời từ game dừng lời NVDA trên giọng Android</string>
     <string name="nvda_game_volume">Âm lượng lời đọc trực tiếp từ game: %1$d%%</string>
     <string name="nvda_direct_game_keys">Gửi phím trực tiếp cho cửa sổ hiện tại trong phiên này</string>
+    <string name="nvda_swipe_distance_tiny">Rất ngắn, 24 dp</string>
+    <string name="nvda_speed_standard">Tốc độ cảm ứng. Tiêu chuẩn, %1$d dp. Nhấc tay để gửi phím.</string>
+    <string name="nvda_speed_fast">Tốc độ cảm ứng. Nhanh, %1$d dp. Vuốt một ngón để gửi sớm phím mũi tên.</string>
+    <string name="nvda_speed_game">Tốc độ cảm ứng. Chơi game, %1$d dp. Bật gửi phím trực tiếp trong cửa sổ game để vuốt sớm bằng mũi tên hoặc W A S D.</string>
+    <string name="nvda_slide_hold">Vuốt giữ liên tục khi chơi game. Cần gửi phím trực tiếp. Đổi hướng để đổi phím, nhấc tay để dừng</string>
+    <string name="nvda_smart_double">Chạm đúp thông minh. Thực hiện ngay khi chưa gán chạm ba lần</string>
+    <string name="nvda_touch_timing_empty">Độ trễ cảm ứng. Chưa có lần gửi phím nào tới máy chủ X trong phiên này.</string>
+    <string name="nvda_touch_timing">Lần gửi phím gần nhất. Từ lúc bắt đầu lần chạm cuối đến khi gửi phím tới X là %1$d mili giây. Từ sự kiện cảm ứng cuối là %2$d mili giây. Chưa tính thời gian game xử lý.</string>
 </resources>

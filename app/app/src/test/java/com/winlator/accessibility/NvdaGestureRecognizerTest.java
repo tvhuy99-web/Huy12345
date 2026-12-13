@@ -734,4 +734,143 @@ public class NvdaGestureRecognizerTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260));
         assertEquals(List.of("1:tap"),commands);
     }
+
+    private void enableLive(boolean slide,NvdaGestureBindings profile) {
+        detector.setSwipeSettings(new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,slide,true));
+        detector.setLiveSwipe(new NvdaGestureRecognizer.LiveSwipe() {
+            public boolean start(String dir,boolean hold) {
+                if(profile.movementKey(dir,true)==null)return false;
+                commands.add((hold?"hold:":"once:")+dir);return true;
+            }
+            public boolean turn(String dir) {commands.add("turn:"+dir);return true;}
+            public void release() {commands.add("release");}
+        });
+    }
+    @Test public void smartDoubleUsesSecondReleaseButPreservesMappedTriplesAndDoubleHold() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        detector.setTripleWaitPolicy(b::needsTripleWait);
+        tap(0);tap(270);assertEquals(List.of("1:double"),commands);
+        b.set("1:triple","space");
+        tap(500);tap(640);assertEquals(1,commands.size());
+        tap(800);assertEquals(List.of("1:double","1:triple"),commands);
+        tap(1200);event(1300,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
+        event(2000,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        assertEquals(List.of("1:double","1:triple","1:double_hold"),commands);
+    }
+    @Test public void smartDoubleCanBeDisabled() {
+        detector.setTripleWaitPolicy(fingers->false);
+        detector.setSwipeSettings(new NvdaGesturePreferences(1,2,1,0,false,false));
+        tap(0);tap(120);assertTrue(commands.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260));
+        assertEquals(List.of("1:double"),commands);
+    }
+    @Test public void firstClearMoveCommitsOnceBeforeLiftWithoutTimerOrRepeatedArrows() {
+        enableLive(false,new NvdaGestureBindings(""));
+        int[] p={7};
+        event(0,MotionEvent.ACTION_DOWN,p,0,0);
+        event(10,MotionEvent.ACTION_MOVE,p,23,2);assertTrue(commands.isEmpty());
+        event(20,MotionEvent.ACTION_MOVE,p,24,2);assertEquals(List.of("once:right"),commands);
+        event(40,MotionEvent.ACTION_MOVE,p,100,3);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        event(1100,MotionEvent.ACTION_UP,p,100,4);
+        assertEquals(List.of("once:right"),commands);
+    }
+    @Test public void reservedCornerAndNonMovementActionsStillWaitForLift() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("1:right_up","space");b.set("1:left","enter");
+        enableLive(false,b);
+        int[] p={7};
+        event(0,MotionEvent.ACTION_DOWN,p,0,100);
+        event(20,MotionEvent.ACTION_MOVE,p,60,100);assertTrue(commands.isEmpty());
+        event(50,MotionEvent.ACTION_UP,p,60,20);assertEquals(List.of("1:right_up"),commands);
+        event(200,MotionEvent.ACTION_DOWN,p,100,20);
+        event(230,MotionEvent.ACTION_MOVE,p,20,20);assertEquals(1,commands.size());
+        event(250,MotionEvent.ACTION_UP,p,20,20);assertEquals(List.of("1:right_up","1:left"),commands);
+    }
+    @Test public void slideFollowsTurnsAndReversalsIgnoresJitterAndReleasesOnUp() {
+        enableLive(true,new NvdaGestureBindings(""));
+        int[] p={7};
+        event(0,MotionEvent.ACTION_DOWN,p,0,100);
+        event(10,MotionEvent.ACTION_MOVE,p,30,100);
+        event(20,MotionEvent.ACTION_MOVE,p,90,105);
+        event(30,MotionEvent.ACTION_MOVE,p,93,95);
+        event(40,MotionEvent.ACTION_MOVE,p,94,65);
+        event(50,MotionEvent.ACTION_MOVE,p,94,30);
+        event(60,MotionEvent.ACTION_MOVE,p,96,60);
+        event(80,MotionEvent.ACTION_UP,p,96,60);
+        assertEquals(List.of("hold:right","turn:up","turn:down","release"),commands);
+    }
+    @Test public void lateFingerCancellationAndLocalFocusLossEachEndSlideOnlyOnce() {
+        enableLive(true,new NvdaGestureBindings(""));
+        int[] p={7};
+        for(int i=0;i<3;i++) {
+            long t=500L*i;
+            event(t,MotionEvent.ACTION_DOWN,p,0,0);
+            event(t+10,MotionEvent.ACTION_MOVE,p,40,0);
+            if(i==0)event(t+20,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,8},40,0,70,0);
+            if(i==1)event(t+20,MotionEvent.ACTION_CANCEL,p,40,0);
+            if(i==2)detector.cancel();
+            event(t+40,MotionEvent.ACTION_UP,p,40,0);
+        }
+        assertEquals(List.of("hold:right","release","hold:right","release","hold:right","release"),commands);
+    }
+    @Test public void gameDoesNotStealTwoFingerGesturesOrSwipesInChangedWindow() {
+        enableLive(true,new NvdaGestureBindings(""));
+        int[] p={7};int[] pair={7,8};int[] owner={1};
+        detector.setTapContext(()->owner[0]);
+        event(0,MotionEvent.ACTION_DOWN,p,0,0);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),pair,0,0,60,0);
+        event(20,MotionEvent.ACTION_MOVE,pair,50,0,110,0);
+        event(30,MotionEvent.ACTION_POINTER_UP|(1<<8),pair,50,0,110,0);
+        event(40,MotionEvent.ACTION_UP,p,50,0);
+        event(200,MotionEvent.ACTION_DOWN,p,0,0);owner[0]++;
+        event(220,MotionEvent.ACTION_MOVE,p,60,0);
+        event(240,MotionEvent.ACTION_UP,p,60,0);
+        assertEquals(List.of("2:right"),commands);
+    }
+    @Test public void onlyPlainMovementBindingsQualify() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        for(String action:List.of("key:Ctrl+W","key:.Right","key:W, D","key:Up+Right","delete","enter","menu")) {
+            b.set("1:left",action);
+            assertNull(b.movementKey("left",true));
+        }
+        b.set("1:left","key:A");
+        assertNull(b.movementKey("left",false));
+        assertEquals("a",b.movementKey("left",true));
+    }
+
+    @Test public void repeatedGameSwipesDoNotFireAgainWhenHeldOrReleased() {
+        enableLive(false,new NvdaGestureBindings(""));
+        int[] p={0};
+        for(int i=0;i<1000;i++) {
+            long t=i*90L;
+            int delta=i%2==0?30:-30;
+            event(t,MotionEvent.ACTION_DOWN,p,100,100);
+            event(t+20,MotionEvent.ACTION_MOVE,p,100+delta,100);
+            assertEquals(i+1,commands.size());
+            assertEquals(delta>0?"once:right":"once:left",commands.get(i));
+            event(t+45,MotionEvent.ACTION_MOVE,p,100+delta*2,100);
+            event(t+65,MotionEvent.ACTION_UP,p,100+delta*2,100);
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertEquals(1000,commands.size());
+    }
+    @Test public void noEarlySwipeAfterHoldOrOnDiagonalOrWhenDisabled() {
+        enableLive(false,new NvdaGestureBindings(""));
+        int[] p={7};
+        event(0,MotionEvent.ACTION_DOWN,p,0,0);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
+        event(610,MotionEvent.ACTION_MOVE,p,60,0);
+        event(630,MotionEvent.ACTION_UP,p,90,0);
+        event(900,MotionEvent.ACTION_DOWN,p,0,0);
+        event(920,MotionEvent.ACTION_MOVE,p,70,70);
+        event(940,MotionEvent.ACTION_UP,p,90,90);
+        detector.setSwipeSettings(NvdaGesturePreferences.defaults());
+        event(1000,MotionEvent.ACTION_DOWN,p,0,0);
+        event(1020,MotionEvent.ACTION_MOVE,p,70,0);
+        assertEquals(List.of("1:hold"),commands);
+        event(1040,MotionEvent.ACTION_UP,p,100,0);
+        assertEquals(List.of("1:hold","1:right"),commands);
+    }
 }

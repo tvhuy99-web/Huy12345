@@ -1,25 +1,32 @@
 package com.winlator.accessibility;
 
-import java.util.ArrayList;
 
 final class NvdaSwipePath {
     private static final int MAX_POINTS = 512;
-    private final ArrayList<float[]> points = new ArrayList<>();
+    // Reuse trace storage between strokes, allocating only up to the longest path seen.
+    private final float[][] samples=new float[MAX_POINTS][];
+    private int size;
     private boolean overflow;
 
-    void reset() { points.clear(); overflow = false; }
+    void reset() { size=0; overflow=false; }
 
-    void add(float x, float y) { append(new float[]{x, y}); }
-
-    void addPair(float x1, float y1, float x2, float y2) {
-        append(new float[]{(x1+x2)*.5f, (y1+y2)*.5f, x1, y1, x2, y2});
+    void add(float x,float y) {append(x,y,0,0,0,0,2);}
+    void addPair(float x1,float y1,float x2,float y2) {
+        append((x1+x2)*.5f,(y1+y2)*.5f,x1,y1,x2,y2,6);
     }
-
-    private void append(float[] point) {
-        if (overflow) return;
-        if (!points.isEmpty() && java.util.Arrays.equals(points.get(points.size()-1), point)) return;
-        if (points.size() >= MAX_POINTS) { overflow = true; return; }
-        points.add(point);
+    private void append(float x,float y,float x1,float y1,float x2,float y2,int width) {
+        if(overflow)return;
+        if(size>0) {
+            float[] last=samples[size-1];
+            if(last.length==width&&last[0]==x&&last[1]==y
+                    &&(width==2||(last[2]==x1&&last[3]==y1&&last[4]==x2&&last[5]==y2)))return;
+        }
+        if(size==MAX_POINTS) {overflow=true;return;}
+        float[] point=samples[size];
+        if(point==null||point.length!=width)samples[size]=point=new float[width];
+        size++;
+        point[0]=x;point[1]=y;
+        if(width==6) {point[2]=x1;point[3]=y1;point[4]=x2;point[5]=y2;}
     }
 
     private static String cardinal(float dx, float dy, float minimum, float axisRatio) {
@@ -40,7 +47,7 @@ final class NvdaSwipePath {
     }
 
     private boolean fitsLeg(int from, int to, String direction, float distance, boolean turn) {
-        float[] start = points.get(from), end = points.get(to);
+        float[] start = samples[from], end = samples[to];
         float dx = end[0]-start[0], dy = end[1]-start[1];
         float length = (float)Math.hypot(dx,dy);
 
@@ -48,7 +55,7 @@ final class NvdaSwipePath {
         if(turn) deviation=Math.max(deviation,length*.28f);
         float peak = 0;
         for (int i=from+1; i<=to; i++) {
-            float[] p = points.get(i);
+            float[] p = samples[i];
             float x = p[0]-start[0], y = p[1]-start[1];
             float progress = along(direction,x,y);
 
@@ -66,7 +73,7 @@ final class NvdaSwipePath {
                 float fingerDeviation = turn ? Math.max(distance*.75f, fingerLength*.28f) : distance*.75f;
                 float fingerPeak = 0;
                 for (int j=from+1; j<=to; j++) {
-                    float[] p = points.get(j);
+                    float[] p = samples[j];
                     float px=p[i]-start[i], py=p[i+1]-start[i+1];
                     float step=along(direction,px,py);
                     if (fingerPeak-step > distance*.65f || step < -distance*.65f
@@ -79,12 +86,12 @@ final class NvdaSwipePath {
     }
 
     String relativeShape(float density) {
-        if(points.isEmpty())return "empty";
-        int last=points.size()-1, samples=Math.min(12,points.size());
-        float[] start=points.get(0);
-        StringBuilder out=new StringBuilder("samples=").append(points.size()).append("; relativeDp=");
-        for(int i=0;i<samples;i++) {
-            float[] point=points.get(samples==1?0:i*last/(samples-1));
+        if(size==0)return "empty";
+        int last=size-1, count=Math.min(12,size);
+        float[] start=samples[0];
+        StringBuilder out=new StringBuilder("samples=").append(size).append("; relativeDp=");
+        for(int i=0;i<count;i++) {
+            float[] point=samples[count==1?0:i*last/(count-1)];
             if(i>0)out.append('>');
             out.append(Math.round((point[0]-start[0])/density)).append(',').append(Math.round((point[1]-start[1])/density));
         }
@@ -92,15 +99,15 @@ final class NvdaSwipePath {
     }
 
     String resolve(float distance, float axisRatio) {
-        if (overflow || points.size()<2) return null;
-        int last = points.size()-1;
-        float[] start = points.get(0), end = points.get(last);
+        if (overflow || size<2) return null;
+        int last = size-1;
+        float[] start = samples[0], end = samples[last];
         String best = null;
         float score = 0;
 
         float legMin = distance*.85f;
         for (int i=1; i<last; i++) {
-            float[] pivot = points.get(i);
+            float[] pivot = samples[i];
             float ax=pivot[0]-start[0], ay=pivot[1]-start[1];
             float bx=end[0]-pivot[0], by=end[1]-pivot[1];
             String first=cardinal(ax,ay,legMin,axisRatio), second=cardinal(bx,by,legMin,axisRatio);

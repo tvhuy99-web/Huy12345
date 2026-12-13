@@ -50,11 +50,11 @@ public class NvdaGestureSensitivityControlsTest {
         assertEquals(3,bars.size());
         assertNotNull(reset);
         for(SeekBar bar:bars) {
-            assertEquals(2,bar.getMax());
+            assertEquals(bar==bars.get(0)?3:2,bar.getMax());
             assertTrue(bar.isFocusable());
             assertNotNull(bar.getContentDescription());
         }
-        bars.get(0).setProgress(0);
+        bars.get(0).setProgress(1);
         bars.get(1).setProgress(1);
         bars.get(2).setProgress(2);
         NvdaGesturePreferences tuned=NvdaGesturePreferences.read(preferences);
@@ -82,5 +82,24 @@ public class NvdaGestureSensitivityControlsTest {
         assertNotNull(box);assertFalse(box.isChecked());assertFalse(box.getText().toString().isEmpty());
         box.performClick();assertTrue(NvdaGesturePreferences.allowRiskyRecovery(preferences));
         box.performClick();assertFalse(NvdaGesturePreferences.allowRiskyRecovery(preferences));
+    }
+
+    @Test public void presetsCanBeTunedAndResetIndependentlyOfBindings() {
+        preferences.edit().clear().putInt(NvdaGesturePreferences.DISTANCE,0).commit();
+        assertEquals(32,NvdaGesturePreferences.read(preferences).distanceDp());
+        LinearLayout root=new LinearLayout(context);
+        NvdaGestureSensitivityControls.add(context,root,preferences);
+        Button speed=(Button)root.getChildAt(1);
+        speed.performClick();assertEquals(NvdaGesturePreferences.FAST,NvdaGesturePreferences.read(preferences).speed);
+        speed.performClick();assertEquals(24,NvdaGesturePreferences.read(preferences).distanceDp());
+        ((SeekBar)root.getChildAt(3)).setProgress(2);
+        root.getChildAt(4).performClick();root.getChildAt(5).performClick();
+        NvdaGesturePreferences current=NvdaGesturePreferences.read(preferences);
+        assertEquals(48,current.distanceDp());assertEquals(NvdaGesturePreferences.GAME,current.speed);
+        assertTrue(current.slide);assertFalse(current.smartDouble);
+        root.getChildAt(root.getChildCount()-1).performClick();
+        current=NvdaGesturePreferences.read(preferences);
+        assertEquals(NvdaGesturePreferences.STANDARD,current.speed);
+        assertFalse(current.slide);assertTrue(current.smartDouble);
     }
 }

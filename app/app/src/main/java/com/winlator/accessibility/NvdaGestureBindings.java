@@ -76,9 +76,25 @@ public final class NvdaGestureBindings {
             default:return true;
         }
     }
+    // Only a plain movement key can be committed before lift. A mapped turn
+    // must still get the whole stroke, even if its first leg looks straight.
+    String movementKey(String direction,boolean game) {
+        for(String next:DIRECTIONS) {
+            if(!direction.equals(next)&&!"none".equals(action(id(1,direction+"_"+next))))return null;
+        }
+        String value=shortcutFor(action(id(1,direction)));
+        if(value==null)return null;
+        String key=value.toLowerCase(Locale.ROOT);
+        switch(key) {
+            case "up":case "down":case "left":case "right":return key;
+            case "w":case "a":case "s":case "d":return game?key:null;
+            default:return null;
+        }
+    }
+    boolean needsTripleWait(int fingers) {return !"none".equals(action(id(fingers,"triple")));}
     public boolean needsMultiTapWait(int fingers) {
         if(!"none".equals(action(id(fingers,"double"))))return true;
-        if(!"none".equals(action(id(fingers,"triple"))))return true;
+        if(needsTripleWait(fingers))return true;
         return fingers<=2 && !"none".equals(action(id(fingers,"double_hold")));
     }
     public void set(String id,String action) {

@@ -7,6 +7,20 @@ import java.util.*;
 public final class NvdaGestureRecognizer {
     public interface Listener { void onGesture(int fingers, String gesture); }
     public interface TapWaitPolicy { boolean shouldWaitForMultiTap(int fingers); }
+    interface LiveSwipe {
+        boolean start(String direction,boolean hold);
+        boolean turn(String direction);
+        void release();
+    }
+    private LiveSwipe liveSwipe;
+    private java.util.function.IntPredicate tripleWait=fingers->true;
+    private String liveDirection;
+    private float anchorX,anchorY;
+    private boolean sliding,earlyChecked;
+    void setLiveSwipe(LiveSwipe listener) {liveSwipe=listener;}
+    void setTripleWaitPolicy(java.util.function.IntPredicate policy) {tripleWait=policy;}
+    long downMs() {return downTime;}
+    long eventMs() {return lastEventTime;}
     public interface CancelledTapPolicy { boolean allow(int fingers,String kind); }
     private static final long TAP_MAX=320, MULTI_TAP_MAX=520, LIVE_HOLD_MS=550, HOLD_MAX=3000, TAP_GAP=250, JOIN_MAX=300, MULTI_JOIN_MAX=400, SPLIT_HOLD_MIN=140;
     private static final float AGREEMENT=.72f;
@@ -80,6 +94,8 @@ public final class NvdaGestureRecognizer {
     }
     private void resetSession() {
         cancelLiveHold();
+        if(sliding)liveSwipe.release();
+        liveDirection=null;sliding=earlyChecked=false;
         session=false;active.clear();traces.clear();
         primaryId=splitId=-1;splitDownTime=splitUpTime=0;splitLateJoin=splitTapDone=holdFired=false;
         rejectReason="";
@@ -124,6 +140,7 @@ public final class NvdaGestureRecognizer {
     private boolean still() {
         float base=fingers>=3?32*density:28*density;
         float threshold=Math.min(base,distance*.6f);
+        if(fingers==1)return traces.get(primaryId).maximumMovement<=threshold;
         for(Trace trace:traces.values())if(trace.maximumMovement>threshold)return false;
         return true;
     }
@@ -147,9 +164,13 @@ public final class NvdaGestureRecognizer {
     }
     private boolean matchesActive(MotionEvent event) {
         if(active.size()!=event.getPointerCount())return false;
-        Set<Integer> ids=new HashSet<>();
-        for(int i=0;i<event.getPointerCount();i++)ids.add(event.getPointerId(i));
-        return ids.equals(active);
+        int ids=0;
+        for(int i=0;i<event.getPointerCount();i++) {
+            int id=event.getPointerId(i);
+            if(!active.contains(id)||(ids&(1<<id))!=0)return false;
+            ids|=1<<id;
+        }
+        return true;
     }
     private void noteReject(String reason) {if(rejectReason.isEmpty())rejectReason=reason;}
     private String classify(long time) {
@@ -207,6 +228,9 @@ public final class NvdaGestureRecognizer {
     }
     private void finish(long time) {
         if(holdFired) {record("UP","đã_phát_giữ",time);resetSession();return;}
+        if(swipeSettings.speed!=NvdaGesturePreferences.STANDARD&&!Objects.equals(sessionOwner,tapContext.get())) {
+            clearPending();resetSession();return;
+        }
         int count=fingers;String kind=classify(time);
         String outcome=kind!=null?kind:(rejectReason.isEmpty()?"bỏ":"bỏ("+rejectReason+")");
         record("UP",outcome,time);resetSession();
@@ -237,7 +261,10 @@ public final class NvdaGestureRecognizer {
         if(pending!=null&&Objects.equals(sessionOwner,pendingOwner)&&pendingFingers==count&&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
             taps++;
             pendingRecovered|=recovered;
-            if(taps==3) {boolean synthetic=pendingRecovered;clearPending();emitTap(count,3,synthetic);return;}
+            if(taps==3 || (taps==2&&!pendingRecovered&&swipeSettings.smartDouble&&!tripleWait.test(count))) {
+                int number=taps;boolean synthetic=pendingRecovered;
+                clearPending();emitTap(count,number,synthetic);return;
+            }
         } else {
             if(recovered)clearPending();else flushPending();
 
@@ -279,6 +306,44 @@ public final class NvdaGestureRecognizer {
         return true;
     }
 
+    private void tryLiveSwipe(long time) {
+        if(earlyChecked||liveSwipe==null||swipeSettings.speed==NvdaGesturePreferences.STANDARD
+                ||invalid||released||fingers!=1||holdFired||pending!=null||time<downTime||time-downTime>swipeMax)return;
+        Trace trace=traces.get(primaryId);
+        float dx=trace.x-trace.startX,dy=trace.y-trace.startY;
+        if(Math.max(Math.abs(dx),Math.abs(dy))<distance)return;
+        String dir=direction(dx,dy);
+        if(dir==null)return;
+        earlyChecked=true;
+        // Check the entire batch, including historical samples and reversals.
+        if(!dir.equals(singlePath.resolve(distance,axisRatio)))return;
+        if(sessionOwner==null||!sessionOwner.equals(tapContext.get())) {invalid=true;return;}
+        boolean hold=swipeSettings.speed==NvdaGesturePreferences.GAME&&swipeSettings.slide;
+        if(!liveSwipe.start(dir,hold))return;
+        cancelLiveHold();
+        liveDirection=dir;sliding=hold;
+        anchorX=trace.x;anchorY=trace.y;
+        record("MOVE",hold?"giữ_hướng":"vuốt_sớm",time);
+    }
+
+    // After committing, no later UP, additional finger or timer can emit a second command.
+    private void continueLiveSwipe(MotionEvent event,int action) {
+        if(action!=MotionEvent.ACTION_MOVE||event.getPointerCount()!=1||event.getPointerId(0)!=primaryId) {
+            resetSession();return;
+        }
+        if(!sliding)return;
+        float x=event.getX(0),y=event.getY(0);
+        // Follow forward progress, retaining the perpendicular component for gradual turns.
+        if(("right".equals(liveDirection)&&x>anchorX)||("left".equals(liveDirection)&&x<anchorX))anchorX=x;
+        if(("down".equals(liveDirection)&&y>anchorY)||("up".equals(liveDirection)&&y<anchorY))anchorY=y;
+        float dx=x-anchorX,dy=y-anchorY;
+        if(Math.max(Math.abs(dx),Math.abs(dy))<distance)return;
+        String next=direction(dx,dy);
+        if(next==null||next.equals(liveDirection))return;
+        if(!sessionOwner.equals(tapContext.get())||!liveSwipe.turn(next)) {resetSession();return;}
+        liveDirection=next;anchorX=x;anchorY=y;
+    }
+
     public boolean onTouch(MotionEvent event) {
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_CANCEL ||
@@ -303,6 +368,7 @@ public final class NvdaGestureRecognizer {
         } else if(!session) {if(pendingRecovered)clearPending();return true;}
 
         lastEventTime=event.getEventTime();
+        if(liveDirection!=null) {continueLiveSwipe(event,action);return true;}
         if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN) {
             int index=event.getActionIndex(),id=event.getPointerId(index);
             long elapsed=event.getEventTime()-downTime;
@@ -336,6 +402,7 @@ public final class NvdaGestureRecognizer {
         if(action==MotionEvent.ACTION_MOVE) {
             if(NvdaDiagnosticLog.isEnabled()){moveFrames++;if(fingers>=3&&!released&&active.size()==fingers)multiMoveFrames++;}
             if(liveHold!=null&&!still())cancelLiveHold();
+            tryLiveSwipe(lastEventTime);
         }
         if(action==MotionEvent.ACTION_POINTER_UP||action==MotionEvent.ACTION_UP) {
             cancelLiveHold();

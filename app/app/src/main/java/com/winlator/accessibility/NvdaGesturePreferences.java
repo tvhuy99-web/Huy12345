@@ -8,13 +8,37 @@ final class NvdaGesturePreferences {
     static final String RISKY_RECOVERY="nvda_cancelled_risky_recovery";
     static final String ANGLE="nvda_swipe_angle_level";
     static final int DEFAULT_DISTANCE=1, DEFAULT_DURATION=2, DEFAULT_ANGLE=1;
-    private static final int[] DISTANCES={32,48,72};
+    static final String SPEED="nvda_touch_speed", SLIDE="nvda_slide_hold", SMART="nvda_smart_double";
+    static final int STANDARD=0, FAST=1, GAME=2;
+    // Preserve the existing preference values for 32, 48 and 72 dp.
+    private static final int[] DISTANCES={32,48,72,24};
+    static final int[] DISTANCE_ORDER={3,0,1,2};
+    final int speed;
+    final boolean slide,smartDouble;
+    int distanceIndex() {
+        for(int i=0;i<DISTANCE_ORDER.length;i++)if(DISTANCE_ORDER[i]==distanceLevel)return i;
+        throw new IllegalStateException();
+    }
+    static void preset(SharedPreferences prefs,int speed) {
+        int distance=speed==GAME?3:speed==FAST?0:DEFAULT_DISTANCE;
+        prefs.edit().putInt(SPEED,speed).putInt(DISTANCE,distance).apply();
+    }
+    static void reset(SharedPreferences prefs) {
+        prefs.edit().remove(SPEED).remove(SLIDE).remove(SMART)
+            .remove(DISTANCE).remove(DURATION).remove(ANGLE).apply();
+    }
     private static final long[] DURATIONS={450,750,1200};
     private static final float[] RATIOS={1.60f,1.35f,1.20f};
     final int distanceLevel,durationLevel,angleLevel;
 
     NvdaGesturePreferences(int distance,int duration,int angle) {
-        distanceLevel=clamp(distance);
+        this(distance,duration,angle,STANDARD,false,true);
+    }
+    NvdaGesturePreferences(int distance,int duration,int angle,int speed,boolean slide,boolean smart) {
+        this.speed=speed>=STANDARD&&speed<=GAME?speed:STANDARD;
+        this.slide=slide;
+        smartDouble=smart;
+        distanceLevel=distance==3?3:clamp(distance);
         durationLevel=clamp(duration);
         angleLevel=clamp(angle);
     }
@@ -25,12 +49,17 @@ final class NvdaGesturePreferences {
         return new NvdaGesturePreferences(DEFAULT_DISTANCE,DEFAULT_DURATION,DEFAULT_ANGLE);
     }
     private static int readLevel(SharedPreferences prefs,String key,int fallback) {
-        try {return clamp(prefs.getInt(key,fallback));}
+        try {return prefs.getInt(key,fallback);}
         catch(ClassCastException invalid) {return fallback;}
     }
     static NvdaGesturePreferences read(SharedPreferences prefs) {
         return new NvdaGesturePreferences(readLevel(prefs,DISTANCE,DEFAULT_DISTANCE),
-                readLevel(prefs,DURATION,DEFAULT_DURATION),readLevel(prefs,ANGLE,DEFAULT_ANGLE));
+                readLevel(prefs,DURATION,DEFAULT_DURATION),readLevel(prefs,ANGLE,DEFAULT_ANGLE),
+                readLevel(prefs,SPEED,STANDARD),flag(prefs,SLIDE,false),flag(prefs,SMART,true));
+    }
+    private static boolean flag(SharedPreferences prefs,String key,boolean fallback) {
+        try {return prefs.getBoolean(key,fallback);}
+        catch(ClassCastException invalid) {return fallback;}
     }
     static boolean allowRiskyRecovery(SharedPreferences prefs) {
         try {return prefs.getBoolean(RISKY_RECOVERY,false);}
@@ -40,6 +69,6 @@ final class NvdaGesturePreferences {
     long durationMs() {return DURATIONS[durationLevel];}
     float axisRatio() {return RATIOS[angleLevel];}
     String diagnostics() {
-        return "distanceDp="+distanceDp()+"; durationMs="+durationMs()+"; axisRatio="+axisRatio();
+        return "distanceDp="+distanceDp()+"; durationMs="+durationMs()+"; axisRatio="+axisRatio()+"; speed="+speed+"; slide="+slide+"; smartDouble="+smartDouble;
     }
 }

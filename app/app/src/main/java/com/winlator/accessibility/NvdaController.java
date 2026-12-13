@@ -10,6 +10,8 @@ import android.view.ViewGroup;
 import android.widget.*;
 import androidx.core.view.ViewCompat;
 import com.winlator.R;
+import com.winlator.xserver.XLock;
+import com.winlator.xserver.XServer;
 import com.winlator.XServerDisplayActivity;
 import org.json.JSONObject;
 import java.io.*;
@@ -76,12 +78,13 @@ public final class NvdaController implements AutoCloseable {
         keySender=new NvdaKeySender(main,new NvdaKeySender.Sink() {
             public boolean pressed(com.winlator.xserver.XKeycode key) {return activity.getXServer().keyboard.isKeyPressed(key.id);}
             public void press(com.winlator.xserver.XKeycode key) {
-                if(NvdaDiagnosticLog.isEnabled()&&(com.winlator.xserver.Keyboard.isModifier(key.id)||key.name().matches("KEY_F(?:[1-9]|1[0-2])")))
+                if(NvdaDiagnosticLog.isEnabled()&&(com.winlator.xserver.Keyboard.isModifier(key.id)||(key.name().startsWith("KEY_F")&&key.name().matches("KEY_F(?:[1-9]|1[0-2])"))))
                     NvdaDiagnosticLog.record("keys.mapping","key="+key.name()+"; code="+Byte.toUnsignedInt(key.id)+"; symbol="+activity.getXServer().keyboard.getKeysyms(Byte.toUnsignedInt(key.id),1)[0]);
                 if(!activity.getXServer().injectVerifiedKeyPress(key))throw new IllegalStateException("No X keyboard target");}
             public void release(com.winlator.xserver.XKeycode key) {if(!activity.getXServer().keyboard.isPhysicalKeyPressed(key.id))activity.getXServer().injectKeyRelease(key);}
         });
         keySender.setKeyHoldMs(NvdaKeySender.readKeyHoldMs(preferences));
+        activity.getXServer().windowManager.setBeforeFocusChange(this::endSlide);
         activity.getXServer().keyboard.setVirtualKeyOwner(k -> keySender.isKeyHeld(k) || keySender.isKeyOwned(k));
         base = new File(activity.getContainer().getRootDir(),".wine/drive_c/winlator-nvda");
         state = new File(base,"config/winlator-status.json");
@@ -197,7 +200,7 @@ public final class NvdaController implements AutoCloseable {
     }
     public static boolean autoStart(SharedPreferences preferences) { return preferences.getBoolean(AUTO_START,true); }
     public void onWineReady() { if (autoStart(preferences)) start(); }
-    public void cancelKeys() { keySender.cancel(); }
+    public void cancelKeys() { endSlide();keySender.cancel(); }
     public boolean toggleHoldShortcut(NvdaShortcut shortcut) {
         if (closed || !active) return false;
         return keySender.toggleHold(shortcut);
@@ -221,7 +224,7 @@ public final class NvdaController implements AutoCloseable {
             if(ready)setStatus(R.string.nvda_resuming);
         }
         if(androidSpeech!=null)androidSpeech.setActive(active);
-        if(!active) {clearEditPrompt();inputEpoch++;commands.getQueue().clear();keyCommands.getQueue().clear();feedback.cancel();keySender.cancel();}
+        if(!active) {clearEditPrompt();inputEpoch++;commands.getQueue().clear();keyCommands.getQueue().clear();feedback.cancel();cancelKeys();}
     }
     private void setStatus(int message) {
         if(status!=message)NvdaDiagnosticLog.record("runtime.status",context.getString(message));
@@ -548,7 +551,7 @@ public final class NvdaController implements AutoCloseable {
     }
     public void stop() {
         NvdaDiagnosticLog.record("runtime.stop","Stop NVDA");clearEditPrompt();
-        inputEpoch++;feedback.cancel();keyCommands.getQueue().clear();keySender.cancel();
+        inputEpoch++;feedback.cancel();keyCommands.getQueue().clear();cancelKeys();
         if(androidSpeech!=null)androidSpeech.stop();
         commands.getQueue().clear();
         retireActiveSession();
@@ -657,15 +660,53 @@ public final class NvdaController implements AutoCloseable {
         return directGameKeys();
     }
 
+    private long lastDownToPress=-1,lastEventToPress=-1;
+    private void touchPressed(long down,long event) {
+        long now=android.os.SystemClock.uptimeMillis();
+        if(down<0||event<down||event>now)return;
+        lastDownToPress=now-down;lastEventToPress=now-event;
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("touch.timing",
+                "downToXPressMs="+lastDownToPress+"; eventToXPressMs="+lastEventToPress);
+    }
+    String touchTiming() {
+        return lastDownToPress<0?context.getString(R.string.nvda_touch_timing_empty):
+                context.getString(R.string.nvda_touch_timing,lastDownToPress,lastEventToPress);
+    }
+    boolean slide(String key,boolean turn,long down,long event) {
+        if(activity==null||closed||!active)return false;
+        XServer server=activity.getXServer();
+        try(XLock lock=server.lock(XServer.Lockable.WINDOW_MANAGER,XServer.Lockable.INPUT_DEVICE)) {
+            if(!directGameKeys()||!activity.hasWindowFocus())return false;
+            if(!keySender.slide(NvdaKeySender.key(key),turn))return false;
+        }
+        touchPressed(down,event);
+        return true;
+    }
+    void endSlide() {
+        if(!keySender.sliding())return;
+        XServer server=activity.getXServer();
+        try(XLock lock=server.lock(XServer.Lockable.WINDOW_MANAGER,XServer.Lockable.INPUT_DEVICE)) {
+            keySender.endSlide();
+        }
+    }
+
     public void shortcut(NvdaShortcut shortcut,CommandResult callback) {
+        shortcut(shortcut,callback,-1,-1);
+    }
+    void shortcut(NvdaShortcut shortcut,CommandResult callback,long down,long event) {
         if (closed || !active) { callback.done(false); return; }
         final long shortcutStartedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
         final int speechTicket=speechEpoch;
         // Direct input is opt-in and bound to the exact window selected by the player.
         boolean direct=directGameKeys() && !shortcut.modifiers.contains("windows")
-            && !shortcut.key.equals("windows") && !shortcut.canonical().equals("alt+tab")
-            && !shortcut.canonical().equals("alt+shift+tab") && !shortcut.canonical().equals("alt+f4");
+            && !shortcut.key.equals("windows");
+        if(direct&&shortcut.modifiers.contains("alt")) {
+            String chord=shortcut.canonical();
+            direct=!chord.equals("alt+tab")&&!chord.equals("alt+shift+tab")&&!chord.equals("alt+f4");
+        }
+        Runnable pressed=down>=0&&shortcut.isSingleKeyTap()?()->touchPressed(down,event):null;
         if (!shortcut.isSingleKeyTap() || direct) {
+            final com.winlator.xserver.Window target=direct?directGameWindow:null;
             int session=generation,epoch=inputEpoch;
             boolean queued=keySender.send(shortcut,()->{
                 if(!closed&&active&&session==generation&&epoch==inputEpoch) {
@@ -673,9 +714,9 @@ public final class NvdaController implements AutoCloseable {
                 }
             },()->{
                 NvdaDiagnosticLog.record("key.delivery.failed","direct="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
-                requestFocusRecovery(session,epoch);
+                if(target==null)requestFocusRecovery(session,epoch);
                 callback.done(false);
-            });
+            },direct?()->directGameWindow==target&&directGameKeys()&&(down<0||activity.hasWindowFocus()):null,pressed);
             if(!queued) {
                 NvdaDiagnosticLog.record("key.delivery.rejected","direct="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
                 callback.done(false);
@@ -707,7 +748,7 @@ public final class NvdaController implements AutoCloseable {
                 NvdaDiagnosticLog.record("key.delivery.failed","id="+id);
                 requestFocusRecovery(session,epoch);
                 callback.done(false);
-            });
+            },null,pressed);
             if(!queued) {
                 NvdaDiagnosticLog.record("key.delivery.rejected","id="+id);
                 callback.done(false);
@@ -873,6 +914,9 @@ public final class NvdaController implements AutoCloseable {
         box.addView(keyHoldButton,new LinearLayout.LayoutParams(-1,-2));
         keyHoldButton.setOnClickListener(v->showKeyHoldDialog(keyHoldButton));
         NvdaGestureSensitivityControls.add(activity,box,preferences);
+        TextView timing=new TextView(activity);
+        timing.setText(touchTiming());
+        box.addView(timing);
         ScrollView scroll=new ScrollView(activity);
         scroll.setFillViewport(true);
         scroll.addView(box);
@@ -942,10 +986,11 @@ public final class NvdaController implements AutoCloseable {
     @Override public void close() {
         NvdaDiagnosticLog.record("runtime.close","Closing runtime bridge");collectDiagnostics();
         closed=true;
+        if(activity!=null)activity.getXServer().windowManager.setBeforeFocusChange(null);
         if(diagnosticTask!=null)diagnosticTask.cancel(false);
         if(resourceTask!=null)resourceTask.cancel(false);
         try {runtimeDiagnostics.revoke(new File(base,"config"));}catch(IOException error){NvdaDiagnosticLog.error("diagnostic.revoke",error);}
-        inputEpoch++;feedback.cancel();keyCommands.shutdownNow();if(diagnosticWorker!=null)diagnosticWorker.shutdownNow();keySender.cancel();generation++;main.removeCallbacksAndMessages(null);if(worker instanceof ExecutorService)((ExecutorService)worker).shutdownNow();commands.shutdownNow();
+        inputEpoch++;feedback.cancel();keyCommands.shutdownNow();if(diagnosticWorker!=null)diagnosticWorker.shutdownNow();cancelKeys();generation++;main.removeCallbacksAndMessages(null);if(worker instanceof ExecutorService)((ExecutorService)worker).shutdownNow();commands.shutdownNow();
         if(androidSpeech!=null)androidSpeech.close();
         if(dialog!=null && dialog.isShowing())dialog.dismiss();
     }

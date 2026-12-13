@@ -7,7 +7,20 @@ public final class NvdaDiagnosticLog {
     public static final int MAX_CHARACTERS=2000000;
     private static final NvdaDiagnosticLog INSTANCE=new NvdaDiagnosticLog();
     private final ArrayDeque<String> entries=new ArrayDeque<>();
-    private final SimpleDateFormat clock=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT);
+    private final SimpleDateFormat clock=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss",Locale.ROOT);
+    private long cachedSecond=-1;
+    private String secondText;
+    private static final java.util.regex.Pattern UNSAFE_CATEGORY=java.util.regex.Pattern.compile("[^a-zA-Z0-9_.-]");
+    // Several events usually share a timestamp. Format the date just once per second.
+    private String timestamp() {
+        long now=System.currentTimeMillis();
+        if(now/1000!=cachedSecond) {
+            cachedSecond=now/1000;
+            secondText=clock.format(new Date(now));
+        }
+        long ms=now%1000;
+        return secondText+(ms<10?".00":ms<100?".0":".")+ms+"Z";
+    }
     private int characters;private long sequence,removed;
     private volatile boolean enabled=true;
     private volatile String epoch=newEpoch();
@@ -33,12 +46,12 @@ public final class NvdaDiagnosticLog {
     public synchronized void append(String category,String details) {
         if(!enabled)return;
         String value=String.valueOf(details).replace("\r","\\r").replace("\n","\\n");
-        String kind=String.valueOf(category).replaceAll("[^a-zA-Z0-9_.-]","_");
+        String kind=UNSAFE_CATEGORY.matcher(String.valueOf(category)).replaceAll("_");
         if(kind.length()>48)kind=kind.substring(0,48);
         for(int at=0;at<value.length()||at==0;) {
             int end=Math.min(value.length(),at+4000);
             if(end<value.length()&&Character.isHighSurrogate(value.charAt(end-1)))end--;
-            String entry=clock.format(new Date())+" #"+(++sequence)+" ["+kind+"] "+value.substring(at,end)+"\n";
+            String entry=timestamp()+" #"+(++sequence)+" ["+kind+"] "+value.substring(at,end)+"\n";
             entries.addLast(entry);characters+=entry.length();
             while(characters>MAX_CHARACTERS) {characters-=entries.removeFirst().length();removed++;}
             at=end;if(at==value.length())break;
@@ -74,6 +87,14 @@ public final class NvdaDiagnosticLog {
     }
     public static String shortcut(String text) {
         if(text==null)return "null";
+        if(text.length()==1) {
+            char c=text.charAt(0);
+            if((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9'))return "[phím nhập liệu đã che]";
+        }
+        switch(text) {
+            case "UP":case "DOWN":case "LEFT":case "RIGHT":case "ENTER":return text.toLowerCase(Locale.ROOT);
+            case "up":case "down":case "left":case "right":case "enter":return text;
+        }
         try {
             NvdaShortcut value=NvdaShortcut.parse(text);
             for(NvdaShortcut step:value.steps) {

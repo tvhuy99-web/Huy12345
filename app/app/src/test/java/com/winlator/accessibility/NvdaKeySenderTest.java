@@ -265,4 +265,39 @@ public class NvdaKeySenderTest {
         bad.onDone("pcm");
         assertThrows(java.io.IOException.class,()->bad.writeToPeer(new java.io.DataOutputStream(b)));
     }
+
+    @Test public void slideReleasesBeforeTurningAndCannotRestartAfterFocusLoss() {
+        Output out=new Output();NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        assertTrue(sender.slide(XKeycode.KEY_UP,false));
+        assertTrue(sender.isKeyOwned(XKeycode.KEY_UP));
+        assertTrue(sender.slide(XKeycode.KEY_RIGHT,true));
+        sender.endSlide();
+        assertFalse(sender.slide(XKeycode.KEY_UP,true));
+        sender.cancel();
+        assertEquals(List.of("+KEY_UP","-KEY_UP","+KEY_RIGHT","-KEY_RIGHT"),out.events);
+        assertTrue(out.held.isEmpty());
+    }
+    @Test public void slideDoesNotReleasePhysicalOrPersistentKeysAndRollsBackFailedPress() {
+        Output out=new Output() {
+            @Override public void press(XKeycode k) {super.press(k);if(k==XKeycode.KEY_D)throw new IllegalStateException();}
+        };
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        out.held.add(XKeycode.KEY_UP);
+        assertFalse(sender.slide(XKeycode.KEY_UP,false));
+        assertFalse(sender.slide(XKeycode.KEY_D,false));
+        assertTrue(sender.toggleHold(NvdaShortcut.parse("C")));
+        assertFalse(sender.slide(XKeycode.KEY_RIGHT,false));sender.endSlide();
+        assertEquals(Set.of(XKeycode.KEY_UP,XKeycode.KEY_C),out.held);
+        sender.cancel();assertEquals(Set.of(XKeycode.KEY_UP),out.held);
+    }
+    @Test public void directQueueRechecksTargetAndTimesPressBeforeTimedRelease() {
+        Output out=new Output();NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        List<String> seen=new ArrayList<>();
+        sender.send(NvdaShortcut.parse("Up"),()->seen.add("done"),()->fail(),()->true,()->seen.add("press"));
+        sender.send(NvdaShortcut.parse("Right"),()->fail(),()->seen.add("blocked"),()->false,()->fail());
+        assertEquals(List.of("press"),seen);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        assertEquals(List.of("press","done","blocked"),seen);
+        assertEquals(List.of("+KEY_UP","-KEY_UP"),out.events);
+    }
 }
