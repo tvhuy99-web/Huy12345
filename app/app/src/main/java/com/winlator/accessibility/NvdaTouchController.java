@@ -103,11 +103,18 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             if(mode==Mode.NORMAL&&touchSettings.speed!=NvdaGesturePreferences.STANDARD
                     &&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
                 surface.requestUnbufferedDispatch(event);
+                if(touchSettings.speed==NvdaGesturePreferences.GAME&&!touchSettings.slide&&!holdMode
+                        &&pendingComboRemaining==0&&!modifiers.isHeld()&&!nvda.hasHeldKeys()
+                        &&!activity.getXServer().keyboard.getModifiersMask().isSet(CHORD_MODIFIERS))
+                    nvda.prepareSwipe(event.getEventTime());
             }
         }
-        return touchInput.dispatch(event,available);
+        boolean consumed=touchInput.dispatch(event,available);
+        if(!consumed||event.getActionMasked()==MotionEvent.ACTION_UP||event.getActionMasked()==MotionEvent.ACTION_CANCEL)
+            nvda.cancelSwipe();
+        return consumed;
     }
-    public void cancelTouchInput() {touchInput.cancel();if(manualActions==null||!manualActions.isShowing()){modifiers.clear();clearHoldAndCombo(true);}}
+    public void cancelTouchInput() {nvda.cancelSwipe();touchInput.cancel();if(manualActions==null||!manualActions.isShowing()){modifiers.clear();clearHoldAndCombo(true);}}
     public void openMenu() {openMenu("nút Quay lại");}
     private void openMenu(String source) {
         if(!isEnabled())return;
@@ -401,13 +408,22 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     // X Shift, Control, Mod1 (Alt) and Mod4 (Windows). Lock keys are harmless.
     private static final int CHORD_MODIFIERS=1|4|8|64;
+    private boolean deferMovement(int fingers,String reason) {
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.deferred",
+                "fingers="+fingers+"; reason="+reason+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
+        return false;
+    }
     private boolean movement(int fingers,String direction,boolean hold,boolean turn) {
         if(mode!=Mode.NORMAL||holdMode||pendingComboRemaining!=0||modifiers.isHeld()||nvda.hasHeldKeys()
                 ||activity.getXServer().keyboard.getModifiersMask().isSet(CHORD_MODIFIERS)
-                ||activity.getXServer().windowManager.getFocusedWindow()==null)return false;
+                ||activity.getXServer().windowManager.getFocusedWindow()==null)return deferMovement(fingers,"context");
         boolean direct=nvda.directGameKeys();
         String key=bindings.liveMovement(fingers,direction,touchSettings,direct);
-        if(key==null)return false;
+        if(key==null) {
+            if(!turn&&NvdaDiagnosticLog.isEnabled())deferMovement(fingers,hold&&!direct?"slideRequiresDirect":
+                bindings.reservedTurn(fingers,direction)?"reservedTurn":"binding");
+            return false;
+        }
         if(hold&&!nvda.slide(key,turn,gestures.downMs(),gestures.eventMs()))return false;
         if(!turn) {
             beginGesture(fingers,direction);
@@ -423,6 +439,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(rescueUsed) {rescueUsed=false;rescueVoice.stop();}
         nvda.discardSpeechFeedback();
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recognized","fingers="+fingers+"; kind="+kind+"; mode="+mode);
+        if(!(kind.startsWith("up")||kind.startsWith("down")||kind.startsWith("left")||kind.startsWith("right")))
+            nvda.cancelSwipe();
         currentGesture=NvdaGestureBindings.id(fingers,kind);
     }
     private void gesture(int fingers,String kind) {

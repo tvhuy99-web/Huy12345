@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
@@ -89,7 +90,7 @@ public final class NvdaController implements AutoCloseable {
             public void release(com.winlator.xserver.XKeycode key) {if(!activity.getXServer().keyboard.isPhysicalKeyPressed(key.id))activity.getXServer().injectKeyRelease(key);}
         });
         keySender.setKeyHoldMs(NvdaKeySender.readKeyHoldMs(preferences));
-        activity.getXServer().windowManager.setBeforeFocusChange(this::endSlide);
+        activity.getXServer().windowManager.setBeforeFocusChange(()->{focusVersion++;endSlide();});
         activity.getXServer().keyboard.setVirtualKeyOwner(k -> keySender.isKeyHeld(k) || keySender.isKeyOwned(k));
         base = new File(activity.getContainer().getRootDir(),".wine/drive_c/winlator-nvda");
         state = new File(base,"config/winlator-status.json");
@@ -221,7 +222,7 @@ public final class NvdaController implements AutoCloseable {
     }
     public static boolean autoStart(SharedPreferences preferences) { return preferences.getBoolean(AUTO_START,true); }
     public void onWineReady() { if (autoStart(preferences)) start(); }
-    public void cancelKeys() { endSlide();keySender.cancel(); }
+    public void cancelKeys() { cancelSwipe();gameWindow=null;endSlide();keySender.cancel(); }
     public boolean toggleHoldShortcut(NvdaShortcut shortcut) {
         if (closed || !active) return false;
         return keySender.toggleHold(shortcut);
@@ -647,7 +648,48 @@ public final class NvdaController implements AutoCloseable {
         if(queuedMessage!=null)commands.remove(queuedMessage);
         queuedMessage=null;feedback.discardPending();
     }
+    private volatile int focusVersion;
+    private int gameFocusVersion;
+    private com.winlator.xserver.Window gameWindow;
+    private String gameSession="";
+    private NvdaSwipePreparation swipe;
+
+    void cancelSwipe() {
+        if(swipe!=null)swipe.cancelled=true;
+        swipe=null;
+    }
+    private boolean current(NvdaSwipePreparation sample) {
+        return active&&!closed&&sample.current(activeSessionId,focusVersion,generation,inputEpoch,SystemClock.uptimeMillis());
+    }
+    void prepareSwipe(long down) {
+        cancelSwipe();
+        if(gameWindow==null||gameFocusVersion!=focusVersion||gameSession.isEmpty()||!gameSession.equals(activeSessionId)
+                ||closed||!active||directGameKeys()||!activity.hasWindowFocus()
+                ||gameWindow!=activity.getXServer().windowManager.getFocusedWindow()
+                ||!keyCommands.getQueue().isEmpty())return;
+        NvdaSwipePreparation sample=new NvdaSwipePreparation(gameWindow,gameSession,gameFocusVersion,generation,inputEpoch,down);
+        swipe=sample;
+        long queuedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
+        try {
+            keyCommands.execute(()->{
+                if(!current(sample)||SystemClock.uptimeMillis()-down>80)return;
+                try {
+                    String id=java.util.UUID.randomUUID().toString();
+                    JSONObject result=channel.exchange("game_prepare","",
+                        ()->current(sample)&&SystemClock.uptimeMillis()-down<=150,0,id,queuedNs);
+                    if(current(sample))sample.publish(result,SystemClock.uptimeMillis());
+                }catch(Exception error) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.error("swipe.prepare",error);}
+            });
+        }catch(RejectedExecutionException ignored) {cancelSwipe();}
+    }
     private void commandReply(String action,String text,ReplyResult callback) {
+        commandReply(action,text,null,callback);
+    }
+    private void commandReply(String action,String text,NvdaSwipePreparation sample,ReplyResult callback) {
+        // Already ready: no second file exchange, executor hop or UI post.
+        if(sample!=null&&sample.ready()!=null&&current(sample)) {
+            callback.done(sample.ready());return;
+        }
         boolean key=action.equals("shortcut"),message=action.equals("message");
         boolean replaceable=message||action.equals("external_feedback");
         if(message)discardSpeechFeedback();
@@ -668,7 +710,10 @@ public final class NvdaController implements AutoCloseable {
                 try {
                     if(!closed&&active&&session==generation&&epoch==inputEpoch&&started-queued<(key?1500:4000)) {
                         long recovery=Math.max(0,Math.min(key?1500:6000,resumeGrace-started));
-                        result=channel.exchange(action,text,()->!closed&&active&&session==generation&&epoch==inputEpoch
+                        // The single key worker serializes an in-flight preparation
+                        // before this resolution. Misses take the original route once.
+                        if(sample!=null&&current(sample))result=sample.ready();
+                        if(result==null)result=channel.exchange(action,text,()->!closed&&active&&session==generation&&epoch==inputEpoch
                             &&(!replaceable||speechTicket==speechEpoch)
                             &&(!key||android.os.SystemClock.elapsedRealtime()-queued<3000),recovery,commandId,queuedNs);
                     }else if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.expired","id="+commandId+"; "+action+"; queueWaitMs="+(started-queued));
@@ -780,19 +825,34 @@ public final class NvdaController implements AutoCloseable {
         // Never deliver a pending touch key to the replacement window.
         final com.winlator.xserver.Window origin=down>=0&&activity!=null
             ?activity.getXServer().windowManager.getFocusedWindow():null;
+        final int originVersion=focusVersion;
+        final NvdaSwipePreparation sample=swipe!=null&&current(swipe)&&swipe.claim(origin,down,shortcut)?swipe:null;
+        if(sample!=null)swipe=null;
+        else cancelSwipe();
         final java.util.function.BooleanSupplier stillFocused=origin==null?null:
-            ()->activity.hasWindowFocus()&&origin==activity.getXServer().windowManager.getFocusedWindow();
-        commandReply("shortcut",shortcut.canonical(),reply->{
+            ()->originVersion==focusVersion&&activity.hasWindowFocus()&&origin==activity.getXServer().windowManager.getFocusedWindow();
+        commandReply("shortcut",shortcut.canonical(),sample,reply->{
             if(reply!=null&&"busy".equals(reply.optString("effect"))) {NvdaDiagnosticLog.record("shortcut.busy","not executed; previous file operation pending");callback.busy();return;}
             if(reply==null||!reply.optBoolean("ok",false)) {callback.done(false);return;}
             String id=reply.optString("id","");
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("shortcut.route","id="+id+"; effect="+reply.optString("effect")+"; "+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
-            if(!"external".equals(reply.optString("effect"))) {
+            boolean prepared=sample!=null&&reply==sample.ready();
+            if(prepared&&!current(sample)) {callback.done(false);return;}
+            if(!prepared) {
+                gameWindow=origin!=null&&originVersion==focusVersion&&reply.optBoolean("observeGame",false)
+                    &&reply.optInt("swipeProtocol")==1&&"external".equals(reply.optString("effect"))?origin:null;
+                gameFocusVersion=originVersion;
+                gameSession=reply.optString("session");
+            }
+            if(sample!=null&&NvdaDiagnosticLog.current(traceEpoch))NvdaDiagnosticLog.record("swipe.route",
+                "id="+id+"; prepared="+prepared+"; afterGestureMs="+((System.nanoTime()-shortcutStartedNs)/1000000));
+            if(!prepared&&!"external".equals(reply.optString("effect"))) {
                 if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("shortcut.outcome","id="+id+"; nativeEffect="+reply.optString("effect","unknown")
                         +"; pending is not completion");
                 callback.done(true);return;
             }
             int session=generation,epoch=inputEpoch;
+            final String trigger=prepared?sample.feedback(shortcut.key,SystemClock.uptimeMillis()):id;
             final long deliveryStartedNs=NvdaDiagnosticLog.current(traceEpoch)?System.nanoTime():0;
             boolean queued=keySender.send(shortcut,()->{
                 if(!closed&&active&&session==generation&&epoch==inputEpoch) {
@@ -801,13 +861,13 @@ public final class NvdaController implements AutoCloseable {
                     if(deliveredNs!=0)NvdaDiagnosticLog.record("key.timing","id="+id+"; dispatchMs="+((deliveredNs-deliveryStartedNs)/1000000)
                         +"; totalToDeliveryMs="+((deliveredNs-shortcutStartedNs)/1000000));
                     callback.done(true);
-                    if(speechTicket==speechEpoch)feedback.request(id,reply.optBoolean("observeGame",false));
+                    if(speechTicket==speechEpoch)feedback.request(trigger,prepared||reply.optBoolean("observeGame",false));
                 }
             },()->{
                 if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("key.delivery.failed","id="+id);
                 if(stillFocused==null||stillFocused.getAsBoolean())requestFocusRecovery(session,epoch);
                 callback.done(false);
-            },stillFocused,pressed,id);
+            },prepared?()->current(sample)&&stillFocused.getAsBoolean():stillFocused,pressed,id);
             if(!queued) {
                 if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("key.delivery.rejected","id="+id);
                 callback.done(false);

@@ -80,7 +80,8 @@ public final class NvdaCommandChannel implements AutoCloseable {
             if(closed||!current.getAsBoolean()||Thread.currentThread().isInterrupted())return null;
             try {
                 JSONObject main=read(new File(config,"winlator-status.json"));
-                fast="shortcut".equals(action)&&main.optInt("keyProtocol")==1;
+                fast=("shortcut".equals(action)||"game_prepare".equals(action))&&main.optInt("keyProtocol")==1;
+                if(!fast&&"game_prepare".equals(action))return null;
                 state=fast?read(new File(config,"winlator-key-status.json")):main;
                 if(!main.optString("session").equals(state.optString("session")))state=null;
                 if(fresh(state))break;
@@ -120,7 +121,8 @@ public final class NvdaCommandChannel implements AutoCloseable {
         if(!temporary.renameTo(target)) {temporary.delete();throw new IOException("Cannot publish NVDA command");}
 
         boolean acknowledged=false,woken=false;
-        long sent=System.nanoTime(),deadline=sent+("external_feedback".equals(action)?5000000000L:3000000000L);
+        long sent=System.nanoTime(),deadline=sent+("game_prepare".equals(action)?130000000L:
+                "external_feedback".equals(action)?5000000000L:3000000000L);
         String diagnosticEpoch=queuedNs!=0?NvdaDiagnosticLog.activeEpoch():null;
         try {
             while(System.nanoTime()<deadline) {
@@ -148,7 +150,7 @@ public final class NvdaCommandChannel implements AutoCloseable {
             }
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.timeout","id="+id+"; action="+action+"; elapsedMs="+((System.nanoTime()-sent)/1000000));return null;
         }finally {
-            if(fast&&!acknowledged) {
+            if(fast&&!acknowledged&&!"game_prepare".equals(action)) {
                 try(OutputStream ignored=new FileOutputStream(new File(config,"winlator-key-cancel-"+id))) {
                     if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancel.marker","id="+id);
                 }catch(IOException e) {NvdaDiagnosticLog.error("command.cancel.marker.failed",e);}

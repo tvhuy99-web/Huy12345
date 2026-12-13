@@ -1524,6 +1524,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._keyStop = threading.Event()
         self._pendingGuiKey = None
         self._latestKeyId = None
+        self._preparedSwipes = deque(maxlen=4)
         self._lastDialog = None
         wpt = globals().get('WizardPageTracker')
         self._wizardTracker = wpt() if wpt is not None else None
@@ -2194,6 +2195,46 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if getattr(self, '_diagnosticEnabled', False):
             self._trace(kind, json.dumps(context, ensure_ascii=False))
 
+    def _prepare_swipe(self, request):
+        # Read only. A DOWN may turn into a tap, a corner, or a cancellation.
+        # Do not supersede the last real key or arm a speech timer here.
+        started = time.monotonic()
+        sample = None
+        if (not self._pendingGuiKey and not self._wfmPending and self._foreign_foreground()
+                and not self._protected_focus()):
+            focus = native_focus_identity()
+            sample = game_list_sample(focus, budget_ms=80)
+        ready = time.monotonic()
+        valid = (sample is not None and ready-started < .13 and native_focus_identity() == focus
+                 and not self._protected_focus())
+        if valid:
+            with self._requestLock:
+                self._preparedSwipes.append(dict(id=request['id'], started=ready,
+                                                  focus=focus, gameSample=sample, keyChannel=True))
+        self._reply(request, valid, 'prepared' if valid else 'unavailable')
+
+    def _commit_swipe(self, trigger, category, held_ms):
+        # The Android side confirms X delivery. This message can only observe,
+        # never execute or replay a shortcut. Discard older pending samples.
+        with self._requestLock:
+            key = next((k for k in self._preparedSwipes if k['id'] == trigger), None)
+            if key is None or time.monotonic()-key['started'] > 1 or held_ms > 350:
+                return False
+        if self._protected_focus() or native_focus_identity() != key['focus']:
+            return False
+        with self._requestLock:
+            if not any(k is key for k in self._preparedSwipes):
+                return False
+            while self._preparedSwipes.popleft() is not key:
+                pass
+            # Exclude speech from the part of the stroke before recognition.
+            key['started'] = min(time.monotonic(), key['started'] + held_ms/1000.0)
+            key['shortcut'] = ''
+            key['_arrow'] = category == 'arrow'
+            self._latestKeyId = trigger
+            self._externalKeys.append(key)
+            return True
+
     def _remember_external_key(self, request):
         if self._diagnosticEnabled:
             request['_baselineAt'] = time.monotonic()
@@ -2230,12 +2271,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         reply = dict(version=1, session=self._session, id=request.get('id',''), ok=bool(ok), effect=effect)
         if game:
             reply['observeGame'] = True
+            reply['swipeProtocol'] = 1
         if self._diagnosticEnabled:
             accepted = request.get('_acceptedAt')
             elapsed = round((time.monotonic()-accepted)*1000) if accepted is not None else None
         if text is not None:
             reply['text'] = text[:2048]
-        if request.get('_keyChannel') and self._latestKeyId not in (None, request.get('id')):
+        if (request.get('_keyChannel') and request.get('action') != 'game_prepare'
+                and self._latestKeyId not in (None, request.get('id'))):
             if self._diagnosticEnabled:
                 self._trace('reply.stale', 'id=' + request.get('id','') + '; not overwriting the newer key acknowledgement')
         else:
@@ -2441,7 +2484,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if before['count'] == sample['count'] == 0 and not saw_reset:
                     max_attempts = 17
                     poll_ms = 50 if attempt < 2 else 100 if attempt < 8 else 200
-                repeatable = (key['shortcut'].lower() in ('up', 'down', 'left', 'right')
+                repeatable = ((key.get('_arrow') or key['shortcut'].lower() in ('up', 'down', 'left', 'right'))
                               and sample['count'] == 1 and sample['item'] is not None
                               and sample['item'][0] == 0 and sample == before
                               and not saw_reset)
@@ -3462,6 +3505,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._reply(request,True); return
         if action == 'external_feedback':
             trigger = request.get('text', '')
+            prepared = re.fullmatch(r'swipe:([a-f0-9-]{1,64}):(arrow|key):([0-9]{1,3})', trigger)
+            if prepared:
+                trigger, category, held = prepared.groups()
+                if not self._commit_swipe(trigger, category, int(held)):
+                    self._reply(request, True, 'superseded')
+                    return
             if not re.fullmatch(r'[a-f0-9-]{0,64}', trigger):
                 trigger = '[redacted]'
             with self._requestLock:
@@ -3647,9 +3696,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         # Most ticks are idle. Avoid opening a missing file through Wine.
         if not os.path.isfile(path):
             return None
-        with open(path, 'rb') as stream:
-            data = stream.read(4097)
-        os.remove(path)
+        # A cancelled preparation can be replaced by the real key while we
+        # read. Claim the file atomically so cleanup cannot remove its successor.
+        if name == 'winlator-key-command.json':
+            claimed = path + '.reading'
+            os.replace(path, claimed)
+            path = claimed
+        try:
+            with open(path, 'rb') as stream:
+                data = stream.read(4097)
+        finally:
+            os.remove(path)
         if len(data) > 4096:
             raise ValueError('Oversized touch command')
         request = json.loads(data)
@@ -3659,7 +3716,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         request['_keyChannel'] = name == 'winlator-key-command.json'
         with self._requestLock:
             if request['_keyChannel'] and request.get('session') == self._session and isinstance(request.get('id'), str):
-                self._latestKeyId = request['id']
+                if request.get('action') != 'game_prepare':
+                    self._preparedSwipes.clear()
+                    self._latestKeyId = request['id']
             age = time.time()-request.get('created', 0)
             lifetime = 7 if request.get('action') == 'external_feedback' else 3
             if (request.get('version') != 1 or request.get('session') != self._session
@@ -3756,7 +3815,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 self._diagnosticPolicyAck = (False, '')
                     last = time.monotonic()
                 request = self._read_request('winlator-key-command.json')
-                if request is not None:
+                if request is not None and request.get('action') == 'game_prepare':
+                    self._prepare_swipe(request)
+                elif request is not None:
                     request['_keyChannel'] = True
                     if request.get('action') != 'shortcut':
                         raise ValueError('Key mailbox only accepts shortcuts')

@@ -20,6 +20,44 @@ public class NvdaCommandChannelTest {
         NvdaPackage.write(new File(dir,"winlator-status.json"),new JSONObject().put("heartbeat",heartbeat)
             .put("state","ready").put("session",SESSION).put("commandProtocol",protocol).toString());return dir;
     }
+    @Test public void preparedSwipeRequiresExactStrokeSessionAndFocus() throws Exception {
+        Object window=new Object();
+        NvdaSwipePreparation sample=new NvdaSwipePreparation(window,SESSION,1,2,3,100);
+        assertTrue(sample.current(SESSION,1,2,3,210));
+        assertFalse(sample.current(SESSION,1,2,3,401));
+        assertFalse(sample.current("another",1,2,3,210));
+        assertFalse(sample.current(SESSION,2,2,3,210));
+        assertFalse(sample.current(SESSION,1,3,3,210));
+        assertFalse(sample.current(SESSION,1,2,4,210));
+        assertFalse(sample.claim(new Object(),100,NvdaShortcut.parse("up")));
+        assertFalse(sample.claim(window,101,NvdaShortcut.parse("up")));
+        for(String key:new String[]{"Ctrl+A","Alt+Tab","F4","windows","up,down"})
+            assertFalse(sample.claim(window,100,NvdaShortcut.parse(key)));
+        JSONObject reply=new JSONObject().put("session","another").put("id","abc").put("ok",true).put("effect","prepared");
+        sample.publish(reply,150);
+        assertNull(sample.ready());
+        sample.publish(reply.put("session",SESSION).put("effect","external"),150);
+        assertNull(sample.ready());
+        sample.publish(reply.put("effect","prepared"),150);
+        assertEquals(reply,sample.ready());
+        assertTrue(sample.claim(window,100,NvdaShortcut.parse("z")));
+        assertFalse(sample.claim(window,100,NvdaShortcut.parse("up")));
+        assertEquals("swipe:abc:key:60",sample.feedback("z",210));
+        assertEquals("swipe:abc:arrow:60",sample.feedback("up",210));
+        sample.cancelled=true;
+        assertFalse(sample.current(SESSION,1,2,3,210));
+    }
+    @Test public void readOnlyPreparationCannotUseOldControlMailboxOrLeaveCancelMarker() throws Exception {
+        File dir=config(System.currentTimeMillis()/1000,1);
+        NvdaCommandChannel channel=new NvdaCommandChannel(dir);
+        assertNull(channel.exchange("game_prepare",""));
+        assertFalse(new File(dir,"winlator-command.json").exists());
+        fastStatus(dir,SESSION);
+        assertNull(channel.exchange("game_prepare","",()->true,0,"abc",0));
+        assertFalse(new File(dir,"winlator-key-command.json").exists());
+        assertFalse(new File(dir,"winlator-key-cancel-abc").exists());
+        channel.close();
+    }
     @Test public void signalsDoNotLeakAcrossChannelsOrRequests() throws Exception {
         NvdaCommandChannel.ReplySignal keys=new NvdaCommandChannel.ReplySignal();
         NvdaCommandChannel.ReplySignal control=new NvdaCommandChannel.ReplySignal();

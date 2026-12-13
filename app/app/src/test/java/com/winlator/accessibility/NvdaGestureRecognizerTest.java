@@ -771,6 +771,18 @@ public class NvdaGestureRecognizerTest {
         assertNull(b.liveMovement(2,"up",game,false));
         assertNull(b.liveMovement(2,"up",game,true));
     }
+    @Test public void ambiguousFirstMoveMayStraightenBeforeLift() {
+        enableLive(false,new NvdaGestureBindings(""));
+        int[] finger={7};
+        event(0,MotionEvent.ACTION_DOWN,finger,0,0);
+        event(10,MotionEvent.ACTION_MOVE,finger,12,19);
+        event(20,MotionEvent.ACTION_MOVE,finger,27,0);
+        assertTrue(commands.isEmpty());
+        event(30,MotionEvent.ACTION_MOVE,finger,55,8);
+        assertEquals(List.of("once:right"),commands);
+        event(40,MotionEvent.ACTION_UP,finger,75,8);
+        assertEquals(List.of("once:right"),commands);
+    }
     @Test public void pairMovementCanCommitOnceBeforeFirstLift() {
         NvdaGestureBindings b=new NvdaGestureBindings("");
         b.set("2:up","key:W");enableLive(false,b);pairDown();

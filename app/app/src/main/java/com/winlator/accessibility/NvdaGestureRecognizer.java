@@ -18,6 +18,7 @@ public final class NvdaGestureRecognizer {
     private java.util.function.IntPredicate tripleWait=fingers->true;
     private String liveDirection;
     private boolean sliding,earlyChecked;
+    private int ambiguousMoves;
     void setLiveSwipe(LiveSwipe listener) {liveSwipe=listener;}
     void setTripleWaitPolicy(java.util.function.IntPredicate policy) {tripleWait=policy;}
     long downMs() {return downTime;}
@@ -94,7 +95,7 @@ public final class NvdaGestureRecognizer {
     private void resetSession() {
         cancelLiveHold();
         if(sliding)liveSwipe.release();
-        liveDirection=null;sliding=earlyChecked=false;
+        liveDirection=null;sliding=earlyChecked=false;ambiguousMoves=0;
         session=false;active.clear();traces.clear();
         primaryId=splitId=-1;splitDownTime=splitUpTime=0;splitLateJoin=splitTapDone=holdFired=false;
         rejectReason="";
@@ -332,8 +333,16 @@ public final class NvdaGestureRecognizer {
             if(Math.max(Math.abs(sx),Math.abs(sy))<distance)return;
             if(!dir.equals(direction(sx,sy))||Math.hypot(dx-sx,dy-sy)>.45*Math.hypot(dx+sx,dy+sy))return;
         }
+        String shape=(pair?twoPath:singlePath).resolve(distance,axisRatio);
+        // A short noisy start can straighten out. Bound retries and never
+        // reinterpret a recognized corner as a live straight movement.
+        if(shape==null&&++ambiguousMoves<4)return;
         earlyChecked=true;
-        if(!dir.equals((pair?twoPath:singlePath).resolve(distance,axisRatio)))return;
+        if(!dir.equals(shape)) {
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.deferred",
+                "fingers="+fingers+"; reason="+(shape==null?"ambiguous":"turn"));
+            return;
+        }
         if(sessionOwner==null||!sessionOwner.equals(tapContext.get())) {invalid=true;return;}
         boolean hold=swipeSettings.speed==NvdaGesturePreferences.GAME&&swipeSettings.slide;
         if(!(pair?liveSwipe.startPair(dir,hold):liveSwipe.start(dir,hold)))return;
@@ -414,7 +423,7 @@ public final class NvdaGestureRecognizer {
             if(action==MotionEvent.ACTION_DOWN) {
                 primaryId=id;
             } else if(!released&&active.size()==1&&splitId==-1) {
-                earlyChecked=false;splitId=id;splitDownTime=event.getEventTime();splitLateJoin=allowLateSplit;
+                earlyChecked=false;ambiguousMoves=0;splitId=id;splitDownTime=event.getEventTime();splitLateJoin=allowLateSplit;
             } else if(splitLateJoin) {
 
                 if(active.size()==2&&elapsed<=MULTI_JOIN_MAX&&still())splitLateJoin=false;
