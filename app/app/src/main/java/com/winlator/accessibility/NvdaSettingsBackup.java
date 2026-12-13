@@ -22,6 +22,7 @@ public final class NvdaSettingsBackup {
         data.put(NvdaGesturePreferences.SPEED,gestures.speed);
         data.put(NvdaGesturePreferences.SLIDE,gestures.slide);
         data.put(NvdaGesturePreferences.SMART,gestures.smartDouble);
+        data.put(NvdaGesturePreferences.QUICK_RIGHT,gestures.quickRight);
         data.put(NvdaKeySender.PREF_KEY_HOLD_MS,NvdaKeySender.readKeyHoldMs(prefs));
         data.put(NvdaAndroidSpeech.PREF_RATE,prefs.getInt(NvdaAndroidSpeech.PREF_RATE,50));
         data.put(NvdaAndroidSpeech.PREF_PITCH,prefs.getInt(NvdaAndroidSpeech.PREF_PITCH,50));
@@ -59,7 +60,7 @@ public final class NvdaSettingsBackup {
         String hold=NvdaKeySender.PREF_KEY_HOLD_MS,speed=NvdaGesturePreferences.SPEED;
         if(data.has(hold))editor.putInt(hold,level(data,hold,100));
         if(data.has(speed))editor.putInt(speed,level(data,speed,NvdaGesturePreferences.GAME));
-        for(String key:new String[]{NvdaGesturePreferences.SLIDE,NvdaGesturePreferences.SMART})
+        for(String key:new String[]{NvdaGesturePreferences.SLIDE,NvdaGesturePreferences.SMART,NvdaGesturePreferences.QUICK_RIGHT})
             if(data.has(key))editor.putBoolean(key,data.getBoolean(key));
     }
 }

@@ -94,20 +94,22 @@ public class NvdaGestureSensitivityControlsTest {
         speed.performClick();assertEquals(24,NvdaGesturePreferences.read(preferences).distanceDp());
         ((SeekBar)root.getChildAt(3)).setProgress(2);
         root.getChildAt(4).performClick();root.getChildAt(5).performClick();
+        root.getChildAt(6).performClick();
+        assertTrue(NvdaGesturePreferences.read(preferences).quickRight);
         NvdaGesturePreferences current=NvdaGesturePreferences.read(preferences);
         assertEquals(48,current.distanceDp());assertEquals(NvdaGesturePreferences.GAME,current.speed);
         assertTrue(current.slide);assertFalse(current.smartDouble);
         root.getChildAt(root.getChildCount()-1).performClick();
         current=NvdaGesturePreferences.read(preferences);
         assertEquals(NvdaGesturePreferences.STANDARD,current.speed);
-        assertFalse(current.slide);assertTrue(current.smartDouble);
+        assertFalse(current.slide);assertTrue(current.smartDouble);assertFalse(current.quickRight);
     }
 
     @Test public void backupRestoresEveryDistanceAndPreservesCustomGameSettings() throws Exception {
         for(int distance:new int[]{0,1,2,3}) {
             preferences.edit().clear().putInt(NvdaGesturePreferences.DISTANCE,distance)
                     .putInt(NvdaGesturePreferences.SPEED,NvdaGesturePreferences.GAME)
-                    .putBoolean(NvdaGesturePreferences.SLIDE,true).putBoolean(NvdaGesturePreferences.SMART,false)
+                    .putBoolean(NvdaGesturePreferences.QUICK_RIGHT,true).putBoolean(NvdaGesturePreferences.SLIDE,true).putBoolean(NvdaGesturePreferences.SMART,false)
                     .putInt(NvdaKeySender.PREF_KEY_HOLD_MS,25).putInt("nvda_tts_volume",35).commit();
             org.json.JSONObject archive=NvdaSettingsBackup.snapshot(preferences);
             preferences.edit().clear().commit();
@@ -117,7 +119,7 @@ public class NvdaGestureSensitivityControlsTest {
             NvdaGesturePreferences restored=NvdaGesturePreferences.read(preferences);
             assertEquals(distance,restored.distanceLevel);
             assertEquals(NvdaGesturePreferences.GAME,restored.speed);
-            assertTrue(restored.slide);assertFalse(restored.smartDouble);
+            assertTrue(restored.quickRight);assertTrue(restored.slide);assertFalse(restored.smartDouble);
             assertEquals(25,NvdaKeySender.readKeyHoldMs(preferences));
             assertEquals(35,preferences.getInt("nvda_tts_volume",-1));
         }
@@ -127,15 +129,15 @@ public class NvdaGestureSensitivityControlsTest {
         preferences.edit().clear().commit();
         org.json.JSONObject archive=NvdaSettingsBackup.snapshot(preferences);
         for(String key:new String[]{NvdaGesturePreferences.SPEED,NvdaGesturePreferences.SMART,
-                NvdaGesturePreferences.SLIDE,NvdaKeySender.PREF_KEY_HOLD_MS})archive.remove(key);
+                NvdaGesturePreferences.QUICK_RIGHT,NvdaGesturePreferences.SLIDE,NvdaKeySender.PREF_KEY_HOLD_MS})archive.remove(key);
         archive.put("nvda_game_volume",0).put("nvda_game_priority",true);
-        preferences.edit().putInt(NvdaGesturePreferences.SPEED,1).putBoolean(NvdaGesturePreferences.SLIDE,true)
+        preferences.edit().putBoolean(NvdaGesturePreferences.QUICK_RIGHT,true).putInt(NvdaGesturePreferences.SPEED,1).putBoolean(NvdaGesturePreferences.SLIDE,true)
                 .putBoolean(NvdaGesturePreferences.SMART,false).putInt(NvdaKeySender.PREF_KEY_HOLD_MS,15).commit();
         SharedPreferences.Editor editor=preferences.edit();
         NvdaSettingsBackup.restore(editor,archive);
         editor.commit();
         NvdaGesturePreferences restored=NvdaGesturePreferences.read(preferences);
-        assertEquals(1,restored.speed);assertTrue(restored.slide);assertFalse(restored.smartDouble);
+        assertTrue(restored.quickRight);assertEquals(1,restored.speed);assertTrue(restored.slide);assertFalse(restored.smartDouble);
         assertEquals(15,NvdaKeySender.readKeyHoldMs(preferences));
         assertFalse(preferences.contains("nvda_game_volume"));assertFalse(preferences.contains("nvda_game_priority"));
     }

@@ -23,7 +23,7 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_prepare_swipe', '_commit_swipe', '_execute', '_read_request', '_log_request', '_write', '_diagnostic_loop', '_wake_diagnostics', '_read_diagnostic_policy', '_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_finish_close_hook_pause', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_game_natural', '_say_game_change', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
+names = {'_queue_row_probe', '_row_loop', '_probe_game_row', '_accept_game_row', 'event_reorder', 'event_selectionWithin', '_prepare_swipe', '_commit_swipe', '_execute', '_read_request', '_log_request', '_write', '_diagnostic_loop', '_wake_diagnostics', '_read_diagnostic_policy', '_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_finish_close_hook_pause', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_game_natural', '_say_game_change', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(threading=threading, game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text', 'shell_action', 'observed_process_activity', 'window_is_responsive', '_progress_milestone', '_busy_progress_milestone'}]
@@ -1082,6 +1082,7 @@ class DiagnosticTests(unittest.TestCase):
                 native_window_snapshot=lambda **kwargs:self.fail('Unnecessary inventory'))
         exec(compile(ast.Module(body=[sample],type_ignores=[]),'<sample>','exec'),ns)
         self.assertEqual(ns['game_list_sample'](identity,previous=before)['item'],(0,'New'))
+        self.assertIsNone(ns['game_list_sample'](identity,previous=self.sample((0,'New'),identity=identity),row_only=True))
         ns['native_focus_identity']=lambda:(77,55,33)
         self.assertIsNone(ns['game_list_sample'](identity,previous=before))
 
@@ -1379,6 +1380,99 @@ class DiagnosticTests(unittest.TestCase):
         namespace['game_list_sample']=lambda identity,**kw:self.sample((0,'Next'))
         delay,fn,args=scheduled.pop();fn(*args)
         self.assertEqual((spoken,cancelled,scheduled),(['Next'],[],[]))
+
+    def test_row_worker_reads_off_gui_and_delivers_once_after_confirmation(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),None,'right')
+        obj._rowWake=threading.Event()
+        obj._rowThread=obj._rowJob=None
+        posted=threading.Event()
+        callbacks=[];threads=[]
+        def probe(identity,**kwargs):
+            threads.append((threading.get_ident(),kwargs))
+            return self.sample((0,'Next item'))
+        def post(fn,*args):
+            callbacks.append((fn,args));posted.set()
+        namespace['wx'].CallAfter=post
+        namespace['game_list_sample']=probe
+        self.assertIsNone(obj._rowThread)
+        try:
+            obj._external_feedback('game-key',0,True,arm_game=True)
+            self.assertTrue(posted.wait(1))
+            self.assertEqual(len(threads),1)
+            self.assertNotEqual(threads[0][0],threading.get_ident())
+            self.assertTrue(threads[0][1]['row_only'])
+            self.assertLessEqual(threads[0][1]['budget_ms'],45)
+            self.assertFalse(spoken)
+            fn,args=callbacks.pop();fn(*args)
+            delay,timer,args=scheduled.pop();timer(*args)
+            self.assertEqual((spoken,cancelled,scheduled),(['Next item'],[],[]))
+            self.assertIn('rowHit=True',obj._diagnosticEvents[-1]['details'])
+            self.assertNotIn('Next item',str(obj._diagnosticEvents))
+        finally:
+            obj._closed=True;obj._rowWake.set()
+            if obj._rowThread:
+                obj._rowThread.join(timeout=1)
+                self.assertFalse(obj._rowThread.is_alive())
+
+    def test_row_probe_loses_to_timer_new_key_focus_protection_and_natural_speech(self):
+        for reason in ('timer','key','focus','protected','natural','closed','serial'):
+            obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),self.sample((0,'Next')),'down')
+            posted=[]
+            namespace['wx'].CallAfter=lambda fn,*args:posted.append((fn,args))
+            obj._external_feedback('game-key',0,True,arm_game=True)
+            token=obj._gameObservation
+            obj._probe_game_row(token,time.monotonic()+.05)
+            self.assertEqual(len(posted),1)
+            if reason=='timer':
+                delay,func,args=scheduled.pop();func(*args)
+            elif reason=='key':
+                obj._remember_external_key(dict(id='later',text='up'))
+            elif reason=='focus':namespace['native_focus_identity']=lambda:(77,123,99)
+            elif reason=='protected':obj._protected_focus=lambda:True
+            elif reason=='natural':obj._spoke(['Natural response'])
+            elif reason=='closed':obj._closed=True
+            elif reason=='serial':obj._feedbackSerial+=1
+            fn,args=posted.pop();fn(*args)
+            self.assertEqual(spoken,['Next'] if reason=='timer' else [],reason)
+
+    def test_row_probe_is_bounded_and_silent_keys_keep_regular_path(self):
+        for key,before,expected in [('down',self.sample(),4),('z',self.sample(),0),
+                                    ('up',self.sample(None,count=0),0),('up',self.sample(count=3),0)]:
+            obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,key)
+            probes=[]
+            obj._queue_row_probe=lambda token,delay:probes.append(token[2])
+            obj._external_feedback('game-key',0,True,arm_game=True)
+            for i in range(6):
+                delay,func,args=scheduled.pop();func(*args)
+            self.assertEqual(probes,list(range(expected)))
+            self.assertFalse(spoken)
+
+    def test_row_miss_keeps_fallback_and_does_not_log_when_disabled(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),None,'down')
+        obj._diagnosticEnabled=False
+        obj._diagnosticEvents.clear()
+        obj._external_feedback('game-key',0,True,arm_game=True)
+        token=obj._gameObservation
+        obj._probe_game_row(token,time.monotonic()+.05)
+        self.assertIs(token,obj._gameObservation)
+        namespace['game_list_sample']=lambda identity,**kw:self.sample((0,'Fallback'))
+        delay,func,args=scheduled.pop();func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['Fallback'],[],[]))
+        self.assertFalse(obj._diagnosticEvents)
+
+    def test_reorder_and_selection_within_only_wake_active_list_once(self):
+        obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),self.sample((0,'Changed')),'right')
+        wake=[];delegated=[]
+        namespace['wx'].CallAfter=lambda fn,*args:wake.append((fn,args))
+        obj._external_feedback('game-key',0,True,arm_game=True)
+        for hwnd in (888,88):
+            for notify in (obj.event_selectionWithin,obj.event_reorder):
+                notify(types.SimpleNamespace(windowHandle=hwnd),lambda:delegated.append(True))
+            self.assertEqual(len(wake),int(hwnd==88))
+        fn,args=wake.pop();fn(*args)
+        delay,fn,args=scheduled.pop();fn(*args)
+        self.assertEqual(len(delegated),4)
+        self.assertEqual(spoken,['Changed'])
 
     def test_post_delivery_arms_static_event_before_first_probe(self):
         before=self.sample()

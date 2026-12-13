@@ -67,7 +67,13 @@ public final class NvdaGestureRecognizer {
     public void setCancelledTapPolicy(CancelledTapPolicy policy) {this.cancelledTapPolicy=policy;}
     public void setTapContext(java.util.function.Supplier<Object> context) {tapContext=Objects.requireNonNull(context);}
 
-    void setSwipeSettings(NvdaGesturePreferences settings) {swipeSettings=Objects.requireNonNull(settings);}
+    private int windowWidth;
+    private boolean quickStroke;
+    void setSwipeSettings(NvdaGesturePreferences settings) {setSwipeSettings(settings,0);}
+    void setSwipeSettings(NvdaGesturePreferences settings,int width) {
+        swipeSettings=Objects.requireNonNull(settings);windowWidth=width;
+    }
+    boolean quickStroke() {return quickStroke;}
     public void cancel() {record("LOCAL_CANCEL","bỏ",lastEventTime);clearPending();resetSession();}
     private void cancelLiveHold() {
         if(liveHold!=null) {handler.removeCallbacks(liveHold);liveHold=null;}
@@ -319,6 +325,8 @@ public final class NvdaGestureRecognizer {
         if(earlyChecked||liveSwipe==null||swipeSettings.speed==NvdaGesturePreferences.STANDARD
                 ||invalid||released||splitLateJoin||fingers>2||holdFired||pending!=null
                 ||time<downTime||time-downTime>swipeMax)return;
+        // Give the other finger time to join before committing a single key.
+        if(quickStroke&&fingers==1&&time-downTime<24)return;
         Trace trace=traces.get(primaryId);
         float dx=trace.x-trace.startX,dy=trace.y-trace.startY;
         if(Math.max(Math.abs(dx),Math.abs(dy))<distance)return;
@@ -405,6 +413,9 @@ public final class NvdaGestureRecognizer {
             swipeMax=swipeSettings.durationMs();
             axisRatio=swipeSettings.axisRatio();
             downTime=event.getEventTime();
+            // Latch the starting side. Crossing the midpoint cannot change the command.
+            quickStroke=swipeSettings.quickRight&&swipeSettings.speed==NvdaGesturePreferences.GAME
+                    &&!swipeSettings.slide&&windowWidth>0&&event.getX(0)>=windowWidth*.5f;
             joins="";moveFrames=multiMoveFrames=0;
         } else if(!session) {if(pendingRecovered)clearPending();return true;}
 

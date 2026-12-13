@@ -47,6 +47,10 @@ final class NvdaGestureSensitivityControls {
         smart.setText(R.string.nvda_smart_double);smart.setChecked(current.smartDouble);
         smart.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(NvdaGesturePreferences.SMART,checked).apply());
         parent.addView(smart,new LinearLayout.LayoutParams(-1,-2));
+        android.widget.CheckBox quick=new android.widget.CheckBox(context);
+        quick.setText(R.string.nvda_quick_right);quick.setChecked(current.quickRight);
+        quick.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(NvdaGesturePreferences.QUICK_RIGHT,checked).apply());
+        parent.addView(quick,new LinearLayout.LayoutParams(-1,-2));
         SeekBar duration=slider(context,parent,preferences,NvdaGesturePreferences.DURATION,
                 current.durationLevel,R.string.nvda_swipe_duration_value,new int[]{
                         R.string.nvda_swipe_duration_quick,R.string.nvda_swipe_duration_standard,
@@ -72,7 +76,7 @@ final class NvdaGestureSensitivityControls {
 
             NvdaGesturePreferences.reset(preferences);
             speed.setText(speedLabel(context,defaults));
-            slide.setChecked(false);smart.setChecked(true);
+            slide.setChecked(false);smart.setChecked(true);quick.setChecked(false);
             distance.setProgress(defaults.distanceIndex());
             duration.setProgress(defaults.durationLevel);
             angle.setProgress(defaults.angleLevel);

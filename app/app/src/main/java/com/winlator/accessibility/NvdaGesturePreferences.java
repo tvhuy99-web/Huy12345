@@ -9,13 +9,14 @@ final class NvdaGesturePreferences {
     static final String ANGLE="nvda_swipe_angle_level";
     static final int DEFAULT_DISTANCE=1, DEFAULT_DURATION=2, DEFAULT_ANGLE=1;
     static final String SPEED="nvda_touch_speed", SLIDE="nvda_slide_hold", SMART="nvda_smart_double";
+    static final String QUICK_RIGHT="nvda_quick_right";
     static final int STANDARD=0, FAST=1, GAME=2;
     // Preserve the existing preference values for 32, 48 and 72 dp.
     private static final int[] DISTANCES={32,48,72,24};
     static final int MAX_DISTANCE_LEVEL=DISTANCES.length-1;
     static final int[] DISTANCE_ORDER={3,0,1,2};
     final int speed;
-    final boolean slide,smartDouble;
+    final boolean slide,smartDouble,quickRight;
     int distanceIndex() {
         for(int i=0;i<DISTANCE_ORDER.length;i++)if(DISTANCE_ORDER[i]==distanceLevel)return i;
         throw new IllegalStateException();
@@ -25,7 +26,7 @@ final class NvdaGesturePreferences {
         prefs.edit().putInt(SPEED,speed).putInt(DISTANCE,distance).apply();
     }
     static void reset(SharedPreferences prefs) {
-        prefs.edit().remove(SPEED).remove(SLIDE).remove(SMART)
+        prefs.edit().remove(SPEED).remove(SLIDE).remove(SMART).remove(QUICK_RIGHT)
             .remove(DISTANCE).remove(DURATION).remove(ANGLE).apply();
     }
     private static final long[] DURATIONS={450,750,1200};
@@ -36,6 +37,10 @@ final class NvdaGesturePreferences {
         this(distance,duration,angle,STANDARD,false,true);
     }
     NvdaGesturePreferences(int distance,int duration,int angle,int speed,boolean slide,boolean smart) {
+        this(distance,duration,angle,speed,slide,smart,false);
+    }
+    NvdaGesturePreferences(int distance,int duration,int angle,int speed,boolean slide,boolean smart,boolean quick) {
+        quickRight=quick;
         this.speed=speed>=STANDARD&&speed<=GAME?speed:STANDARD;
         this.slide=slide;
         smartDouble=smart;
@@ -56,7 +61,7 @@ final class NvdaGesturePreferences {
     static NvdaGesturePreferences read(SharedPreferences prefs) {
         return new NvdaGesturePreferences(readLevel(prefs,DISTANCE,DEFAULT_DISTANCE),
                 readLevel(prefs,DURATION,DEFAULT_DURATION),readLevel(prefs,ANGLE,DEFAULT_ANGLE),
-                readLevel(prefs,SPEED,STANDARD),flag(prefs,SLIDE,false),flag(prefs,SMART,true));
+                readLevel(prefs,SPEED,STANDARD),flag(prefs,SLIDE,false),flag(prefs,SMART,true),flag(prefs,QUICK_RIGHT,false));
     }
     private static boolean flag(SharedPreferences prefs,String key,boolean fallback) {
         try {return prefs.getBoolean(key,fallback);}
@@ -70,6 +75,6 @@ final class NvdaGesturePreferences {
     long durationMs() {return DURATIONS[durationLevel];}
     float axisRatio() {return RATIOS[angleLevel];}
     String diagnostics() {
-        return "distanceDp="+distanceDp()+"; durationMs="+durationMs()+"; axisRatio="+axisRatio()+"; speed="+speed+"; slide="+slide+"; smartDouble="+smartDouble;
+        return "distanceDp="+distanceDp()+"; durationMs="+durationMs()+"; axisRatio="+axisRatio()+"; speed="+speed+"; slide="+slide+"; smartDouble="+smartDouble+"; quickRight="+quickRight;
     }
 }

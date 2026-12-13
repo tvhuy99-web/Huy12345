@@ -161,6 +161,7 @@
     <string name="nvda_speed_fast">Tốc độ cảm ứng. Nhanh, %1$d dp. Vuốt một hoặc hai ngón cùng hướng để gửi sớm phím mũi tên đã gán.</string>
     <string name="nvda_speed_game">Tốc độ cảm ứng. Chơi game, %1$d dp. Vuốt sớm bằng một hoặc hai ngón đã gán mũi tên hoặc W A S D. Khi tắt gửi trực tiếp, NVDA có thể đọc trước trạng thái menu game ngay khi chạm để giảm thời gian chờ sau khi vuốt.</string>
     <string name="nvda_slide_hold">Vuốt giữ liên tục khi chơi game. Cần gửi phím trực tiếp. Đổi hướng để đổi phím, nhấc tay để dừng</string>
+    <string name="nvda_quick_right">Vuốt nhanh nửa phải. Ở chế độ Chơi game, khi tắt trượt giữ phím, đặt ngón đầu tiên bên phải để gửi sớm phím mũi tên, chữ hoặc số bằng một hoặc hai ngón. Để vuốt đổi hướng, hãy bắt đầu bên trái.</string>
     <string name="nvda_smart_double">Chạm đúp thông minh. Bật để thực hiện ngay nếu chưa gán chạm ba lần. Khi tắt, chờ thêm 250 mili giây</string>
     <string name="nvda_touch_timing_empty">Độ trễ cảm ứng. Chưa có lần gửi phím nào tới máy chủ X trong phiên này.</string>
     <string name="nvda_touch_timing">Lần gửi phím gần nhất. Từ lúc bắt đầu lần chạm cuối đến khi gửi phím tới X là %1$d mili giây. Từ sự kiện cảm ứng cuối là %2$d mili giây. Chưa tính thời gian game xử lý.</string>

@@ -41,6 +41,7 @@ public class NvdaTouchDispatcherTest {
         touch(12,MotionEvent.ACTION_MOVE,true,1);
         touch(25,MotionEvent.ACTION_UP,true,1);
         assertTrue(log.snapshot("").contains("[touch.cost] downMs=0; events=3; cancelled=false; wallUs="));
+        assertTrue(log.snapshot("").contains("; downToEndMs=25"));
         touch(300,MotionEvent.ACTION_DOWN,true,1);
         log.setEnabled(false);log.setEnabled(true);
         touch(325,MotionEvent.ACTION_UP,true,1);

@@ -65,7 +65,8 @@ public final class NvdaTouchDispatcher {
                 samples++;
                 if(finished)NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"touch.cost",
                     "downMs="+strokeStartMs+"; events="+samples+"; cancelled="+(action==MotionEvent.ACTION_CANCEL)
-                    +NvdaDiagnosticLog.cost(recognizerNs,recognizerCpuNs));
+                    +NvdaDiagnosticLog.cost(recognizerNs,recognizerCpuNs)
+                    +"; downToEndMs="+(event.getEventTime()-strokeStartMs));
             }
         }
         return true;

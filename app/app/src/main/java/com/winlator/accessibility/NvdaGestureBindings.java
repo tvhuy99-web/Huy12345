@@ -76,15 +76,19 @@ public final class NvdaGestureBindings {
             default:return true;
         }
     }
-    // Only a plain movement key can be committed before lift. A mapped turn
-    // must still get the whole stroke, even if its first leg looks straight.
+    // Reserve the entire stroke for a mapped turn unless the player
+    // explicitly started a straight swipe in the quick area.
     String liveMovement(int fingers,String direction,NvdaGesturePreferences settings,boolean direct) {
+        return liveMovement(fingers,direction,settings,direct,false);
+    }
+    String liveMovement(int fingers,String direction,NvdaGesturePreferences settings,boolean direct,boolean quickStroke) {
         if(settings.speed==NvdaGesturePreferences.STANDARD)return null;
         boolean game=settings.speed==NvdaGesturePreferences.GAME;
         // A tap can start the normal NVDA round trip while the finger is moving.
         // A held key needs a synchronous press/release on the selected window.
         if(game&&settings.slide&&!direct)return null;
-        return movementKey(fingers,direction,game);
+        boolean quick=quickStroke&&game&&settings.quickRight&&!settings.slide;
+        return movementKey(fingers,direction,game,quick);
     }
     String movementKey(String direction,boolean game) {
         return movementKey(1,direction,game);
@@ -96,10 +100,16 @@ public final class NvdaGestureBindings {
         return false;
     }
     String movementKey(int fingers,String direction,boolean game) {
-        if((fingers!=1&&fingers!=2)||reservedTurn(fingers,direction))return null;
+        return movementKey(fingers,direction,game,false);
+    }
+    private String movementKey(int fingers,String direction,boolean game,boolean quick) {
+        if((fingers!=1&&fingers!=2)||(!quick&&reservedTurn(fingers,direction)))return null;
         String value=shortcutFor(action(id(fingers,direction)));
         if(value==null)return null;
         String key=value.toLowerCase(Locale.ROOT);
+        // Explicit straight strokes may use custom game letters or digits.
+        // Never accelerate chords, commands, holds or destructive shortcuts.
+        if(quick&&key.length()==1&&"abcdefghijklmnopqrstuvwxyz0123456789".contains(key))return key;
         switch(key) {
             case "up":case "down":case "left":case "right":return key;
             case "w":case "a":case "s":case "d":return game?key:null;

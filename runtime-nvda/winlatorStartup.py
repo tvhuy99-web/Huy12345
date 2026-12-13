@@ -885,7 +885,7 @@ def native_edit_text(hwnd, action=None):
     return (text or 'Dòng trống') + ('. Ô nhập liệu.' if action is None else '')
 
 
-def game_list_sample(identity, budget_ms=150, previous=None):
+def game_list_sample(identity, budget_ms=150, previous=None, row_only=False):
     """Read the real game list/speech surface, without moving focus or reading edit values.
     This is a bounded, Win32-only observation; safe to call on the key mailbox thread.
     None means no trustworthy sample, not an empty list.
@@ -948,6 +948,10 @@ def game_list_sample(identity, budget_ms=150, previous=None):
             if native_focus_identity() != identity or time.monotonic() >= deadline:
                 return None
             return row_sample
+    # A speculative probe is only allowed to report a verified changed row.
+    # The regular timer still handles empty lists, labels and selection resets.
+    if row_only:
+        return None
     snapshot = native_window_snapshot(labels_only=True, deadline=deadline)
     if snapshot.get('limited'):
         return None
@@ -1562,6 +1566,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._unchangedFocus = None
         self._unchangedCount = 0
         self._feedbackSerial = 0
+        self._rowWake = threading.Event()
+        self._rowJob = self._rowThread = None
         self._lastSpeech = 0
         self._speechText = ''
         self._lastContent = ''
@@ -2355,10 +2361,85 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return bool(self._externalKeys and self._externalKeys[-1]['id'] == key['id']
                         and (not key.get('keyChannel') or self._latestKeyId == key['id']))
 
+    def _queue_row_probe(self, token, delay):
+        # One slot across all gestures, no queue of obsolete menu reads.
+        # Never wait for a Wine call on the NVDA or key mailbox thread.
+        if self._closed or delay < 20 or not hasattr(self, '_rowWake'):
+            return
+        with self._requestLock:
+            if self._rowThread is None:
+                worker = threading.Thread(target=self._row_loop, name='WinlatorMenuRow', daemon=True)
+                try:
+                    worker.start()
+                except RuntimeError:
+                    return
+                self._rowThread = worker
+            now = time.monotonic()
+            # Space this read away from the full sample just taken. A new
+            # gesture interrupts the wait instead of waiting behind the old one.
+            self._rowJob = (token, now+delay/1000.0, now+min(.016, delay/4000.0))
+            self._rowWake.set()
+
+    def _row_loop(self):
+        while True:
+            self._rowWake.wait()
+            with self._requestLock:
+                self._rowWake.clear()
+                if self._closed:
+                    return
+                job, self._rowJob = self._rowJob, None
+            if job is None:
+                continue
+            token, deadline, due = job
+            if self._rowWake.wait(max(0, due-time.monotonic())):
+                continue
+            try:
+                self._probe_game_row(token, deadline)
+            except Exception as error:
+                if self._diagnosticEnabled and not self._closed:
+                    self._trace_error('feedback.row.error', error)
+
+    def _probe_game_row(self, token, deadline):
+        key, serial, attempt, _ = token
+        if (self._gameObservation is not token or not self._game_observation_current(key, serial)
+                or self._protected_focus() or self._game_natural(key)):
+            return
+        # Fit inside the gap before the existing observation. No polling loop.
+        budget = min(45, int((deadline-time.monotonic())*1000)-3)
+        if budget < 12:
+            return
+        epoch = self._diagnosticEpoch if self._diagnosticEnabled else None
+        if epoch is not None:
+            started = time.monotonic()
+        sample = game_list_sample(key['focus'], budget_ms=budget, previous=key['gameSample'], row_only=True)
+        if self._closed or self._gameObservation is not token:
+            return
+        text = game_content_change(key['gameSample'], sample)
+        if epoch is not None and self._diagnosticEnabled and epoch == self._diagnosticEpoch:
+            self._trace('feedback.row.probe', 'trigger=' + key['id'] + '; attempt=' + str(attempt)
+                        + '; costMs=' + str(round((time.monotonic()-started)*1000)) + '; changed=' + str(bool(text)))
+        if text and sample['item'] is not None and sample['item'][1] == text:
+            wx.CallAfter(self._accept_game_row, token, text)
+
+    def _accept_game_row(self, token, text):
+        key, serial, attempt, _ = token
+        # The timer, an accessibility event and this result compete for the
+        # same token. Only the first valid callback can announce anything.
+        if self._gameObservation is not token or not self._game_observation_current(key, serial):
+            return
+        if self._protected_focus() or self._game_natural(key) or self._gameObservation is not token:
+            return
+        self._gameObservation = None
+        key.pop('_wakePending', None)
+        key['_rowHit'] = True
+        self._say_game_change(key, serial, attempt, text)
+
     def _schedule_game_observation(self, key, serial, attempt, saw_reset, delay):
         token = (key, serial, attempt, saw_reset)
         self._gameObservation = token
         wx.CallLater(delay, self._run_game_observation, token)
+        if attempt < 4 and key.get('_probeRow') and not saw_reset:
+            self._queue_row_probe(token, delay)
 
     def _run_game_observation(self, token):
         if getattr(self, '_gameObservation', None) is not token:
@@ -2412,6 +2493,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         nextHandler()
         self._game_event(obj)
 
+    def event_selectionWithin(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
+    def event_reorder(self, obj, nextHandler):
+        nextHandler()
+        self._game_event(obj)
+
     def _game_natural(self, key):
         if (self._lastNaturalSpeech <= key['started'] or self._naturalSpeechFocus != key['focus']
                 or self._lastSpeech != self._lastNaturalSpeech):
@@ -2438,7 +2527,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._diagnosticEnabled:
             self._trace('feedback.observed', 'trigger=' + key['id'] + '; source=game-content-change; attempt=' + str(attempt)
                         + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000))
-                        + '; eventWakes=' + str(key.get('_eventWakes', 0)) + '; labelGrace=' + str(delayed))
+                        + '; eventWakes=' + str(key.get('_eventWakes', 0)) + '; labelGrace=' + str(delayed)
+                        + '; rowHit=' + str(key.get('_rowHit', False)))
 
     def _game_list_feedback(self, key, serial, attempt=0, saw_reset=False):
         trigger = key['id']
@@ -2551,6 +2641,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if arm_game:
                     # Listen immediately. Defer only the fallback snapshot; never
                     # accumulate a second fixed delay on a slow delivery.
+                    before = key['gameSample']
+                    arrow = key.get('_arrow') or key['shortcut'].lower() in ('up', 'down', 'left', 'right')
+                    key['_probeRow'] = bool(arrow and before['count'] == 1 and before['item'] is not None
+                                            and before['item'][0] == 0)
                     age_ms = int((time.monotonic()-key['started'])*1000)
                     self._schedule_game_observation(key, serial, 0, False, max(1,min(75,120-age_ms)))
                 else:
@@ -3972,6 +4066,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def terminate(self):
         self._closed = True
+        self._gameObservation = None
+        self._rowWake.set()
+        if self._rowThread is not None:
+            self._rowThread.join(timeout=.2)
         if self._nativeHookTimer:
             self._nativeHookTimer.Stop()
         if self._nativeHookReceiver:

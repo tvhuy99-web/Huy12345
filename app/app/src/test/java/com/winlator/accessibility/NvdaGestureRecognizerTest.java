@@ -771,6 +771,72 @@ public class NvdaGestureRecognizerTest {
         assertNull(b.liveMovement(2,"up",game,false));
         assertNull(b.liveMovement(2,"up",game,true));
     }
+    private void enableQuick() {
+        NvdaGesturePreferences game=new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,false,true,true);
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        profile.set("1:left_up","space");
+        profile.set("2:up","key:Z");
+        profile.set("2:up_left","enter");
+        detector.setSwipeSettings(game,400);
+        detector.setLiveSwipe(new NvdaGestureRecognizer.LiveSwipe() {
+            private boolean commit(int count,String dir) {
+                String key=profile.liveMovement(count,dir,game,false,detector.quickStroke());
+                if(key==null)return false;
+                commands.add(key);return true;
+            }
+            public boolean start(String dir,boolean hold){return commit(1,dir);}
+            public boolean startPair(String dir,boolean hold){return commit(2,dir);}
+            public boolean turn(String dir){return false;}
+            public void release(){}
+        });
+    }
+    @Test public void quickRightUsesStartingSideAndCommitsOnlyOnce() {
+        enableQuick();
+        int[] id={7};
+        event(0,MotionEvent.ACTION_DOWN,id,220,100);
+        event(32,MotionEvent.ACTION_MOVE,id,170,100);
+        assertEquals(List.of("left"),commands);
+        event(60,MotionEvent.ACTION_MOVE,id,170,30);
+        event(90,MotionEvent.ACTION_UP,id,170,30);
+        assertEquals(List.of("left"),commands);
+    }
+    @Test public void leftSideRetainsReservedTurn() {
+        enableQuick();
+        int[] id={7};
+        event(0,MotionEvent.ACTION_DOWN,id,150,100);
+        event(30,MotionEvent.ACTION_MOVE,id,100,100);
+        assertTrue(commands.isEmpty());
+        event(65,MotionEvent.ACTION_UP,id,100,30);
+        assertEquals(List.of("1:left_up"),commands);
+    }
+    @Test public void quickPairAcceptsPlainCustomKeyOnMoveAndNotAgainOnLift() {
+        enableQuick();
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},270,140);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,8},270,140,320,140);
+        event(38,MotionEvent.ACTION_MOVE,new int[]{8,7},320,90,270,90);
+        assertEquals(List.of("z"),commands);
+        event(52,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,8},270,80,320,80);
+        event(60,MotionEvent.ACTION_UP,new int[]{7},270,80);
+        assertEquals(List.of("z"),commands);
+    }
+    @Test public void quickRightGivesSecondFingerTimeToJoinAndHonorsCancel() {
+        enableQuick();
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},270,140);
+        event(16,MotionEvent.ACTION_MOVE,new int[]{7},240,140);
+        event(18,MotionEvent.ACTION_CANCEL,new int[]{7},240,140);
+        assertTrue(commands.isEmpty());
+    }
+    @Test public void quickModeNeverAcceleratesCommandsOrChords() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        NvdaGesturePreferences game=new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,false,true,true);
+        for(String action:new String[]{"key:Ctrl+A","delete","enter","key:F4","menu","key:Alt+F4"}) {
+            profile.set("1:up",action);
+            assertNull(profile.liveMovement(1,"up",game,false,true));
+        }
+        profile.set("1:up","key:Z");
+        assertNull(profile.liveMovement(1,"up",game,false,false));
+        assertNull(profile.liveMovement(1,"up",NvdaGesturePreferences.defaults(),false,true));
+    }
     @Test public void ambiguousFirstMoveMayStraightenBeforeLift() {
         enableLive(false,new NvdaGestureBindings(""));
         int[] finger={7};
