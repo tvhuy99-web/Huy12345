@@ -23,8 +23,8 @@ static onSsmlMarkReachedFuncType g_mark_callback = NULL;
 
 static BOOL shim_endpoint_ready(void) {return ws_is_available();}
 
-static BOOL shim_send_wide_text(const wchar_t *text,size_t wlen,BOOL interrupt,LONG gen,BOOL wait,int symbols) {
-    WsSpeechOptions options={-1,symbols,FALSE,FALSE,0};
+static BOOL shim_send_wide_text(const wchar_t *text,size_t wlen,BOOL interrupt,LONG gen,BOOL wait,int symbols,BOOL xml) {
+    WsSpeechOptions options={-1,symbols,FALSE,FALSE,0,NULL,xml};
     if(!text || !wlen)return TRUE;
     for(size_t at=0;at<wlen;) {
         if(InterlockedCompareExchange(&g_speech_gen,0,0)!=gen)return FALSE;
@@ -209,7 +209,7 @@ unsigned long __stdcall nvdaController_testIfRunning(void) {
 unsigned long __stdcall nvdaController_speakText(const wchar_t *text) {
     if (!text || !text[0]) return 0UL;
     LONG gen = InterlockedCompareExchange(&g_speech_gen, 0, 0);
-    return shim_send_wide_text(text, wcslen(text), FALSE, gen, FALSE,-1) ? 0UL : RPC_UNAVAILABLE;
+    return shim_send_wide_text(text, wcslen(text), FALSE, gen, FALSE,-1,FALSE) ? 0UL : RPC_UNAVAILABLE;
 }
 
 unsigned long __stdcall nvdaController_cancelSpeech(void) {
@@ -234,6 +234,12 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
     if (!shim_endpoint_ready()) return RPC_UNAVAILABLE;
 
     size_t n = wcslen(ssml);
+    if(ws_rich_xml(ssml) && !wcsstr(ssml,L"<mark") && !wcsstr(ssml,L"<MARK")) {
+        LONG generation=g_speech_gen;
+        BOOL sent=shim_send_wide_text(ssml,n,priority==2,generation,wait,symbolLevel,TRUE);
+        if(generation!=g_speech_gen)return ERROR_CANCELLED;
+        return sent?0UL:RPC_UNAVAILABLE;
+    }
     wchar_t *seg = (wchar_t *)malloc((n + 2) * sizeof(wchar_t));
     if (!seg) return RPC_UNAVAILABLE;
 
@@ -305,7 +311,7 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
                     if (seg_len > 0) {
                         seg[seg_len] = L'\0';
                         BOOL intr = (first_segment && interrupt_first) ? TRUE : FALSE;
-                        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait,symbolLevel)) {
+                        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait,symbolLevel,FALSE)) {
                             rc = RPC_UNAVAILABLE;
                             break;
                         }
@@ -342,7 +348,7 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
     if (rc == 0UL && seg_len > 0 && InterlockedCompareExchange(&g_speech_gen, 0, 0) == gen) {
         seg[seg_len] = L'\0';
         BOOL intr = (first_segment && interrupt_first) ? TRUE : FALSE;
-        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait,symbolLevel)) {
+        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait,symbolLevel,FALSE)) {
             rc = RPC_UNAVAILABLE;
         }
     }

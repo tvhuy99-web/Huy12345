@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <wchar.h>
+#include <string.h>
 
 #define CHECK(expr) do {if(!(expr)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#expr);return 1;}}while(0)
 #define FN(module,name,type) ((type)(void *)GetProcAddress((module),(name)))
@@ -31,6 +32,29 @@ static double elapsed_us(LARGE_INTEGER begin) {
     LARGE_INTEGER end,freq;QueryPerformanceCounter(&end);QueryPerformanceFrequency(&freq);
     return (double)(end.QuadPart-begin.QuadPart)*1000000.0/(double)freq.QuadPart;
 }
+// Delegate IStream to a real COM memory stream. The format wrapper lives
+// until the test releases the voice's output.
+static IStream *memory;
+static const GUID streamFormatId={0xbed530be,0x2606,0x4f4d,{0xa1,0xc0,0x54,0xc5,0xcd,0xa5,0x56,0x6f}};
+static HRESULT STDMETHODCALLTYPE format_query(ISpStreamFormat *self,REFIID iid,void **out) {
+    if(IsEqualIID(iid,&streamFormatId) || IsEqualIID(iid,&IID_IUnknown)) {
+        *out=self;
+        return S_OK;
+    }
+    return IStream_QueryInterface(memory,iid,out);
+}
+static ULONG STDMETHODCALLTYPE format_ref(ISpStreamFormat *self) {(void)self;return 1;}
+static HRESULT STDMETHODCALLTYPE format_get(ISpStreamFormat *self,GUID *id,WAVEFORMATEX **fmt) {
+    (void)self;
+    *id=GUID_NULL;
+    *fmt=CoTaskMemAlloc(sizeof(**fmt));
+    if(!*fmt)return E_OUTOFMEMORY;
+    **fmt=(WAVEFORMATEX){WAVE_FORMAT_PCM,2,24000,96000,4,16,0};
+    return S_OK;
+}
+static ISpStreamFormatVtbl formatMethods={
+    .QueryInterface=format_query,.AddRef=format_ref,.Release=format_ref,.GetFormat=format_get
+};
 int main(int argc,char **argv) {
     CHECK(argc==8);
     HMODULE sral=LoadLibraryA(argv[4]);
@@ -79,7 +103,19 @@ int main(int argc,char **argv) {
     pcm=render("PCM test",&size,&channels,&rate,&bits);
     CHECK(pcm && size==4 && pcm[0]==0 && pcm[1]==0 && pcm[2]==0 && pcm[3]==0);
     releasePcm(pcm);
-    puts("PASS SRAL per-engine controls, exclusions, SSML, delayed spelling and PCM gain");
+    typedef bool (__cdecl *GetParam)(int,int,void *);
+    typedef struct { int index; const char *name,*language,*gender,*vendor; } VoiceInfo;
+    GetParam getParam=FN(sral,"SRAL_GetEngineParameter",GetParam);
+    int voiceCount=0,choice=1,badVoice=3;
+    VoiceInfo *catalog=NULL;
+    CHECK(getParam && getParam(2,4,&voiceCount) && voiceCount==3);
+    CHECK(getParam(2,3,&catalog) && catalog && !strcmp(catalog[1].name,"Lan \"A\""));
+    CHECK(catalog[2].index==2 && !strcmp(catalog[2].language,"en-US"));
+    releasePcm(catalog);
+    CHECK(setParam(2,2,&choice) && !setParam(2,2,&badVoice));
+    CHECK(say("voice selection",true));
+    CHECK(xmlEx(2,"<prosody rate='fast'>Go</prosody>",true) && stopSpeech());
+    puts("PASS SRAL voice discovery, per-engine controls, SSML, delayed spelling and PCM gain");
 
     HMODULE us=LoadLibraryA(argv[5]);
     CHECK(us);
@@ -95,6 +131,8 @@ int main(int argc,char **argv) {
     UsString usString=FN(us,"speechSetStringA",UsString);
     CHECK(usSay && usSet && usGet && usStop && usString);
     CHECK(usString(0x40000,"SAPI 5") && usGet(0x40000)==1 && !usString(0x40000,"missing"));
+    CHECK(usSet(0x10000,2) && usGet(0x10000)==2 && usGet(0x20000)==1);
+    CHECK(!usSet(0x10000,3) && usSet(0x20000,0) && usGet(0x10000)==0);
     CHECK(usSet(8,74) && usSet(4,63) && usSet(0,29));
     wchar_t longText[11001];
     for(int i=0;i<11000;i++)longText[i]=L'a';
@@ -178,6 +216,26 @@ int main(int argc,char **argv) {
     CHECK(IsEqualCLSID(&from_progid,&voice_clsid));
     ISpVoice *voice=NULL;
     CHECK(SUCCEEDED(CoCreateInstance(&voice_clsid,NULL,CLSCTX_INPROC_SERVER,&voice_iid,(void **)&voice)) && voice);
+    ISpStreamFormat *defaultOutput=NULL;
+    CHECK(ISpVoice_GetOutputStream(voice,&defaultOutput)==S_OK && defaultOutput);
+    GUID defaultId={0};
+    WAVEFORMATEX *format=NULL;
+    CHECK(ISpStreamFormat_GetFormat(defaultOutput,&defaultId,&format)==S_OK && format);
+    CHECK(format->nChannels==1 && format->nSamplesPerSec==24000 && format->wBitsPerSample==16);
+    CoTaskMemFree(format);
+    ISpStreamFormat_Release(defaultOutput);
+    const GUID memClass={0x5fb7ef7d,0xdff4,0x468a,{0xb6,0xb7,0x2f,0xcb,0xd1,0x88,0xf9,0x94}};
+    const GUID streamId={0x12e3cca9,0x7518,0x44c5,{0xa5,0xe7,0xba,0x5a,0x79,0xcb,0x92,0x9e}};
+    ISpStream *gameMemory=NULL;
+    CHECK(CoCreateInstance(&memClass,NULL,CLSCTX_INPROC_SERVER,&streamId,(void **)&gameMemory)==S_OK);
+    CHECK(ISpVoice_SetOutput(voice,(IUnknown *)gameMemory,TRUE)==S_OK);
+    CHECK(ISpVoice_Speak(voice,L"<pitch absmiddle=\"2\"/>",SPF_IS_XML|SPF_PERSIST_XML|SPF_ASYNC,NULL)==S_OK);
+    CHECK(ISpVoice_Speak(voice,L"PCM test",SPF_IS_NOT_XML,NULL)==S_OK);
+    LARGE_INTEGER origin={0};
+    ULARGE_INTEGER endPos={0};
+    CHECK(ISpStream_Seek(gameMemory,origin,STREAM_SEEK_END,&endPos)==S_OK && endPos.QuadPart==4);
+    CHECK(ISpVoice_SetOutput(voice,NULL,TRUE)==S_OK);
+    ISpStream_Release(gameMemory);
     IDispatch *dispatch=NULL;
     CHECK(SUCCEEDED(CoCreateInstance(&from_progid,NULL,CLSCTX_INPROC_SERVER,&IID_IDispatch,(void **)&dispatch)) && dispatch);
     LPOLESTR speak_name=L"Speak";
@@ -255,7 +313,7 @@ int main(int argc,char **argv) {
     DISPID item_id=0;
     CHECK(SUCCEEDED(IDispatch_GetIDsOfNames(toks,&IID_NULL,&item_name,1,LOCALE_USER_DEFAULT,&item_id)));
     CHECK(IDispatch_Invoke(toks,item_id,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_PROPERTYGET,&no_args,&result,NULL,NULL)==DISP_E_MEMBERNOTFOUND);
-    VARIANTARG idx_arg;VariantInit(&idx_arg);V_VT(&idx_arg)=VT_I4;V_I4(&idx_arg)=0;
+    VARIANTARG idx_arg;VariantInit(&idx_arg);V_VT(&idx_arg)=VT_I4;V_I4(&idx_arg)=2;
     DISPPARAMS item_params={&idx_arg,NULL,1,0};
     CHECK(SUCCEEDED(IDispatch_Invoke(toks,item_id,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_METHOD,&item_params,&result,NULL,NULL)));
     CHECK(V_VT(&result)==VT_DISPATCH && V_DISPATCH(&result)!=NULL);
@@ -265,7 +323,17 @@ int main(int argc,char **argv) {
     CHECK(SUCCEEDED(IDispatch_GetIDsOfNames(tok,&IID_NULL,&desc_name,1,LOCALE_USER_DEFAULT,&desc_id)));
     CHECK(IDispatch_Invoke(tok,desc_id,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_PROPERTYGET,&no_args,&result,NULL,NULL)==DISP_E_MEMBERNOTFOUND);
     CHECK(SUCCEEDED(IDispatch_Invoke(tok,desc_id,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_METHOD,&no_args,&result,NULL,NULL)));
-    CHECK(V_VT(&result)==VT_BSTR && V_BSTR(&result)!=NULL && V_BSTR(&result)[0]!=0);
+    CHECK(V_VT(&result)==VT_BSTR && V_BSTR(&result)!=NULL && !wcscmp(V_BSTR(&result),L"English B"));
+    LPOLESTR voice_name=L"Voice";
+    DISPID voiceProperty=0,propertyPut=DISPID_PROPERTYPUT;
+    CHECK(SUCCEEDED(IDispatch_GetIDsOfNames(dispatch,&IID_NULL,&voice_name,1,LOCALE_USER_DEFAULT,&voiceProperty)));
+    VARIANTARG selected;VariantInit(&selected);V_VT(&selected)=VT_DISPATCH;V_DISPATCH(&selected)=tok;
+    DISPPARAMS setVoice={&selected,&propertyPut,1,1};
+    CHECK(SUCCEEDED(IDispatch_Invoke(dispatch,voiceProperty,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_PROPERTYPUTREF,
+                                      &setVoice,NULL,NULL,NULL)));
+    V_VT(&args[1])=VT_BSTR;V_BSTR(&args[1])=SysAllocString(L"SAPI voice selection");
+    CHECK(IDispatch_Invoke(dispatch,dispid,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_METHOD,&params,NULL,NULL,NULL)==S_OK);
+    VariantClear(&args[1]);
     VariantClear(&result);IDispatch_Release(tok);IDispatch_Release(dispatch);
     IStream *textStream=NULL;
     CHECK(SUCCEEDED(CreateStreamOnHGlobal(NULL,TRUE,&textStream)));
@@ -276,6 +344,29 @@ int main(int argc,char **argv) {
     CHECK(SUCCEEDED(IStream_Seek(textStream,zero,STREAM_SEEK_SET,NULL)));
     CHECK(ISpVoice_SpeakStream(voice,textStream,0,NULL)==S_OK);
     IStream_Release(textStream);
+    wchar_t dir[MAX_PATH],path[MAX_PATH];
+    DWORD dirlen=GetTempPathW(MAX_PATH,dir);
+    CHECK(dirlen && dirlen<MAX_PATH && GetTempFileNameW(dir,L"tts",0,path));
+    HANDLE dialogue=CreateFileW(path,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+    CHECK(dialogue!=INVALID_HANDLE_VALUE);
+    const char line[]="\xef\xbb\xbf" "File dialogue";
+    DWORD fileBytes=0;
+    CHECK(WriteFile(dialogue,line,sizeof(line)-1,&fileBytes,NULL) && fileBytes==sizeof(line)-1);
+    CloseHandle(dialogue);
+    HRESULT fileResult=ISpVoice_Speak(voice,path,SPF_IS_FILENAME,NULL);
+    DeleteFileW(path);
+    CHECK(fileResult==S_OK && FAILED(ISpVoice_Speak(voice,path,SPF_IS_FILENAME,NULL)));
+    CHECK(SUCCEEDED(CreateStreamOnHGlobal(NULL,TRUE,&memory)));
+    ISpStreamFormat output={&formatMethods};
+    CHECK(ISpVoice_SetOutput(voice,(IUnknown *)&output,FALSE)==S_OK);
+    CHECK(ISpVoice_Speak(voice,L"PCM test",SPF_ASYNC,NULL)==S_OK);
+    CHECK(ISpVoice_WaitUntilDone(voice,5000)==S_OK);
+    CHECK(ISpVoice_SetOutput(voice,NULL,FALSE)==S_OK);
+    CHECK(SUCCEEDED(IStream_Seek(memory,zero,STREAM_SEEK_SET,NULL)));
+    unsigned char stereo[8]={0},expectedPcm[8]={1,2,1,2,3,4,3,4};
+    ULONG bytesRead=0;
+    CHECK(IStream_Read(memory,stereo,8,&bytesRead)==S_OK && bytesRead==8 && !memcmp(stereo,expectedPcm,8));
+    IStream_Release(memory);
     CHECK(ISpVoice_Speak(voice,L"<speak>HP&#x3A; 1<break/>2</speak>",0,NULL)==S_OK);
     ULONGLONG boundaries=(1ULL<<SPEI_START_INPUT_STREAM)|(1ULL<<SPEI_END_INPUT_STREAM);
     CHECK(ISpVoice_SetNotifyWin32Event(voice)==S_OK);
@@ -291,6 +382,12 @@ int main(int argc,char **argv) {
     CHECK(boundaryEvents[0].eEventId==SPEI_START_INPUT_STREAM && boundaryEvents[0].ulStreamNum==boundaryStream);
     CHECK(boundaryEvents[1].eEventId==SPEI_END_INPUT_STREAM && boundaryEvents[1].ulStreamNum==boundaryStream);
     CHECK(ISpVoice_GetEvents(voice,1,boundaryEvents,&boundaryCount)==S_FALSE && boundaryCount==0);
+    CHECK(ISpVoice_Speak(voice,L"One. Two.",SPF_ASYNC,NULL)==S_OK);
+    CHECK(ISpVoice_WaitForNotifyEvent(voice,2000)==S_OK);
+    ULONG skipped=0;
+    CHECK(ISpVoice_Skip(voice,L"Sentence",1,&skipped)==S_OK && skipped==1);
+    CHECK(ISpVoice_Skip(voice,L"word",1,&skipped)==E_INVALIDARG);
+    CHECK(ISpVoice_WaitUntilDone(voice,5000)==S_OK);
     CHECK(ISpVoice_SetInterest(voice,0,0)==S_OK);
     CHECK(ISpVoice_Pause(voice)==S_OK && ISpVoice_SetRate(voice,2)==S_OK);
     CHECK(ISpVoice_Speak(voice,L"rate snapshot",SPF_ASYNC,NULL)==S_OK);

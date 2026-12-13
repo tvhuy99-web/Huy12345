@@ -1,11 +1,13 @@
 #define COBJMACROS
 #define WS_SOURCE "sapi"
-#include "winlator_speech_common.h"
+#include "winlator_game_voices.h"
 #include "winlator_speech_xml.h"
 #include <objbase.h>
+#include <cguid.h>
 #include <oleauto.h>
 #include <initguid.h>
 #include <sapi.h>
+#include "winlator_sapi_output.h"
 
 static HINSTANCE g_hInstance = NULL;
 static volatile LONG g_dll_ref_count = 0;
@@ -18,6 +20,8 @@ static void dll_add_ref(void) {
 static void dll_release(void) {
     InterlockedDecrement(&g_dll_ref_count);
 }
+
+#include "winlator_memory_stream.h"
 
 static const GUID k_libid_speechlib = {
     0xC866CA3A, 0x32F7, 0x11D2, { 0x96, 0x02, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28 }
@@ -603,7 +607,9 @@ static wchar_t *dup_wide(const wchar_t *s) {
 typedef struct SpeakItem {
     wchar_t *text;
     BOOL interrupt;
-    int rate,volume;
+    int rate,volume,voice_index,pitch;
+    BOOL xml;
+    SapiOutput *output;
     HANDLE finished;
     volatile LONG refs;
     HRESULT result;
@@ -630,6 +636,8 @@ typedef struct SpVoiceObj {
 
     BOOL shutdown;
     BOOL paused,rate_set,volume_set;
+    volatile LONG voice_index,allow_format_change,persistent_pitch;
+    SapiOutput *output;
     LONG rate;
     USHORT volume;
     SPVPRIORITY priority;
@@ -672,6 +680,7 @@ static inline SpVoiceStatusObj *status_from_iface(ISpeechVoiceStatus *iface) {
 static void release_item(SpeakItem *item) {
     if(InterlockedDecrement(&item->refs)!=0)return;
     if(item->finished)CloseHandle(item->finished);
+    output_release(item->output);
     free(item->text);
     free(item);
 }
@@ -726,6 +735,9 @@ static WsState wait_for_chunk(SpVoiceObj *obj,SpeakItem *item,WsTicket ticket,BO
             LeaveCriticalSection(&obj->lock);
         }
         if(state!=WS_QUEUED && state!=WS_SPEAKING)return state;
+        EnterCriticalSection(&obj->lock);
+        if(obj->paused)begin=GetTickCount64();
+        LeaveCriticalSection(&obj->lock);
         if(GetTickCount64()-begin>=120000)return WS_ERROR;
         if(WaitForSingleObject(obj->purge_event,30)==WAIT_OBJECT_0)return WS_CANCELLED;
     }
@@ -733,6 +745,7 @@ static WsState wait_for_chunk(SpVoiceObj *obj,SpeakItem *item,WsTicket ticket,BO
 
 static DWORD WINAPI voice_worker_proc(LPVOID param) {
     SpVoiceObj *obj = (SpVoiceObj *)param;
+    BOOL com_ready=FALSE;
 
     for (;;) {
         HANDLE wait_handles[2] = { obj->work_event, obj->purge_event };
@@ -747,6 +760,7 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
                 obj->running_state = SPRS_DONE;
                 SetEvent(obj->complete_event);
                 LeaveCriticalSection(&obj->lock);
+                if(com_ready)CoUninitialize();
                 return 0;
             }
             if (obj->paused && obj->queue_head) {
@@ -773,6 +787,7 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
 
             BOOL started=FALSE;
             WsState state=WS_DONE;
+            if(item->output && !com_ready)com_ready=SUCCEEDED(CoInitializeEx(NULL,COINIT_MULTITHREADED));
             size_t total=wcslen(item->text);
             for(size_t at=0;at<total;) {
                 int count=(int)((total-at)>3000?3000:(total-at));
@@ -782,15 +797,28 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
                 if(obj->shutdown || WaitForSingleObject(obj->purge_event,0)==WAIT_OBJECT_0) {
                     LeaveCriticalSection(&obj->lock);state=WS_CANCELLED;break;
                 }
-                BOOL sent=ws_submit_wide(item->text+at,count,at==0 && item->interrupt,"sapi",
-                                         obj->owner,item->rate,item->volume,&ticket);
+                if(item->output) {
+                    if(!started) {
+                        stream_event_locked(obj,item->stream_number,SPEI_START_INPUT_STREAM);
+                        started=TRUE;
+                    }
+                    LeaveCriticalSection(&obj->lock);
+                    state=com_ready?output_pcm(item->output,item->text+at,count,item->rate,item->pitch,item->volume,
+                                              ws_selected_voice(item->voice_index),obj->purge_event):WS_ERROR;
+                    if(state!=WS_DONE)break;
+                    at+=(size_t)count;
+                    continue;
+                }
+                WsSpeechOptions opts={item->pitch,-1,FALSE,FALSE,0,ws_selected_voice(item->voice_index),item->xml};
+                BOOL sent=ws_submit_wide_ex(item->text+at,count,at==0 && item->interrupt,"sapi",
+                                            obj->owner,item->rate,item->volume,&ticket,&opts);
                 LeaveCriticalSection(&obj->lock);
                 state=sent?wait_for_chunk(obj,item,ticket,&started):WS_ERROR;
                 if(state!=WS_DONE)break;
                 at+=(size_t)count;
             }
             EnterCriticalSection(&obj->lock);
-            if(state!=WS_DONE && state!=WS_CANCELLED && !obj->shutdown &&
+            if(!item->output && state!=WS_DONE && state!=WS_CANCELLED && !obj->shutdown &&
                WaitForSingleObject(obj->purge_event,0)!=WAIT_OBJECT_0) (void)ws_cancel_owner(obj->owner);
             obj->last_hresult=(state==WS_DONE || state==WS_CANCELLED)?S_OK:E_FAIL;
             if(!obj->queue_head) {
@@ -821,6 +849,7 @@ static void voice_destroy(SpVoiceObj *obj) {
     }
     ws_release_owner(obj->owner);
     free_queue_locked(obj);
+    output_release(obj->output);
     CloseHandle(obj->notify_event);
     if (obj->complete_event) CloseHandle(obj->complete_event);
     if (obj->work_event) CloseHandle(obj->work_event);
@@ -835,6 +864,7 @@ typedef struct VirtualTokenObj {
     ISpeechObjectToken iface;
     volatile LONG ref_count;
     BOOL is_audio;
+    int voice;
 } VirtualTokenObj;
 
 typedef struct VirtualTokensEnum {
@@ -842,20 +872,60 @@ typedef struct VirtualTokensEnum {
     volatile LONG ref_count;
     LONG index;
     BOOL is_audio;
+    LONG count;
+    int indices[WS_MAX_VOICES];
 } VirtualTokensEnum;
 
 typedef struct VirtualTokensObj {
     ISpeechObjectTokens iface;
     volatile LONG ref_count;
     BOOL is_audio;
+    LONG count;
+    int indices[WS_MAX_VOICES];
 } VirtualTokensObj;
 
-static ISpeechObjectToken *create_virtual_token(BOOL is_audio);
+static ISpeechObjectToken *create_virtual_token(BOOL is_audio,int index);
 
 static const wchar_t *vtok_id_str(BOOL is_audio) {
     return is_audio
         ? L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\AudioOutput\\Tokens\\WinlatorAndroidAudio"
         : L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\WinlatorAndroidTTS";
+}
+
+// Hex-encode the voice name so IDs survive changes in catalog order and
+// never interpret a synthesizer-supplied name as a registry path.
+static BSTR voice_id(int index) {
+    const wchar_t *prefix=vtok_id_str(FALSE);
+    if(!index)return SysAllocString(prefix);
+    const WsGameVoice *v=ws_voice_at(index);
+    if(!v)return NULL;
+    wchar_t id[640];
+    wcscpy(id,prefix);
+    size_t at=wcslen(id);
+    id[at++]=L'-';
+    for(const unsigned char *c=(const unsigned char *)v->name;*c;c++) {
+        id[at++]=L"0123456789abcdef"[*c>>4];
+        id[at++]=L"0123456789abcdef"[*c&15];
+    }
+    id[at]=0;
+    return SysAllocString(id);
+}
+
+static HRESULT select_voice_id(SpVoiceObj *obj,const wchar_t *id) {
+    if(!id)return E_INVALIDARG;
+    if(!_wcsicmp(id,vtok_id_str(FALSE))) {
+        InterlockedExchange(&obj->voice_index,0);
+        return S_OK;
+    }
+    int count=ws_voice_count();
+    for(int i=1;i<count;i++) {
+        BSTR candidate=voice_id(i);
+        if(!candidate)return E_OUTOFMEMORY;
+        BOOL equal=!_wcsicmp(id,candidate);
+        SysFreeString(candidate);
+        if(equal) {InterlockedExchange(&obj->voice_index,i);return S_OK;}
+    }
+    return E_INVALIDARG;
 }
 
 static const wchar_t *vtok_desc_str(BOOL is_audio) {
@@ -919,7 +989,8 @@ static HRESULT STDMETHODCALLTYPE vtok_GetIDsOfNames(ISpeechObjectToken *This, RE
 
 static HRESULT STDMETHODCALLTYPE vtok_get_Id(ISpeechObjectToken *This, BSTR *ObjectId) {
     if (!ObjectId) return E_POINTER;
-    *ObjectId = SysAllocString(vtok_id_str(((VirtualTokenObj *)This)->is_audio));
+    VirtualTokenObj *token=(VirtualTokenObj *)This;
+    *ObjectId=token->is_audio?SysAllocString(vtok_id_str(TRUE)):voice_id(token->voice);
     return *ObjectId ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -938,23 +1009,32 @@ static HRESULT STDMETHODCALLTYPE vtok_get_Category(ISpeechObjectToken *This, ISp
 static HRESULT STDMETHODCALLTYPE vtok_GetDescription(ISpeechObjectToken *This, LONG Locale, BSTR *Description) {
     (void)Locale;
     if (!Description) return E_POINTER;
-    *Description = SysAllocString(vtok_desc_str(((VirtualTokenObj *)This)->is_audio));
+    VirtualTokenObj *token=(VirtualTokenObj *)This;
+    *Description=SysAllocString(token->voice?ws_voice_at(token->voice)->wide_name:vtok_desc_str(token->is_audio));
     return *Description ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE vtok_SetId(ISpeechObjectToken *This, BSTR Id, BSTR CategoryID, VARIANT_BOOL CreateIfNotExist) {
-    (void)This; (void)Id; (void)CategoryID; (void)CreateIfNotExist;
-    return S_OK;
+    (void)CategoryID;(void)CreateIfNotExist;
+    BSTR actual=NULL;
+    HRESULT hr=vtok_get_Id(This,&actual);
+    if(SUCCEEDED(hr) && (!Id || _wcsicmp(actual,Id)))hr=E_INVALIDARG;
+    SysFreeString(actual);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE vtok_GetAttribute(ISpeechObjectToken *This, BSTR AttributeName, BSTR *AttributeValue) {
     if (!AttributeValue) return E_POINTER;
     VirtualTokenObj *obj = (VirtualTokenObj *)This;
     const wchar_t *val = L"";
+    wchar_t language[16];
     if (AttributeName) {
-        if (_wcsicmp(AttributeName, L"Name") == 0) val = vtok_desc_str(obj->is_audio);
+        if (_wcsicmp(AttributeName, L"Name") == 0) val = obj->voice?ws_voice_at(obj->voice)->wide_name:vtok_desc_str(obj->is_audio);
         else if (_wcsicmp(AttributeName, L"Vendor") == 0) val = L"Winlator";
-        else if (_wcsicmp(AttributeName, L"Language") == 0) val = L"42A;409";
+        else if (_wcsicmp(AttributeName,L"Language")==0 && !obj->is_audio) {
+            LCID id=LocaleNameToLCID(ws_voice_at(obj->voice)->wide_language,0);
+            if(id) { swprintf(language,16,L"%X",(unsigned)LANGIDFROMLCID(id));val=language; }
+        }
         else if (_wcsicmp(AttributeName, L"Gender") == 0) val = L"Neutral";
         else if (_wcsicmp(AttributeName, L"Age") == 0) val = L"Adult";
     }
@@ -997,10 +1077,44 @@ static HRESULT STDMETHODCALLTYPE vtok_DisplayUI(ISpeechObjectToken *This, LONG h
 }
 
 static HRESULT STDMETHODCALLTYPE vtok_MatchesAttributes(ISpeechObjectToken *This, BSTR Attributes, VARIANT_BOOL *Matches) {
-    (void)This; (void)Attributes;
-    if (!Matches) return E_POINTER;
-    *Matches = VARIANT_TRUE;
-    return S_OK;
+    if(!Matches)return E_POINTER;
+    *Matches=VARIANT_TRUE;
+    if(!Attributes || !Attributes[0])return S_OK;
+    wchar_t *copy=dup_wide(Attributes);
+    if(!copy)return E_OUTOFMEMORY;
+    HRESULT hr=S_OK;
+    for(wchar_t *key=copy;key && *key;) {
+        wchar_t *next=wcschr(key,L';');
+        if(next)*next++=0;
+        while(iswspace(*key))key++;
+        wchar_t *value=wcschr(key,L'=');
+        BOOL negate=value && value>key && value[-1]==L'!';
+        if(negate)value[-1]=0;
+        if(value) {
+            *value++=0;
+            while(iswspace(*value))value++;
+            size_t n=wcslen(value);
+            while(n && iswspace(value[n-1]))value[--n]=0;
+        }
+        size_t n=wcslen(key);
+        while(n && iswspace(key[n-1]))key[--n]=0;
+        if(n) {
+            BSTR actual=NULL;
+            hr=vtok_GetAttribute(This,key,&actual);
+            if(FAILED(hr))break;
+            BOOL equal=actual && *actual && (!value || !_wcsicmp(value,actual));
+            if(!equal && value && *value && actual && *actual && !_wcsicmp(key,L"Language")) {
+                wchar_t *tail=NULL;
+                unsigned long language=wcstoul(value,&tail,16);
+                equal=tail!=value && !*tail && language==wcstoul(actual,NULL,16);
+            }
+            SysFreeString(actual);
+            if(equal==negate) { *Matches=VARIANT_FALSE;break; }
+        }
+        key=next;
+    }
+    free(copy);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE vtok_Invoke(ISpeechObjectToken *This, DISPID dispIdMember, REFIID riid, LCID lcid,
@@ -1043,8 +1157,13 @@ static HRESULT STDMETHODCALLTYPE vtok_Invoke(ISpeechObjectToken *This, DISPID di
         }
         case DISPID_SOTMatchesAttributes: {
             if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
-            VARIANT_BOOL m = VARIANT_TRUE;
-            HRESULT hr = vtok_MatchesAttributes(This, NULL, &m);
+            if(cArgs!=1)return DISP_E_BADPARAMCOUNT;
+            VARIANT attrs;
+            VariantInit(&attrs);
+            HRESULT hr=VariantChangeType(&attrs,&pDispParams->rgvarg[0],0,VT_BSTR);
+            VARIANT_BOOL m=VARIANT_FALSE;
+            if(SUCCEEDED(hr))hr=vtok_MatchesAttributes(This,attrs.bstrVal,&m);
+            VariantClear(&attrs);
             if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt = VT_BOOL; pVarResult->boolVal = m; }
             return hr;
         }
@@ -1062,12 +1181,13 @@ static ISpeechObjectTokenVtbl g_vtok_vtbl = {
     vtok_DisplayUI, vtok_MatchesAttributes
 };
 
-static ISpeechObjectToken *create_virtual_token(BOOL is_audio) {
+static ISpeechObjectToken *create_virtual_token(BOOL is_audio,int index) {
     VirtualTokenObj *obj = (VirtualTokenObj *)calloc(1, sizeof(VirtualTokenObj));
     if (!obj) return NULL;
     obj->iface.lpVtbl = &g_vtok_vtbl;
     obj->ref_count = 1;
     obj->is_audio = is_audio;
+    obj->voice=index;
     dll_add_ref();
     return &obj->iface;
 }
@@ -1101,27 +1221,29 @@ static HRESULT STDMETHODCALLTYPE venum_Next(IEnumVARIANT *This, ULONG celt, VARI
     VirtualTokensEnum *e = (VirtualTokensEnum *)This;
     if (!rgVar) return E_POINTER;
     ULONG fetched = 0;
-    if (celt > 0 && e->index == 0) {
-        ISpeechObjectToken *tok = create_virtual_token(e->is_audio);
-        if (!tok) return E_OUTOFMEMORY;
-        VariantInit(&rgVar[0]);
-        rgVar[0].vt = VT_DISPATCH;
-        rgVar[0].pdispVal = (IDispatch *)tok;
-        e->index = 1;
-        fetched = 1;
+    if(!pCeltFetched && celt>1)return E_POINTER;
+    while(fetched<celt && e->index<e->count) {
+        ISpeechObjectToken *tok=create_virtual_token(e->is_audio,e->indices[e->index]);
+        if(!tok) {
+            e->index-=(LONG)fetched;
+            while(fetched)VariantClear(&rgVar[--fetched]);
+            if(pCeltFetched)*pCeltFetched=0;
+            return E_OUTOFMEMORY;
+        }
+        VariantInit(&rgVar[fetched]);
+        rgVar[fetched].vt=VT_DISPATCH;
+        rgVar[fetched++].pdispVal=(IDispatch *)tok;
+        e->index++;
     }
-    if (pCeltFetched) *pCeltFetched = fetched;
-    return fetched == celt ? S_OK : S_FALSE;
+    if(pCeltFetched)*pCeltFetched=fetched;
+    return fetched==celt?S_OK:S_FALSE;
 }
 
-static HRESULT STDMETHODCALLTYPE venum_Skip(IEnumVARIANT *This, ULONG celt) {
-    VirtualTokensEnum *e = (VirtualTokensEnum *)This;
-    if (celt == 0) return S_OK;
-    if (e->index == 0) {
-        e->index = 1;
-        return celt == 1 ? S_OK : S_FALSE;
-    }
-    return S_FALSE;
+static HRESULT STDMETHODCALLTYPE venum_Skip(IEnumVARIANT *This,ULONG celt) {
+    VirtualTokensEnum *e=(VirtualTokensEnum *)This;
+    if(celt>(ULONG)(e->count-e->index)) {e->index=e->count;return S_FALSE;}
+    e->index+=(LONG)celt;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE venum_Reset(IEnumVARIANT *This) {
@@ -1138,6 +1260,8 @@ static HRESULT STDMETHODCALLTYPE venum_Clone(IEnumVARIANT *This, IEnumVARIANT **
     c->ref_count = 1;
     c->index = e->index;
     c->is_audio = e->is_audio;
+    c->count=e->count;
+    memcpy(c->indices,e->indices,sizeof(c->indices));
     dll_add_ref();
     *ppEnum = &c->iface;
     return S_OK;
@@ -1205,17 +1329,18 @@ static HRESULT STDMETHODCALLTYPE vtoks_GetIDsOfNames(ISpeechObjectTokens *This, 
 static HRESULT STDMETHODCALLTYPE vtoks_get_Count(ISpeechObjectTokens *This, LONG *Count) {
     (void)This;
     if (!Count) return E_POINTER;
-    *Count = 1;
+    *Count = ((VirtualTokensObj *)This)->count;
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE vtoks_Item(ISpeechObjectTokens *This, LONG Index, ISpeechObjectToken **Token) {
     if (!Token) return E_POINTER;
-    if (Index != 0) {
+    VirtualTokensObj *list=(VirtualTokensObj *)This;
+    if(Index<0 || Index>=list->count) {
         *Token = NULL;
         return E_INVALIDARG;
     }
-    *Token = create_virtual_token(((VirtualTokensObj *)This)->is_audio);
+    *Token = create_virtual_token(list->is_audio,list->indices[Index]);
     return *Token ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -1226,7 +1351,10 @@ static HRESULT STDMETHODCALLTYPE vtoks_get__NewEnum(ISpeechObjectTokens *This, I
     e->iface.lpVtbl = &g_venum_vtbl;
     e->ref_count = 1;
     e->index = 0;
-    e->is_audio = ((VirtualTokensObj *)This)->is_audio;
+    VirtualTokensObj *list=(VirtualTokensObj *)This;
+    e->is_audio=list->is_audio;
+    e->count=list->count;
+    memcpy(e->indices,list->indices,sizeof(e->indices));
     dll_add_ref();
     *ppEnumVARIANT = (IUnknown *)&e->iface;
     return S_OK;
@@ -1241,7 +1369,7 @@ static HRESULT STDMETHODCALLTYPE vtoks_Invoke(ISpeechObjectTokens *This, DISPID 
     switch (dispIdMember) {
         case DISPID_SOTsCount: {
             if (!(wFlags & DISPATCH_PROPERTYGET)) return DISP_E_MEMBERNOTFOUND;
-            if (pVarResult) { pVarResult->vt = VT_I4; pVarResult->lVal = 1; }
+            if (pVarResult) { pVarResult->vt = VT_I4; pVarResult->lVal = ((VirtualTokensObj *)This)->count; }
             return S_OK;
         }
         case DISPID_SOTsItem: {
@@ -1286,12 +1414,27 @@ static ISpeechObjectTokensVtbl g_vtoks_vtbl = {
     vtoks_get_Count, vtoks_Item, vtoks_get__NewEnum
 };
 
-static ISpeechObjectTokens *create_virtual_tokens(BOOL is_audio) {
+static ISpeechObjectTokens *create_virtual_tokens(BOOL is_audio,BSTR required,BSTR optional) {
     VirtualTokensObj *obj = (VirtualTokensObj *)calloc(1, sizeof(VirtualTokensObj));
     if (!obj) return NULL;
     obj->iface.lpVtbl = &g_vtoks_vtbl;
     obj->ref_count = 1;
     obj->is_audio = is_audio;
+    int count=is_audio?1:ws_voice_count();
+    int preferred=0;
+    for(int i=0;i<count;i++) {
+        VirtualTokenObj token={0};
+        token.voice=i;
+        token.is_audio=is_audio;
+        VARIANT_BOOL matches=VARIANT_FALSE;
+        if(FAILED(vtok_MatchesAttributes(&token.iface,required,&matches))) {free(obj);return NULL;}
+        if(!matches)continue;
+        if(optional && *optional && SUCCEEDED(vtok_MatchesAttributes(&token.iface,optional,&matches)) && matches) {
+            memmove(obj->indices+preferred+1,obj->indices+preferred,(obj->count-preferred)*sizeof(int));
+            obj->indices[preferred++]=i;
+        } else obj->indices[obj->count]=i;
+        obj->count++;
+    }
     dll_add_ref();
     return &obj->iface;
 }
@@ -1655,23 +1798,62 @@ static HRESULT STDMETHODCALLTYPE sp_GetInfo(ISpVoice *This, SPEVENTSOURCEINFO *i
 }
 
 static HRESULT STDMETHODCALLTYPE sp_SetOutput(ISpVoice *This, IUnknown *pUnkOutput, WINBOOL fAllowFormatChanges) {
-    (void)This; (void)fAllowFormatChanges;
-    if (pUnkOutput == NULL) {
-        return S_OK;
+    (void)fAllowFormatChanges; // Preserve the format supplied by the game.
+    if(pUnkOutput) {
+        ISpObjectToken *audio=NULL;
+        if(SUCCEEDED(pUnkOutput->lpVtbl->QueryInterface(pUnkOutput,&IID_ISpObjectToken,(void **)&audio))) {
+            LPWSTR id=NULL;
+            HRESULT hr=audio->lpVtbl->GetId(audio,&id);
+            BOOL match=SUCCEEDED(hr) && id && !_wcsicmp(id,vtok_id_str(TRUE));
+            CoTaskMemFree(id);
+            audio->lpVtbl->Release(audio);
+            if(!match)return E_INVALIDARG;
+            pUnkOutput=NULL;
+        }
     }
-    return E_NOTIMPL;
+    SpVoiceObj *obj=voice_from_sp(This);
+    SapiOutput *next=NULL;
+    HRESULT hr=output_create(pUnkOutput,&next);
+    if(FAILED(hr))return hr;
+    EnterCriticalSection(&obj->lock);
+    SapiOutput *old=obj->output;
+    obj->output=next;
+    obj->allow_format_change=TRUE;
+    LeaveCriticalSection(&obj->lock);
+    output_release(old);
+    return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE sp_GetOutputObjectToken(ISpVoice *This, ISpObjectToken **ppObjectToken) {
-    (void)This;
-    if (ppObjectToken) *ppObjectToken = NULL;
-    return E_NOTIMPL;
+static HRESULT STDMETHODCALLTYPE sp_GetOutputObjectToken(ISpVoice *This, ISpObjectToken **token) {
+    if(!token)return E_POINTER;
+    *token=NULL;
+    SpVoiceObj *obj=voice_from_sp(This);
+    EnterCriticalSection(&obj->lock);
+    BOOL custom=obj->output!=NULL;
+    LeaveCriticalSection(&obj->lock);
+    if(custom)return S_FALSE;
+    HRESULT hr=CoCreateInstance(&CLSID_SpObjectToken,NULL,CLSCTX_INPROC_SERVER,&IID_ISpObjectToken,(void **)token);
+    if(FAILED(hr))return hr;
+    hr=(*token)->lpVtbl->SetId(*token,NULL,vtok_id_str(TRUE),TRUE);
+    if(FAILED(hr)) { (*token)->lpVtbl->Release(*token); *token=NULL; }
+    return hr;
+}
+
+static HRESULT get_output(SpVoiceObj *obj,REFIID iid,void **result) {
+    if(!result)return E_POINTER;
+    EnterCriticalSection(&obj->lock);
+    SapiOutput *out=obj->output;
+    if(out)InterlockedIncrement(&out->refs);
+    LeaveCriticalSection(&obj->lock);
+    HRESULT hr=output_query(out,iid,result);
+    output_release(out);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_GetOutputStream(ISpVoice *This, ISpStreamFormat **ppStream) {
-    (void)This;
-    if (ppStream) *ppStream = NULL;
-    return E_NOTIMPL;
+    HRESULT hr=get_output(voice_from_sp(This),&IID_ISpStreamFormat,(void **)ppStream);
+    if(hr==S_FALSE)return game_memory_create(&IID_ISpStreamFormat,(void **)ppStream);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_Pause(ISpVoice *This) {
@@ -1695,13 +1877,12 @@ static HRESULT STDMETHODCALLTYPE sp_Resume(ISpVoice *This) {
     return ok?S_OK:E_FAIL;
 }
 
-// This endpoint has one token. Android controls which actual voice it uses.
 static HRESULT STDMETHODCALLTYPE sp_SetVoice(ISpVoice *This, ISpObjectToken *pToken) {
     (void)This;
-    if (!pToken) return S_OK;
+    if (!pToken) return select_voice_id(voice_from_sp(This),vtok_id_str(FALSE));
     LPWSTR id=NULL;
     HRESULT hr=pToken->lpVtbl->GetId(pToken,&id);
-    if (SUCCEEDED(hr) && (!id || _wcsicmp(id,vtok_id_str(FALSE)))) hr=E_INVALIDARG;
+    if(SUCCEEDED(hr))hr=select_voice_id(voice_from_sp(This),id);
     CoTaskMemFree(id);
     return hr;
 }
@@ -1713,7 +1894,9 @@ static HRESULT STDMETHODCALLTYPE sp_GetVoice(ISpVoice *This, ISpObjectToken **pp
     ISpObjectToken *token=NULL;
     HRESULT hr=CoCreateInstance(&CLSID_SpObjectToken,NULL,CLSCTX_INPROC_SERVER,&IID_ISpObjectToken,(void **)&token);
     if (FAILED(hr)) return hr;
-    hr=token->lpVtbl->SetId(token,NULL,vtok_id_str(FALSE),TRUE);
+    BSTR id=voice_id((int)voice_from_sp(This)->voice_index);
+    hr=id?token->lpVtbl->SetId(token,NULL,id,TRUE):E_OUTOFMEMORY;
+    SysFreeString(id);
     if (FAILED(hr)) { token->lpVtbl->Release(token); return hr; }
     *ppToken=token;
     return S_OK;
@@ -1731,11 +1914,51 @@ static HRESULT STDMETHODCALLTYPE sp_WaitUntilDone(ISpVoice *This, ULONG msTimeou
     return E_FAIL;
 }
 
+static HRESULT STDMETHODCALLTYPE sp_SpeakStream(ISpVoice *,IStream *,DWORD,ULONG *);
+
+// SPF_IS_FILENAME refers to a text file, not a path to pronounce.
+// Use the same bounded decoder for both stream and file input.
+static HRESULT speak_file(ISpVoice *voice,LPCWSTR path,DWORD flags,ULONG *number) {
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
+    LARGE_INTEGER size;
+    HRESULT hr=E_INVALIDARG;
+    if(GetFileType(file)==FILE_TYPE_DISK && GetFileSizeEx(file,&size) &&
+       size.QuadPart>=0 && size.QuadPart<1024*1024) {
+        IStream *input=NULL;
+        hr=CreateStreamOnHGlobal(NULL,TRUE,&input);
+        if(SUCCEEDED(hr)) {
+            DWORD left=(DWORD)size.QuadPart;
+            unsigned char buffer[4096];
+            while(left) {
+                DWORD n=0;
+                ULONG written=0;
+                if(!ReadFile(file,buffer,left<sizeof(buffer)?left:(DWORD)sizeof(buffer),&n,NULL) || !n) {
+                    hr=E_FAIL;
+                    break;
+                }
+                hr=IStream_Write(input,buffer,n,&written);
+                if(FAILED(hr) || written!=n) {hr=E_FAIL;break;}
+                left-=n;
+            }
+            CloseHandle(file);
+            LARGE_INTEGER start={0};
+            if(SUCCEEDED(hr))hr=IStream_Seek(input,start,STREAM_SEEK_SET,NULL);
+            if(SUCCEEDED(hr))hr=sp_SpeakStream(voice,input,flags&~SPF_IS_FILENAME,number);
+            IStream_Release(input);
+            return hr;
+        }
+    }
+    CloseHandle(file);
+    return hr;
+}
+
 static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dwFlags, ULONG *pulStreamNumber) {
     SpVoiceObj *obj = voice_from_sp(This);
     BOOL purge = (dwFlags & SPF_PURGEBEFORESPEAK) != 0;
     BOOL async = (dwFlags & SPF_ASYNC) != 0;
     BOOL is_xml = (dwFlags & SPF_IS_XML) != 0;
+    if(pwcs && *pwcs && (dwFlags & SPF_IS_FILENAME))return speak_file(This,pwcs,dwFlags,pulStreamNumber);
 
     if (!pwcs) {
         if (!purge) return E_POINTER;
@@ -1750,6 +1973,23 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
         return cancelled?S_OK:E_FAIL;
     }
 
+    // NVGT sets pitch with a stand-alone persistent SAPI XML command.
+    if((dwFlags & SPF_PERSIST_XML) && !(dwFlags & SPF_IS_NOT_XML)) {
+        const wchar_t *attr=wcsstr(pwcs,L"absmiddle=");
+        if(attr && !_wcsnicmp(pwcs,L"<pitch ",7)) {
+            attr+=10;
+            if(*attr==L'\'' || *attr==L'"') {
+                wchar_t quote=*attr++;
+                wchar_t *end=NULL;
+                long pitch=wcstol(attr,&end,10);
+                if(end!=attr && *end==quote && !wcscmp(end+1,L"/>") && pitch>=-10 && pitch<=10) {
+                    InterlockedExchange(&obj->persistent_pitch,50+5*pitch);
+                    if(pulStreamNumber)*pulStreamNumber=obj->last_stream_queued;
+                    return S_OK;
+                }
+            }
+        }
+    }
     if (!(dwFlags & SPF_IS_NOT_XML)) {
         const wchar_t *start=pwcs;
         while (iswspace(*start)) start++;
@@ -1757,7 +1997,11 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
             (wcsstr(start,L"</") || wcsstr(start,L"/>") || start[1]==L'?'))
             is_xml=TRUE;
     } else is_xml=FALSE;
-    wchar_t *plain = is_xml ? ws_xml_text(pwcs) : dup_wide(pwcs);
+    EnterCriticalSection(&obj->lock);
+    BOOL playing_live=obj->output==NULL;
+    LeaveCriticalSection(&obj->lock);
+    BOOL rich=is_xml && playing_live && ws_rich_xml(pwcs);
+    wchar_t *plain = is_xml && !rich ? ws_xml_text(pwcs) : dup_wide(pwcs);
     if (!plain) return E_OUTOFMEMORY;
 
     if (!plain[0]) {
@@ -1786,6 +2030,7 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
         return E_OUTOFMEMORY;
     }
     item->text = plain;
+    item->xml=rich;
     item->interrupt = purge;
     item->refs=1;
     if(!async) {
@@ -1815,6 +2060,10 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
     }
     stream_num = ++obj->last_stream_queued;
     item->stream_number = stream_num;
+    item->voice_index=(int)obj->voice_index;
+    item->pitch=(int)obj->persistent_pitch;
+    item->output=obj->output;
+    if(item->output)InterlockedIncrement(&item->output->refs);
     item->rate=obj->rate_set?50+5*(int)obj->rate:-1;
     item->volume=obj->volume_set?(int)obj->volume:-1;
     if(!async)InterlockedIncrement(&item->refs);
@@ -1836,7 +2085,12 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
     }
 
     if (!async) {
-        DWORD waited=WaitForSingleObject(item->finished,sync_timeout);
+        DWORD waited;
+        if(item->output) {
+            DWORD index=0;
+            HRESULT wait=CoWaitForMultipleHandles(0,sync_timeout,1,&item->finished,&index);
+            waited=wait==S_OK?WAIT_OBJECT_0:(wait==RPC_S_CALLPENDING?WAIT_TIMEOUT:WAIT_FAILED);
+        } else waited=WaitForSingleObject(item->finished,sync_timeout);
         HRESULT outcome=waited==WAIT_OBJECT_0?item->result:(waited==WAIT_TIMEOUT?S_FALSE:E_FAIL);
         release_item(item);
         return outcome;
@@ -1863,7 +2117,13 @@ static HRESULT STDMETHODCALLTYPE sp_SpeakStream(ISpVoice *This, IStream *pStream
     if (length>=limit || (length>=4 && !memcmp(bytes,"RIFF",4))) {
         free(bytes); return E_INVALIDARG;
     }
-    if (!length) { free(bytes); return sp_Speak(This,L"",dwFlags,pulStreamNumber); }
+    if (!length) { free(bytes); return sp_Speak(This,L"",dwFlags&~SPF_IS_FILENAME,pulStreamNumber); }
+    if(length>=2 && bytes[0]==0xfe && bytes[1]==0xff) {
+        if(length%2) {free(bytes);return E_INVALIDARG;}
+        for(ULONG i=0;i<length;i+=2) {
+            unsigned char low=bytes[i+1];bytes[i+1]=bytes[i];bytes[i]=low;
+        }
+    }
     BOOL bom=length>=2 && bytes[0]==0xff && bytes[1]==0xfe;
     BOOL utf16=bom || (length>=2 && bytes[1]==0);
     wchar_t *text=NULL;
@@ -1885,7 +2145,7 @@ static HRESULT STDMETHODCALLTYPE sp_SpeakStream(ISpVoice *This, IStream *pStream
             free(bytes); free(text); return E_INVALIDARG;
         }
     }
-    hr=sp_Speak(This,text,dwFlags,pulStreamNumber);
+    hr=sp_Speak(This,text,dwFlags&~SPF_IS_FILENAME,pulStreamNumber);
     if (!utf16) free(text);
     free(bytes);
     return hr;
@@ -1901,14 +2161,17 @@ static HRESULT speak_stream_unknown(ISpVoice *sp,IUnknown *source,DWORD flags,UL
     return hr;
 }
 
-static HRESULT validate_voice_token(ISpeechObjectToken *token) {
+static HRESULT validate_voice_token(SpVoiceObj *obj,ISpeechObjectToken *token) {
     if (!token) return E_POINTER;
     BSTR id=NULL;
     HRESULT hr=token->lpVtbl->get_Id(token,&id);
-    if (SUCCEEDED(hr) && (!id || _wcsicmp(id,vtok_id_str(FALSE)))) hr=E_INVALIDARG;
+    if(SUCCEEDED(hr))hr=select_voice_id(obj,id);
     SysFreeString(id);
     return hr;
 }
+
+static HRESULT STDMETHODCALLTYPE speech_putref_AudioOutput(ISpeechVoice *This,ISpeechObjectToken *AudioOutput);
+
 
 static HRESULT STDMETHODCALLTYPE sp_GetStatus(ISpVoice *This, SPVOICESTATUS *pStatus, LPWSTR *ppszLastBookmark) {
     if (!pStatus) return E_POINTER;
@@ -1929,9 +2192,25 @@ static HRESULT STDMETHODCALLTYPE sp_GetStatus(ISpVoice *This, SPVOICESTATUS *pSt
 }
 
 static HRESULT STDMETHODCALLTYPE sp_Skip(ISpVoice *This, LPCWSTR pItemType, LONG lNumItems, ULONG *pulNumSkipped) {
-    (void)This; (void)pItemType; (void)lNumItems;
-    if (pulNumSkipped) *pulNumSkipped = 0;
-    return E_NOTIMPL;
+    if(pulNumSkipped)*pulNumSkipped=0;
+    if(!pItemType || _wcsicmp(pItemType,L"Sentence"))return E_INVALIDARG;
+    SpVoiceObj *obj=voice_from_sp(This);
+    char frame[160];
+    snprintf(frame,sizeof(frame),"{\"type\":\"direct_skip\",\"owner\":%llu,\"count\":%ld}",
+             (unsigned long long)obj->owner,lNumItems);
+    ULONG skipped=0;
+    EnterCriticalSection(&obj->lock);
+    if(obj->running_state!=SPRS_IS_SPEAKING) {
+        LeaveCriticalSection(&obj->lock);
+        return S_OK;
+    }
+    EnterCriticalSection(&g_ws_lock);
+    WsState state=ws_exchange_result(frame,FALSE,&skipped);
+    LeaveCriticalSection(&g_ws_lock);
+    LeaveCriticalSection(&obj->lock);
+    if(state!=WS_DONE)return E_FAIL;
+    if(pulNumSkipped)*pulNumSkipped=skipped;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_SetPriority(ISpVoice *This, SPVPRIORITY ePriority) {
@@ -2237,6 +2516,24 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             if (cArgs != 0) return DISP_E_BADPARAMCOUNT;
             return sp_Resume(sp);
         }
+        case DISPID_SVPriority:
+        case DISPID_SVAlertBoundary: {
+            if(wFlags & DISPATCH_PROPERTYGET) {
+                EnterCriticalSection(&obj->lock);
+                LONG v=dispIdMember==DISPID_SVPriority?(LONG)obj->priority:(LONG)obj->alert_boundary;
+                LeaveCriticalSection(&obj->lock);
+                if(pVarResult) {pVarResult->vt=VT_I4;pVarResult->lVal=v;}
+                return S_OK;
+            }
+            if(wFlags & DISPATCH_PROPERTYPUT) {
+                if(cArgs!=1)return DISP_E_BADPARAMCOUNT;
+                LONG v=0;
+                HRESULT hr=variant_to_long(&pDispParams->rgvarg[0],&v);
+                if(FAILED(hr))return hr;
+                return dispIdMember==DISPID_SVPriority?sp_SetPriority(sp,(SPVPRIORITY)v):sp_SetAlertBoundary(sp,(SPEVENTENUM)v);
+            }
+            return DISP_E_MEMBERNOTFOUND;
+        }
         case DISPID_SVEventInterests: {
             if(wFlags & DISPATCH_PROPERTYGET) {
                 SPEVENTSOURCEINFO info={0};
@@ -2347,33 +2644,25 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             }
             return DISP_E_MEMBERNOTFOUND;
         }
-        case DISPID_SVGetVoices: {
-            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
-            ISpeechObjectTokens *toks = create_virtual_tokens(FALSE);
-            if (!toks) return E_OUTOFMEMORY;
-            if (pVarResult) {
-                pVarResult->vt = VT_DISPATCH;
-                pVarResult->pdispVal = (IDispatch *)toks;
-            } else {
-                toks->lpVtbl->Release(toks);
-            }
-            return S_OK;
-        }
+        case DISPID_SVGetVoices:
         case DISPID_SVGetAudioOutputs: {
-            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
-            ISpeechObjectTokens *toks = create_virtual_tokens(TRUE);
-            if (!toks) return E_OUTOFMEMORY;
-            if (pVarResult) {
-                pVarResult->vt = VT_DISPATCH;
-                pVarResult->pdispVal = (IDispatch *)toks;
-            } else {
-                toks->lpVtbl->Release(toks);
+            if(!(wFlags & DISPATCH_METHOD))return DISP_E_MEMBERNOTFOUND;
+            if(cArgs>2)return DISP_E_BADPARAMCOUNT;
+            BSTR attrs[2]={NULL,NULL};
+            for(UINT i=0;i<cArgs;i++) {
+                VARIANTARG *arg=&pDispParams->rgvarg[cArgs-1-i];
+                if(arg->vt==VT_BSTR)attrs[i]=arg->bstrVal;
+                else if(arg->vt!=VT_EMPTY && arg->vt!=VT_NULL && arg->vt!=VT_ERROR)return DISP_E_TYPEMISMATCH;
             }
+            ISpeechObjectTokens *toks=create_virtual_tokens(dispIdMember==DISPID_SVGetAudioOutputs,attrs[0],attrs[1]);
+            if(!toks)return E_OUTOFMEMORY;
+            if(pVarResult) { pVarResult->vt=VT_DISPATCH;pVarResult->pdispVal=(IDispatch *)toks; }
+            else toks->lpVtbl->Release(toks);
             return S_OK;
         }
         case DISPID_SVVoice: {
             if (wFlags & DISPATCH_PROPERTYGET) {
-                ISpeechObjectToken *tok = create_virtual_token(FALSE);
+                ISpeechObjectToken *tok = create_virtual_token(FALSE,(int)obj->voice_index);
                 if (!tok) return E_OUTOFMEMORY;
                 if (pVarResult) {
                     pVarResult->vt = VT_DISPATCH;
@@ -2390,15 +2679,30 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
                 ISpeechObjectToken *token=NULL;
                 HRESULT hr=IUnknown_QueryInterface(arg->punkVal,&IID_ISpeechObjectToken,(void **)&token);
                 if (FAILED(hr)) return hr;
-                hr=validate_voice_token(token);
+                hr=validate_voice_token(obj,token);
                 token->lpVtbl->Release(token);
                 return hr;
             }
             return DISP_E_MEMBERNOTFOUND;
         }
+        case DISPID_SVAudioOutputStream: {
+            if(wFlags & DISPATCH_PROPERTYGET) {
+                if(!pVarResult)return E_POINTER;
+                pVarResult->vt=VT_DISPATCH;
+                return get_output(obj,&IID_ISpeechBaseStream,(void **)&pVarResult->pdispVal);
+            }
+            if(wFlags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
+                if(cArgs!=1)return DISP_E_BADPARAMCOUNT;
+                VARIANTARG *arg=&pDispParams->rgvarg[0];
+                if(arg->vt==VT_EMPTY || arg->vt==VT_NULL)return sp_SetOutput(sp,NULL,FALSE);
+                if(arg->vt!=VT_DISPATCH && arg->vt!=VT_UNKNOWN)return DISP_E_TYPEMISMATCH;
+                return sp_SetOutput(sp,arg->punkVal,obj->allow_format_change!=0);
+            }
+            return DISP_E_MEMBERNOTFOUND;
+        }
         case DISPID_SVAudioOutput: {
             if (wFlags & DISPATCH_PROPERTYGET) {
-                ISpeechObjectToken *tok = create_virtual_token(TRUE);
+                ISpeechObjectToken *tok = create_virtual_token(TRUE,0);
                 if (!tok) return E_OUTOFMEMORY;
                 if (pVarResult) {
                     pVarResult->vt = VT_DISPATCH;
@@ -2409,16 +2713,35 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
                 return S_OK;
             }
             if (wFlags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
-                return S_OK;
+                if(cArgs!=1)return DISP_E_BADPARAMCOUNT;
+                VARIANTARG *arg=&pDispParams->rgvarg[0];
+                if(arg->vt==VT_EMPTY || arg->vt==VT_NULL)return sp_SetOutput(sp,NULL,FALSE);
+                if(arg->vt!=VT_DISPATCH && arg->vt!=VT_UNKNOWN)return DISP_E_TYPEMISMATCH;
+                if(!arg->punkVal)return sp_SetOutput(sp,NULL,FALSE);
+                ISpeechObjectToken *token=NULL;
+                HRESULT hr=IUnknown_QueryInterface(arg->punkVal,&IID_ISpeechObjectToken,(void **)&token);
+                if(FAILED(hr))return hr;
+                hr=speech_putref_AudioOutput(This,token);
+                token->lpVtbl->Release(token);
+                return hr;
             }
             return DISP_E_MEMBERNOTFOUND;
         }
         case DISPID_SVAllowAudioOuputFormatChangesOnNextSet: {
             if (wFlags & DISPATCH_PROPERTYGET) {
-                if (pVarResult) { pVarResult->vt = VT_BOOL; pVarResult->boolVal = VARIANT_TRUE; }
+                if(pVarResult) {
+                    pVarResult->vt=VT_BOOL;
+                    pVarResult->boolVal=obj->allow_format_change?VARIANT_TRUE:VARIANT_FALSE;
+                }
                 return S_OK;
             }
-            if (wFlags & DISPATCH_PROPERTYPUT) return S_OK;
+            if(wFlags & DISPATCH_PROPERTYPUT) {
+                if(cArgs!=1)return DISP_E_BADPARAMCOUNT;
+                LONG allowed=0;
+                HRESULT hr=variant_to_long(&pDispParams->rgvarg[0],&allowed);
+                if(SUCCEEDED(hr))InterlockedExchange(&obj->allow_format_change,allowed!=0);
+                return hr;
+            }
             return DISP_E_MEMBERNOTFOUND;
         }
         case DISPID_SVSpeakStream: {
@@ -2433,8 +2756,21 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt=VT_I4; pVarResult->lVal=(LONG)number; }
             return hr;
         }
-        case DISPID_SVSkip:
-            return E_NOTIMPL;
+        case DISPID_SVSkip: {
+            if(!(wFlags & DISPATCH_METHOD))return DISP_E_MEMBERNOTFOUND;
+            if(cArgs!=2)return DISP_E_BADPARAMCOUNT;
+            LONG amount=0;
+            HRESULT hr=variant_to_long(&pDispParams->rgvarg[0],&amount);
+            if(FAILED(hr))return hr;
+            VARIANT type;
+            VariantInit(&type);
+            hr=VariantChangeType(&type,&pDispParams->rgvarg[1],0,VT_BSTR);
+            ULONG count=0;
+            if(SUCCEEDED(hr))hr=sp_Skip(sp,type.bstrVal,amount,&count);
+            VariantClear(&type);
+            if(SUCCEEDED(hr) && pVarResult) {pVarResult->vt=VT_I4;pVarResult->lVal=(LONG)count;}
+            return hr;
+        }
         default:
             return DISP_E_MEMBERNOTFOUND;
     }
@@ -2449,36 +2785,39 @@ static HRESULT STDMETHODCALLTYPE speech_get_Status(ISpeechVoice *This, ISpeechVo
 static HRESULT STDMETHODCALLTYPE speech_get_Voice(ISpeechVoice *This, ISpeechObjectToken **Voice) {
     (void)This;
     if (!Voice) return E_POINTER;
-    *Voice = create_virtual_token(FALSE);
+    *Voice = create_virtual_token(FALSE,(int)voice_from_speech(This)->voice_index);
     return *Voice ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_putref_Voice(ISpeechVoice *This, ISpeechObjectToken *Voice) {
     (void)This;
-    return validate_voice_token(Voice);
+    return validate_voice_token(voice_from_speech(This),Voice);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_AudioOutput(ISpeechVoice *This, ISpeechObjectToken **AudioOutput) {
     (void)This;
     if (!AudioOutput) return E_POINTER;
-    *AudioOutput = create_virtual_token(TRUE);
+    *AudioOutput = create_virtual_token(TRUE,0);
     return *AudioOutput ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_putref_AudioOutput(ISpeechVoice *This, ISpeechObjectToken *AudioOutput) {
-    (void)This; (void)AudioOutput;
-    return S_OK;
+    if(AudioOutput) {
+        BSTR id=NULL;
+        HRESULT hr=AudioOutput->lpVtbl->get_Id(AudioOutput,&id);
+        BOOL valid=SUCCEEDED(hr) && id && !_wcsicmp(id,vtok_id_str(TRUE));
+        SysFreeString(id);
+        if(!valid)return E_INVALIDARG;
+    }
+    return sp_SetOutput(&voice_from_speech(This)->sp_voice,NULL,FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_AudioOutputStream(ISpeechVoice *This, ISpeechBaseStream **AudioOutputStream) {
-    (void)This;
-    if (AudioOutputStream) *AudioOutputStream = NULL;
-    return E_NOTIMPL;
+    return get_output(voice_from_speech(This),&IID_ISpeechBaseStream,(void **)AudioOutputStream);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_putref_AudioOutputStream(ISpeechVoice *This, ISpeechBaseStream *AudioOutputStream) {
-    (void)This;
-    return AudioOutputStream ? E_NOTIMPL : S_OK;
+    return sp_SetOutput(&voice_from_speech(This)->sp_voice,(IUnknown *)AudioOutputStream,voice_from_speech(This)->allow_format_change!=0);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_Rate(ISpeechVoice *This, LONG *Rate) {
@@ -2503,14 +2842,14 @@ static HRESULT STDMETHODCALLTYPE speech_put_Volume(ISpeechVoice *This, LONG Volu
 }
 
 static HRESULT STDMETHODCALLTYPE speech_put_AllowAudioOutputFormatChangesOnNextSet(ISpeechVoice *This, VARIANT_BOOL Allow) {
-    (void)This; (void)Allow;
+    InterlockedExchange(&voice_from_speech(This)->allow_format_change,Allow!=VARIANT_FALSE);
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_AllowAudioOutputFormatChangesOnNextSet(ISpeechVoice *This, VARIANT_BOOL *Allow) {
     (void)This;
     if (!Allow) return E_POINTER;
-    *Allow = VARIANT_TRUE;
+    *Allow = voice_from_speech(This)->allow_format_change?VARIANT_TRUE:VARIANT_FALSE;
     return S_OK;
 }
 
@@ -2586,22 +2925,23 @@ static HRESULT STDMETHODCALLTYPE speech_Resume(ISpeechVoice *This) {
 }
 
 static HRESULT STDMETHODCALLTYPE speech_Skip(ISpeechVoice *This, const BSTR Type, LONG NumItems, LONG *NumSkipped) {
-    (void)This; (void)Type; (void)NumItems;
-    if (NumSkipped) *NumSkipped = 0;
-    return E_NOTIMPL;
+    ULONG count=0;
+    HRESULT hr=sp_Skip(&voice_from_speech(This)->sp_voice,Type,NumItems,&count);
+    if(NumSkipped)*NumSkipped=(LONG)count;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_GetVoices(ISpeechVoice *This, BSTR RequiredAttributes, BSTR OptionalAttributes, ISpeechObjectTokens **ObjectTokens) {
-    (void)This; (void)RequiredAttributes; (void)OptionalAttributes;
+    (void)This;
     if (!ObjectTokens) return E_POINTER;
-    *ObjectTokens = create_virtual_tokens(FALSE);
+    *ObjectTokens = create_virtual_tokens(FALSE,RequiredAttributes,OptionalAttributes);
     return *ObjectTokens ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_GetAudioOutputs(ISpeechVoice *This, BSTR RequiredAttributes, BSTR OptionalAttributes, ISpeechObjectTokens **ObjectTokens) {
-    (void)This; (void)RequiredAttributes; (void)OptionalAttributes;
+    (void)This;
     if (!ObjectTokens) return E_POINTER;
-    *ObjectTokens = create_virtual_tokens(TRUE);
+    *ObjectTokens = create_virtual_tokens(TRUE,RequiredAttributes,OptionalAttributes);
     return *ObjectTokens ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -2680,6 +3020,8 @@ static SpVoiceObj *create_sp_voice_obj(void) {
     obj->ref_count = 1;
     obj->owner=(uint64_t)(unsigned long)InterlockedIncrement(&g_voice_owner);
     obj->rate = 0;
+    obj->allow_format_change=TRUE;
+    obj->persistent_pitch=-1;
     obj->volume = 100;
     obj->priority = SPVPRI_NORMAL;
     obj->alert_boundary = SPEI_WORD_BOUNDARY;
@@ -2772,6 +3114,16 @@ static IClassFactoryVtbl g_class_factory_vtbl = {
     cf_LockServer
 };
 
+static HRESULT STDMETHODCALLTYPE memory_create_instance(IClassFactory *factory,IUnknown *outer,REFIID iid,void **out) {
+    (void)factory;
+    if(outer)return CLASS_E_NOAGGREGATION;
+    return game_memory_create(iid,out);
+}
+static IClassFactoryVtbl memory_factory_methods={
+    cf_QueryInterface,cf_AddRef,cf_Release,memory_create_instance,cf_LockServer
+};
+static IClassFactory memory_factory={&memory_factory_methods};
+
 static IClassFactory g_class_factory = { &g_class_factory_vtbl };
 
 typedef HRESULT (WINAPI *NativeClassFactory)(REFCLSID,REFIID,LPVOID *);
@@ -2803,6 +3155,8 @@ static HRESULT native_sapi_factory(REFCLSID clsid,REFIID iid,LPVOID *out) {
 HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv) {
     if (!ppv) return E_POINTER;
     *ppv = NULL;
+    if(IsEqualCLSID(rclsid,&game_memory_clsid))
+        return memory_factory.lpVtbl->QueryInterface(&memory_factory,riid,ppv);
     if (!IsEqualCLSID(rclsid, &CLSID_SpVoice)) {
         return native_sapi_factory(rclsid, riid, ppv);
     }

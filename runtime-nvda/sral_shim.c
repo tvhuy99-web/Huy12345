@@ -2,6 +2,8 @@
 #include "winlator_speech_common.h"
 #include <stdbool.h>
 #include "winlator_speech_xml.h"
+#include "winlator_game_voices.h"
+#include "winlator_pcm.h"
 
 enum {
     SRAL_ENGINE_NONE = 0,
@@ -58,13 +60,13 @@ static volatile LONG g_sral_exclude = 0;
 static volatile LONG g_sral_delay_ms = 0;
 typedef struct {
     int engine;
-    volatile LONG rate,volume,spelling,descriptions,symbols;
+    volatile LONG rate,volume,spelling,descriptions,symbols,voice;
 } SralStream;
 
 static SralStream streams[]={
-    {SRAL_ENGINE_NVDA,-1,-1,0,0,-1},
-    {SRAL_ENGINE_SAPI,-1,-1,0,0,-1},
-    {SRAL_ENGINE_UIA,-1,-1,0,0,-1}
+    {SRAL_ENGINE_NVDA,-1,-1,0,0,-1,0},
+    {SRAL_ENGINE_SAPI,-1,-1,0,0,-1,0},
+    {SRAL_ENGINE_UIA,-1,-1,0,0,-1,0}
 };
 #define SRAL_AVAILABLE (SRAL_ENGINE_NVDA|SRAL_ENGINE_SAPI|SRAL_ENGINE_UIA)
 
@@ -88,14 +90,15 @@ static bool sral_speak_utf8(int engine,const char *text,bool interrupt,bool xml)
     if(!stream || !text)return false;
     wchar_t *wide=ws_to_wide(text,CP_UTF8);
     if(!wide)return false;
-    if(xml) {
+    BOOL rich=xml && ws_rich_xml(wide);
+    if(xml && !rich) {
         wchar_t *plain=ws_xml_text(wide);
         free(wide);
         if(!plain)return false;
         wide=plain;
     }
     WsSpeechOptions options={-1,stream->symbols,stream->spelling,stream->descriptions,
-                             InterlockedExchange(&g_sral_delay_ms,0)};
+                             InterlockedExchange(&g_sral_delay_ms,0),ws_selected_voice(stream->voice),rich};
     BOOL ok=ws_speak_w_ex(wide,interrupt,stream->engine,stream->rate,stream->volume,&options);
     free(wide);
     return ok!=FALSE;
@@ -121,7 +124,7 @@ void __cdecl SRAL_Uninitialize(void) {
         for(size_t i=0;i<sizeof(streams)/sizeof(streams[0]);i++) {
             ws_release_owner(streams[i].engine);
             streams[i].rate=streams[i].volume=streams[i].symbols=-1;
-            streams[i].spelling=streams[i].descriptions=0;
+            streams[i].voice=streams[i].spelling=streams[i].descriptions=0;
         }
     }
 }
@@ -134,72 +137,17 @@ bool __cdecl SRAL_Speak(const char *text, bool interrupt) {
     return sral_speak_utf8(0,text,interrupt,false);
 }
 
-static void *sral_render(int engine,const char *text, uint64_t *buffer_size, int *channels, int *sample_rate, int *bits_per_sample) {
-    if (buffer_size) *buffer_size = 0;
-    if (channels) *channels = 0;
-    if (sample_rate) *sample_rate = 0;
-    if (bits_per_sample) *bits_per_sample = 0;
+static void *sral_render(int engine,const char *text,uint64_t *size,int *channels,int *rate,int *bits) {
     SralStream *stream=sral_stream(engine);
-    if (!stream || !text || !*text || !buffer_size) return NULL;
-    size_t len=strlen(text);
-    if (len>WS_MAX_TEXT_UTF8) return NULL;
-    int port=0;
-    char token[65]={0};
-    if (!ws_read_voice_config(&port,token)) return NULL;
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    ws_ensure_wsa();
-    BOOL ready=g_ws_wsa_ready;
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    if (!ready) return NULL;
-
-    // Independent connection so a synchronous render never stalls stop or live speech.
-    SOCKET sock=ws_open_authenticated(port,token);
-    if (sock==INVALID_SOCKET) return NULL;
-    DWORD timeout=15000;
-    setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,(const char *)&timeout,sizeof(timeout));
-    int cap=(int)len*6+256;
-    char *frame=(char *)malloc((size_t)cap);
-    char *pcm=NULL;
-    if (!frame) goto done;
-    int volume=stream->volume;
-    int prefix=snprintf(frame,(size_t)cap,
-        "{\"type\":\"direct_pcm\",\"rate\":%d,\"symbols\":%d,"
-        "\"spell\":%s,\"descriptions\":%s,\"text\":\"",
-        (int)stream->rate,(int)stream->symbols,
-        stream->spelling?"true":"false",stream->descriptions?"true":"false");
-    if(prefix<=0 || prefix+4>=cap)goto done;
-    int escaped=ws_json_escape(text,(int)len,frame+prefix,cap-prefix-4);
-    memcpy(frame+prefix+escaped,"\"}",3);
-    if (!ws_send_frame(sock,frame,prefix+escaped+2)) goto done;
-    uint32_t header[4];
-    if (!ws_recv_all(sock,(char *)header,sizeof(header))) goto done;
-    uint32_t size=ntohl(header[0]),hz=ntohl(header[1]),ch=ntohl(header[2]),bits=ntohl(header[3]);
-    if (!size || size>8388608 || hz<8000 || hz>192000 || ch<1 || ch>2 ||
-        (bits!=8 && bits!=16) || size%(ch*(bits/8))) goto done;
-    pcm=(char *)SRAL_malloc(size);
-    if (!pcm || !ws_recv_all(sock,pcm,(int)size)) {
-        SRAL_free(pcm);
-        pcm=NULL;
-        goto done;
+    if(!stream) {
+        if(size)*size=0;
+        if(channels)*channels=0;
+        if(rate)*rate=0;
+        if(bits)*bits=0;
+        return NULL;
     }
-    // PCM is returned to the game mixer. Apply only an explicit game gain.
-    if(volume>=0 && volume<100) {
-        if(bits==16) {
-            int16_t *samples=(int16_t *)pcm;
-            for(uint32_t i=0;i<size/2;i++)samples[i]=(int16_t)(samples[i]*volume/100);
-        } else {
-            unsigned char *samples=(unsigned char *)pcm;
-            for(uint32_t i=0;i<size;i++)samples[i]=(unsigned char)(128+(samples[i]-128)*volume/100);
-        }
-    }
-    *buffer_size=size;
-    if (channels) *channels=(int)ch;
-    if (sample_rate) *sample_rate=(int)hz;
-    if (bits_per_sample) *bits_per_sample=(int)bits;
-done:
-    free(frame);
-    closesocket(sock);
-    return pcm;
+    return ws_render_pcm(NULL,stream->rate,-1,stream->volume,stream->symbols,stream->spelling,stream->descriptions,
+                         ws_selected_voice(stream->voice),text,size,channels,rate,bits);
 }
 
 void * __cdecl SRAL_SpeakToMemory(const char *text,uint64_t *size,int *channels,int *rate,int *bits) {
@@ -248,7 +196,7 @@ int __cdecl SRAL_GetEngineFeatures(int engine) {
     if(!sral_stream(engine))return 0;
     return SRAL_SUPPORTS_SPEECH | SRAL_SUPPORTS_PAUSE_SPEECH | SRAL_SUPPORTS_SPEECH_RATE |
            SRAL_SUPPORTS_SPEECH_VOLUME | SRAL_SUPPORTS_SSML | SRAL_SUPPORTS_SPELLING |
-           SRAL_SUPPORTS_SPEAK_TO_MEMORY;
+           SRAL_SUPPORTS_SPEAK_TO_MEMORY | SRAL_SUPPORTS_SELECT_VOICE;
 }
 
 bool __cdecl SRAL_SetEngineParameter(int engine, int param, const void *value) {
@@ -269,8 +217,12 @@ bool __cdecl SRAL_SetEngineParameter(int engine, int param, const void *value) {
             InterlockedExchange(&stream->volume, v);
             return true;
         }
-        case SRAL_PARAM_VOICE_INDEX:
-            return (*(const int *)value) == 0;
+        case SRAL_PARAM_VOICE_INDEX: {
+            int index=*(const int *)value;
+            if(index<0 || (index && index>=ws_voice_count()))return false;
+            InterlockedExchange(&stream->voice,index);
+            return true;
+        }
         case SRAL_PARAM_SYMBOL_LEVEL:
             InterlockedExchange(&stream->symbols, *(const int *)value);
             return true;
@@ -298,19 +250,19 @@ bool __cdecl SRAL_GetEngineParameter(int engine, int param, void *value) {
             if (*(int *)value<0) *(int *)value=100;
             return true;
         case SRAL_PARAM_VOICE_INDEX:
-            *(int *)value = 0;
+            *(int *)value = (int)stream->voice;
             return true;
         case SRAL_PARAM_VOICE_COUNT:
-            *(int *)value = 1;
+            *(int *)value = ws_voice_count();
             return true;
         case SRAL_PARAM_VOICE_PROPERTIES: {
-            SRAL_VoiceInfo *info = (SRAL_VoiceInfo *)SRAL_malloc(sizeof(SRAL_VoiceInfo));
-            if (!info) return false;
-            info->index = 0;
-            info->name = "Winlator Android TTS";
-            info->language = "vi-VN";
-            info->gender = "neutral";
-            info->vendor = "Winlator";
+            int count=ws_voice_count();
+            SRAL_VoiceInfo *info=SRAL_malloc((size_t)count*sizeof(*info));
+            if(!info)return false;
+            for(int i=0;i<count;i++) {
+                const WsGameVoice *v=ws_voice_at(i);
+                info[i]=(SRAL_VoiceInfo){i,v->name,v->language,"neutral","Winlator"};
+            }
             *(SRAL_VoiceInfo **)value = info;
             return true;
         }

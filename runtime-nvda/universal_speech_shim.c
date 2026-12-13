@@ -1,5 +1,5 @@
 #define WS_SOURCE "universal_speech"
-#include "winlator_speech_common.h"
+#include "winlator_game_voices.h"
 
 enum {
     SP_VOLUME = 0, SP_VOLUME_MAX, SP_VOLUME_MIN, SP_VOLUME_SUPPORTED,
@@ -18,6 +18,7 @@ enum {
     SP_ENGINE_AVAILABLE = 0x50000
 };
 
+static volatile LONG g_us_voice=0;
 static volatile LONG g_us_paused = 0;
 static volatile LONG g_us_volume = -1;
 static volatile LONG g_us_rate = -1;
@@ -26,7 +27,7 @@ static volatile LONG g_us_native_enabled = 0;
 static volatile LONG g_us_forced_engine = -1;
 
 static BOOL us_speak_wide(const wchar_t *str, int interrupt) {
-    WsSpeechOptions options={g_us_pitch,-1,FALSE,FALSE,0};
+    WsSpeechOptions options={g_us_pitch,-1,FALSE,FALSE,0,ws_selected_voice(g_us_voice),FALSE};
     return ws_speak_w_ex(str,interrupt!=0,0,g_us_rate,g_us_volume,&options);
 }
 
@@ -69,6 +70,31 @@ int __cdecl speechStop(void) {
     return 1;
 }
 
+// A language selects the first matching installed voice.
+static int us_language(int wanted,int voice) {
+    int count=ws_voice_count(),index=0;
+    for(int i=0;i<count;i++) {
+        const char *tag=ws_voice_at(i)->language;
+        int j=0;
+        while(j<i && strcmp(ws_voice_at(j)->language,tag))j++;
+        if(j!=i)continue;
+        if(voice>=0 && !strcmp(ws_voice_at(voice)->language,tag))return index;
+        if(wanted==index)return i;
+        index++;
+    }
+    return -1;
+}
+
+static const WsGameVoice *us_option(int what) {
+    if(what>=SP_VOICE && what<SP_VOICE+WS_MAX_VOICES) {
+        int index=what-SP_VOICE;
+        return index<ws_voice_count()?ws_voice_at(index):NULL;
+    }
+    if(what>=SP_LANGUAGE && what<SP_LANGUAGE+WS_MAX_VOICES)
+        return ws_voice_at(us_language(what-SP_LANGUAGE,-1));
+    return NULL;
+}
+
 int __cdecl speechGetValue(int what) {
     switch (what) {
         case SP_VOLUME: { LONG v=g_us_volume; return v<0?100:(int)v; }
@@ -98,10 +124,8 @@ int __cdecl speechGetValue(int what) {
             return (int)InterlockedCompareExchange(&g_us_native_enabled, 0, 0);
         case SP_AUTO_ENGINE:
             return InterlockedCompareExchange(&g_us_forced_engine, 0, 0) < 0 ? 1 : 0;
-        case SP_VOICE:
-            return 0;
-        case SP_LANGUAGE:
-            return 0;
+        case SP_VOICE:return (int)g_us_voice;
+        case SP_LANGUAGE:return us_language(-1,(int)g_us_voice);
         case SP_ENGINE: {
             LONG forced = InterlockedCompareExchange(&g_us_forced_engine, 0, 0);
             if (forced >= 0) return (int)forced;
@@ -156,7 +180,11 @@ int __cdecl speechSetValue(int what, int value) {
             return 1;
         case SP_LANGUAGE:
         case SP_VOICE:
-            return value == 0 ? 1 : 0;
+            if(value<0 || value>=ws_voice_count())return 0;
+            if(what==SP_LANGUAGE)value=us_language(value,-1);
+            if(value<0)return 0;
+            InterlockedExchange(&g_us_voice,value);
+            return 1;
         default:
             return 0;
     }
@@ -165,9 +193,9 @@ int __cdecl speechSetValue(int what, int value) {
 const wchar_t * __cdecl speechGetString(int what) {
     if (what == SP_ENGINE) return L"NVDA";
     if (what == SP_ENGINE + 1) return L"SAPI 5";
-    if (what == SP_VOICE) return L"Winlator Android TTS";
-    if (what == SP_LANGUAGE) return L"vi-VN";
-    return NULL;
+    const WsGameVoice *v=us_option(what);
+    if(!v)return NULL;
+    return what>=SP_LANGUAGE?v->wide_language:v->wide_name;
 }
 
 int __cdecl speechSetString(int what, const wchar_t *str) {
@@ -183,9 +211,9 @@ int __cdecl speechSetString(int what, const wchar_t *str) {
 const char * __cdecl speechGetStringA(int what) {
     if (what == SP_ENGINE) return "NVDA";
     if (what == SP_ENGINE + 1) return "SAPI 5";
-    if (what == SP_VOICE) return "Winlator Android TTS";
-    if (what == SP_LANGUAGE) return "vi-VN";
-    return NULL;
+    const WsGameVoice *v=us_option(what);
+    if(!v)return NULL;
+    return what>=SP_LANGUAGE?v->language:v->name;
 }
 
 int __cdecl speechSetStringA(int what, const char *value) {

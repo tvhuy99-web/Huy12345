@@ -40,6 +40,7 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(20)
         states = {}
+        skip_pending=False
         try:
             hello = self.receive()
             assert hello.get('token') == self.server.token and hello.get('directProtocol') == 2
@@ -52,8 +53,23 @@ class Handler(socketserver.StreamRequestHandler):
                 owner = msg.get('owner', 0)
                 seq = msg.get('seq', 0)
                 typ = msg.get('type')
+                if typ=='direct_voices':
+                    voices=[('Winlator Android TTS','vi-VN'),('Lan "A"','vi-VN'),('English B','en-US')]
+                    self.wfile.write(struct.pack('!I',len(voices)))
+                    for pair in voices:
+                        for field in pair:
+                            data=field.encode('utf-8')
+                            self.wfile.write(struct.pack('!I',len(data))+data)
+                    self.wfile.flush()
+                    return
+                if typ=='direct_skip':
+                    assert hello['api']=='sapi' and msg.get('count')==1
+                    skip_pending=False
+                    self.send(dict(type='direct_result',seq=seq,status='done',skipped=1))
+                    continue
                 if typ == 'direct_pcm':
-                    assert hello['api']=='sral' and msg['text']=='PCM test'
+                    assert hello['api'] in ('sral','sapi') and msg['text']=='PCM test'
+                    if hello['api']=='sapi':assert msg['pitch']==60
                     self.wfile.write(struct.pack('!4I',4,24000,1,16) + bytes([1,2,3,4]))
                     self.wfile.flush()
                     return
@@ -64,6 +80,7 @@ class Handler(socketserver.StreamRequestHandler):
                     status='done'
                 elif typ == 'direct_speak':
                     assert seq > 0 and msg.get('text')
+                    if msg['text']=='One. Two.':skip_pending=True
                     self.server.lines.setdefault((hello['api'],hello['bits']),[]).append(msg)
                     if msg.get('text') == 'SAPI Automation activation':
                         self.server.automation_count += 1
@@ -81,7 +98,7 @@ class Handler(socketserver.StreamRequestHandler):
                         else:
                             if value[0] in ('queued', 'speaking'):
                                 value[1] += 1
-                                value[0] = 'done' if value[1] >= 5 else 'speaking'
+                                value[0] = 'done' if value[1] >= 5 and not skip_pending else 'speaking'
                             status = value[0]
                     else:
                         status = 'busy' if any(key[0] == owner and value[0] in ('queued', 'speaking')
@@ -138,6 +155,8 @@ def main():
                                        (key, 'ThreadingModel', 'Both'),
                                        (r'HKLM\Software\Classes\SAPI.SpVoice\CLSID', '/ve', clsid),
                                        (tlb_root, '/ve', 'Microsoft Speech Object Library'),
+                                       (r'HKLM\Software\Classes\CLSID\{5FB7EF7D-DFF4-468A-B6B7-2FCBD188F994}\InprocServer32','/ve',dll_path),
+                                       (r'HKLM\Software\Classes\CLSID\{5FB7EF7D-DFF4-468A-B6B7-2FCBD188F994}\InprocServer32','ThreadingModel','Both'),
                                        (tlb_root + r'\FLAGS', '/ve', '0'),
                                        (tlb_key, '/ve', dll_path)):
                     name_args = [name] if name == '/ve' else ['/v', name]
@@ -183,7 +202,11 @@ def main():
                 assert auto['owner']==2 and not {'rate','volume','spell','delayMs'}.intersection(auto)
                 assert 'HP: 5 A & B > 2' in sral
                 sapi={m['text']:m for m in server.lines['sapi',bits]}
+                assert sral['voice selection']['voice']=='Lan "A"'
+                assert sapi['SAPI voice selection']['voice']=='English B'
+                assert any(m.get('xml') and '<prosody' in m['text'] for m in sral.values())
                 assert server.lines['boyctrl',bits][0]['text']=='UTF-8 đ'
+                assert 'File dialogue' in sapi
                 assert 'HP: 1 2' in sapi and '<Enter>' in sapi and sapi['rate snapshot']['rate']==60
             print('PASS: authenticated NVDA Controller, Tolk, SAPI, SRAL, UniversalSpeech, BoyCtrl and ZDSR for both architectures',flush=True)
         finally:

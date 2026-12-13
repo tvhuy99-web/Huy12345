@@ -226,7 +226,7 @@ static BOOL ws_ensure_connected(void) {
     return TRUE;
 }
 
-static WsState ws_exchange_locked(const char *json, BOOL connect_allowed) {
+static WsState ws_exchange_result(const char *json, BOOL connect_allowed,ULONG *skipped) {
     if (ws_cb_is_open()) return WS_UNKNOWN;
     if (connect_allowed && !ws_ensure_connected()) {
         ws_cb_record_failure(); return WS_UNKNOWN;
@@ -239,6 +239,11 @@ static WsState ws_exchange_locked(const char *json, BOOL connect_allowed) {
         ws_close_conn(); ws_cb_record_failure(); return WS_UNKNOWN;
     }
     ws_cb_record_success();
+    if(skipped) {
+        const char *key=strstr(reply,"\"skipped\":");
+        if(!key || key[10]<'0' || key[10]>'9')return WS_UNKNOWN;
+        *skipped=strtoul(key+10,NULL,10);
+    }
     if (strstr(reply, "\"status\":\"queued\"")) return WS_QUEUED;
     if (strstr(reply, "\"status\":\"speaking\"")) return WS_SPEAKING;
     if (strstr(reply, "\"status\":\"done\"")) return WS_DONE;
@@ -247,6 +252,10 @@ static WsState ws_exchange_locked(const char *json, BOOL connect_allowed) {
     if (strstr(reply, "\"status\":\"busy\"")) return WS_BUSY;
     if (strstr(reply, "\"status\":\"idle\"")) return WS_IDLE;
     return WS_UNKNOWN;
+}
+
+static inline WsState ws_exchange_locked(const char *json,BOOL connect_allowed) {
+    return ws_exchange_result(json,connect_allowed,NULL);
 }
 
 static int ws_json_escape(const char *src, int src_len, char *dst, int dst_cap) {
@@ -342,12 +351,24 @@ typedef struct {
     int pitch, symbols; // -1 leaves the Android settings unchanged
     BOOL spell, descriptions;
     LONG delay_ms;
+    const char *voice;
+    BOOL xml;
 } WsSpeechOptions;
+
+static inline int ws_voice_json(char *frame,int cap,const char *voice) {
+    if(!voice || !*voice)return 0;
+    int length=(int)strlen(voice);
+    if(length>240 || cap<length*6+16)return -1;
+    memcpy(frame,"\"voice\":\"",9);
+    int n=ws_json_escape(voice,length,frame+9,cap-12);
+    memcpy(frame+9+n,"\",",3);
+    return 11+n;
+}
 
 static inline BOOL ws_submit_utf8_ex(const char *utf8,int len,BOOL interrupt,const char *api,
                                    uint64_t owner,int rate,int volume,WsTicket *ticket,const WsSpeechOptions *options) {
     if (!utf8 || len<=0 || len>WS_MAX_TEXT_UTF8) return FALSE;
-    int cap=len*6+512;
+    int cap=len*6+512+(options && options->voice?1500:0);
     char *frame=(char *)malloc((size_t)cap);
     if(!frame)return FALSE;
     if(g_ws_lock_ready)EnterCriticalSection(&g_ws_lock);
@@ -358,6 +379,14 @@ static inline BOOL ws_submit_utf8_ex(const char *utf8,int len,BOOL interrupt,con
     if(plen>0 && rate>=0)plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"rate\":%d,",rate);
     if(plen>0 && volume>=0)plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"volume\":%d,",volume);
     if (options && plen>0 && plen+128<cap) {
+        if(options->xml)plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"xml\":true,");
+        int voice_len=ws_voice_json(frame+plen,cap-plen,options->voice);
+        if(voice_len<0) {
+            if(g_ws_lock_ready)LeaveCriticalSection(&g_ws_lock);
+            free(frame);
+            return FALSE;
+        }
+        plen+=voice_len;
         if (options->delay_ms>0) plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"delayMs\":%ld,",options->delay_ms);
         if (options->pitch>=0) plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"pitch\":%d,",options->pitch);
         if (options->symbols>=0) plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"symbols\":%d,",options->symbols);
@@ -400,7 +429,7 @@ static inline BOOL ws_speak_w_ex(const wchar_t *text,BOOL interrupt,uint64_t own
                                  const WsSpeechOptions *options) {
     if(!text)return FALSE;
     if(!text[0])return !interrupt || ws_cancel_owner(owner);
-    WsSpeechOptions current={-1,-1,FALSE,FALSE,0};
+    WsSpeechOptions current={-1,-1,FALSE,FALSE,0,NULL,FALSE};
     if(options)current=*options;
     size_t total=wcslen(text);
     BOOL ok=TRUE;

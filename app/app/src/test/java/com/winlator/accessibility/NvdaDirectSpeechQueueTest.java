@@ -174,4 +174,82 @@ public class NvdaDirectSpeechQueueTest {
         q.reset();
         assertTrue(timers.isEmpty());
     }
+
+    @Test public void sentenceSkipUsesCurrentRangeAndIgnoresStoppedCallback() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,5);
+        Object game=new Object(),reader=new Object();
+        Record r=new Record();
+        speak(q,game,r,false,"One. Two. Three.");
+        String old=o.latest();
+        q.range(old,6);
+        assertEquals(1,q.skipSentences(game,1,Locale.ENGLISH));
+        assertEquals("Three.",o.spoken.get(1));
+        q.finished(old,NvdaPlaybackCoordinator.State.CANCELLED);
+        q.pause(game);
+        speak(q,reader,new Record(),false,"menu");
+        assertEquals(2,q.skipSentences(game,Integer.MIN_VALUE,Locale.ENGLISH));
+        assertEquals(2,o.stops);
+        q.resume(game);
+        q.finished(o.latest(),NvdaPlaybackCoordinator.State.DONE);
+        assertEquals("One. Two. Three.",o.spoken.get(3));
+        assertEquals(3,q.skipSentences(game,Integer.MAX_VALUE,Locale.ENGLISH));
+        assertEquals(NvdaPlaybackCoordinator.State.DONE,r.last());
+        assertFalse(q.busy(game));
+    }
+
+    private static List<NvdaPlaybackCoordinator.Part> markup(String xml) {
+        return NvdaGameMarkup.parse(xml,50,50,80,"Voice B",Locale.ENGLISH,false,false,-1,true,3000);
+    }
+
+    @Test public void nestedProsodyBreakAliasAndSpellingRestoreVoiceParameters() {
+        List<NvdaPlaybackCoordinator.Part> parts=markup("<speak>Menu<prosody rate='200%' pitch='-50%' volume='50%'>"+
+                "Next<break time='0.35s'/><say-as interpret-as='characters'>A1</say-as></prosody>"+
+                "<sub alias='health'>HP</sub>Done</speak>");
+        assertEquals(6,parts.size());
+        assertEquals(75,parts.get(1).rate);
+        assertEquals(0,parts.get(1).pitch);
+        assertEquals(40,parts.get(1).volume);
+        assertEquals(350,parts.get(2).silenceMs);
+        assertEquals("A 1",parts.get(3).text);
+        assertEquals("health",parts.get(4).text);
+        assertEquals(50,parts.get(5).rate);
+        assertEquals(80,parts.get(5).volume);
+        for(NvdaPlaybackCoordinator.Part part:parts)assertEquals("Voice B",part.voice);
+    }
+
+    @Test public void legacySapiXmlAndMalformedMarkupAreHandledWithoutExternalAccess() {
+        List<NvdaPlaybackCoordinator.Part> items=markup("<rate speed='2'><pitch middle='-2'>Hi</pitch></rate>"+
+            "<silence msec='120'/><volume level='23'>A &amp; B</volume>");
+        assertEquals(60,items.get(0).rate);
+        assertEquals(40,items.get(0).pitch);
+        assertEquals(120,items.get(1).silenceMs);
+        assertEquals(23,items.get(2).volume);
+        assertEquals("A & B",items.get(2).text);
+        assertTrue(markup("<!DOCTYPE speak><speak>bad</speak>").isEmpty());
+        assertTrue(markup("<speak>unclosed").isEmpty());
+        assertTrue(markup("<break time='10s'/><break time='10s'/><break time='10s'/><break time='1s'/>").isEmpty());
+        assertEquals("<Enter>",NvdaGameMarkup.parse("<Enter>",50,50,100,"",Locale.ENGLISH,
+                false,false,-1,false,3000).get(0).text);
+    }
+
+    @Test public void queuedVoiceSelectionCannotLeakIntoNvdaOrLaterGameLines() {
+        List<String> played=new ArrayList<>();
+        NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(new NvdaPlaybackCoordinator.Output() {
+            public void stop() {}
+            public boolean start(String id,String text,int r,int p,int v){return false;}
+            public boolean startPart(String id,String text,NvdaPlaybackCoordinator.Part part){
+                played.add(part.voice+"="+text);return true;
+            }
+        },5);
+        Object game=new Object();
+        q.enqueueParts(game,markup("<speak>ABC</speak>"),false,new Record(),0,null);
+        q.range("winlator-play-1",1);
+        q.pause(game);
+        speak(q,new Object(),new Record(),false,"NVDA");
+        q.resume(game);
+        q.finished("winlator-play-2",NvdaPlaybackCoordinator.State.DONE);
+        q.finished("winlator-play-3",NvdaPlaybackCoordinator.State.DONE);
+        speak(q,game,new Record(),false,"default");
+        assertEquals(Arrays.asList("Voice B=ABC","=NVDA","Voice B=BC","=default"),played);
+    }
 }

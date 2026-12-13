@@ -2,6 +2,18 @@
 #define WINLATOR_SPEECH_XML_H
 #include <wctype.h>
 
+// Keep the existing local plain-text path for basic XML, long messages and
+// mark callbacks. Never split an XML document between transport frames.
+static inline BOOL ws_rich_xml(const wchar_t *text) {
+    if(wcslen(text)>3000)return FALSE;
+    for(const wchar_t *p=text;(p=wcschr(p,L'<'))!=NULL;p++) {
+        const wchar_t *tags[]={L"prosody",L"say-as",L"sub",L"break ",L"silence",L"spell",L"rate ",L"pitch ",L"volume ",L"metadata",L"desc>"};
+        for(size_t i=0;i<sizeof(tags)/sizeof(tags[0]);i++)
+            if(!_wcsnicmp(p+1,tags[i],wcslen(tags[i])))return TRUE;
+    }
+    return FALSE;
+}
+
 static inline size_t shim_decode_xml_entity(const wchar_t *src, size_t len, size_t pos,
                                      wchar_t *out, size_t *out_count) {
     *out_count = 0;

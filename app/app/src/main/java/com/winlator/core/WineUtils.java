@@ -129,10 +129,10 @@ public abstract class WineUtils {
             }
         }
     }
-    /** Configure only SpVoice in this Wine prefix. Never replace system sapi.dll.
+    /** Configure speech in this Wine prefix without replacing system sapi.dll.
      * Back up the previous server and threading model so disable is reversible.
      */
-    public static void applySapiBridgeRegistry(Container container, boolean enabled) {
+    public static void applySapiBridgeRegistry(Container container, boolean enabled,String language) {
         if(container==null)return;
         File prefix=new File(container.getRootDir(), ".wine");
         File registry=new File(prefix,"system.reg");
@@ -152,6 +152,36 @@ public abstract class WineUtils {
                 String key=clsidRoot+"\\InprocServer32";
                 String bridge="C:\\winlator-nvda\\shim\\"+arch+"\\winlator-sapi.dll";
                 boolean installed=new File(prefix,"drive_c/winlator-nvda/shim/"+arch+"/winlator-sapi.dll").isFile();
+                // Native clients enumerate the Windows voice category before
+                // asking SpVoice for a format. Only own our dedicated token.
+                String token="Software\\"+("x86".equals(arch)?"Wow6432Node\\":"")+
+                        "Microsoft\\Speech\\Voices\\Tokens\\WinlatorAndroidTTS";
+                String attrs=token+"\\Attributes";
+                boolean managed="1".equals(editor.getStringValue(token,"WinlatorManaged"));
+                if(enabled && installed && (managed || editor.getStringValue(token,null)==null)) {
+                    String lang=language.toLowerCase(Locale.ROOT).startsWith("vi")?"42A":
+                            LocaleHelper.resolveWineLocaleSpec(language).nlsLanguage.replaceFirst("^0+","");
+                    editor.setStringValue(token,null,"Winlator Android TTS");
+                    editor.setStringValue(token,"WinlatorManaged","1");
+                    editor.setStringValue(token,"Language",lang);
+                    editor.setStringValue(attrs,"Name","Winlator Android TTS");
+                    editor.setStringValue(attrs,"Language",lang);
+                    editor.setStringValue(attrs,"Gender","Neutral");
+                    editor.setStringValue(attrs,"Vendor","Winlator");
+                } else if(managed && (!enabled || !installed)) {
+                    editor.removeKey(attrs);
+                    editor.removeKey(token);
+                }
+                String memoryKey=classes+("x86".equals(arch)?"Wow6432Node\\":"")+
+                        "CLSID\\{5FB7EF7D-DFF4-468A-B6B7-2FCBD188F994}\\InprocServer32";
+                String memoryServer=editor.getStringValue(memoryKey,null);
+                if(enabled && installed && (memoryServer==null || memoryServer.isEmpty())) {
+                    editor.setStringValue(memoryKey,null,bridge);
+                    editor.setStringValue(memoryKey,"ThreadingModel","Both");
+                } else if((!enabled || !installed) && bridge.equalsIgnoreCase(memoryServer)) {
+                    editor.removeValue(memoryKey,null);
+                    editor.removeValue(memoryKey,"ThreadingModel");
+                }
                 String current=editor.getStringValue(key,null);
                 boolean ours=bridge.equalsIgnoreCase(current);
                 String saved=editor.getStringValue(key,"WinlatorOriginalServer");

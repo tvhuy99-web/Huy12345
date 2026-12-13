@@ -31,7 +31,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private volatile Peer peer;
     private volatile boolean closed,ready,active=true,failed;
     static final String PREF_ENGINE = "nvda_tts_engine";
-    static final String PREF_LANGUAGE = "nvda_tts_language";
+    public static final String PREF_LANGUAGE = "nvda_tts_language";
     static final String PREF_VOICE = "nvda_android_voice";
     static final String PREF_RATE = "nvda_tts_rate";
     static final String PREF_PITCH = "nvda_tts_pitch";
@@ -43,6 +43,60 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private int engineGeneration;
     private volatile Locale primaryLocale = new Locale("vi", "VN");
     private Voice voice;
+    private volatile Map<String,Voice> gameVoices=Collections.emptyMap();
+    private String playingVoice="";
+
+    // Only change the synthesizer between jobs. The next ordinary line (including
+    // NVDA) always restores the voice selected in accessibility settings.
+    private boolean selectPlaybackVoice(String name) {
+        if(name.equals(playingVoice))return true;
+        Voice selected=name.isEmpty()?voice:gameVoices.get(name);
+        if(selected==null && !name.isEmpty())return false;
+        playingVoice=null;
+        boolean ok=selected==null ? tts.setLanguage(primaryLocale)>=TextToSpeech.LANG_AVAILABLE :
+                tts.setVoice(selected)==TextToSpeech.SUCCESS;
+        if(ok)playingVoice=name;
+        return ok;
+    }
+
+    private void publishGameVoices(Set<Voice> available) {
+        List<Voice> choices=new ArrayList<>();
+        if(available!=null)for(Voice v:available) {
+            if(v==null || v.getLocale()==null || v.getName()==null || v.getName().isEmpty())continue;
+            if(v.getFeatures()!=null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
+            if(v.isNetworkConnectionRequired() && !v.equals(voice))continue;
+            if(v.getName().indexOf(0)>=0 || v.getName().getBytes(StandardCharsets.UTF_8).length>240 ||
+               v.getLocale().toLanguageTag().length()>63)continue;
+            choices.add(v);
+        }
+        choices.sort(Comparator.comparing((Voice v)->!v.equals(voice))
+            .thenComparing(v->!v.getLocale().getLanguage().equals(primaryLocale.getLanguage()))
+            .thenComparing(v->v.getLocale().toLanguageTag()).thenComparing(Voice::getName));
+        Map<String,Voice> snapshot=new LinkedHashMap<>();
+        for(Voice v:choices) {
+            if(snapshot.size()>=127)break;
+            snapshot.put(v.getName(),v);
+        }
+        gameVoices=Collections.unmodifiableMap(snapshot);
+        playingVoice="";
+    }
+
+    private static void writeField(DataOutputStream out,String text) throws IOException {
+        byte[] bytes=text.getBytes(StandardCharsets.UTF_8);
+        out.writeInt(bytes.length);
+        out.write(bytes);
+    }
+    private void writeGameVoices(DataOutputStream out) throws IOException {
+        Map<String,Voice> snapshot=gameVoices;
+        out.writeInt(1+snapshot.size());
+        writeField(out,"Winlator Android TTS");
+        writeField(out,primaryLocale.toLanguageTag());
+        for(Voice v:snapshot.values()) {
+            writeField(out,v.getName());
+            writeField(out,v.getLocale().toLanguageTag());
+        }
+        out.flush();
+    }
     private final NvdaSpeechQueue speech;
     private final Object nvdaOwner=new Object(), systemOwner=new Object();
     private final NvdaSpeechTiming timing=new NvdaSpeechTiming();
@@ -65,13 +119,17 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             }
         }
         public boolean start(String id,String text,int rate,int pitch,int volume) {
-            if(!ready || !active || closed || tts==null)return false;
+            return startPart(id,text,new NvdaPlaybackCoordinator.Part(text,rate,pitch,volume,"",0));
+        }
+        public boolean startPart(String id,String text,NvdaPlaybackCoordinator.Part part) {
+            if(!ready || !active || closed || tts==null || !selectPlaybackVoice(part.voice))return false;
+            int rate=part.rate,pitch=part.pitch,volume=part.volume;
             tts.setSpeechRate((float)Math.pow(2,(rate-50)/25.0));
             tts.setPitch((float)Math.pow(2,(pitch-50)/50.0));
             Bundle parameters=new Bundle();
             parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,volume/100f);
             if(NvdaDiagnosticLog.isEnabled())timing.submitted(id,System.nanoTime());
-            int result=text.isEmpty()?tts.playSilentUtterance(1,TextToSpeech.QUEUE_ADD,id):
+            int result=text.isEmpty()?tts.playSilentUtterance(Math.max(1,part.silenceMs),TextToSpeech.QUEUE_ADD,id):
                 tts.speak(text,TextToSpeech.QUEUE_ADD,parameters,id);
             if(result==TextToSpeech.SUCCESS) {
 
@@ -247,10 +305,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         NvdaDiagnosticLog.record("tts.voices","selectedLanguage="+primaryLocale.toLanguageTag()+"; available="+voices.size());
         for(Voice candidate:voices) {
             if(tts.setVoice(candidate)==TextToSpeech.SUCCESS) {
-                voice=candidate;ready=true;failed=false;return;
+                voice=candidate;publishGameVoices(available);ready=true;failed=false;return;
             }
         }
-        if(language>=TextToSpeech.LANG_AVAILABLE) {voice=null;ready=true;failed=false;}
+        if(language>=TextToSpeech.LANG_AVAILABLE) {voice=null;publishGameVoices(available);ready=true;failed=false;}
     }
     public String getEnginePackage() {
         String saved = preferences.getString(PREF_ENGINE, "");
@@ -331,7 +389,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         if(!ready||tts==null||index<0||index>=voices.size())return false;
         Voice candidate=voices.get(index);
         if(tts.setVoice(candidate)!=TextToSpeech.SUCCESS)return false;
-        voice=candidate;failed=false;
+        voice=candidate;publishGameVoices(tts.getVoices());failed=false;
         preferences.edit().putString(PREF_VOICE,voice.getName()).apply();
         changed.run();
         return true;
@@ -357,15 +415,27 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             default:return "unknown";
         }
     }
-    private String gameText(JSONObject request,String text) {
-        return NvdaGameText.format(text,request.optBoolean("spell",false),
-                request.optBoolean("descriptions",false),request.optInt("symbols",-1),primaryLocale);
-    }
     private Runnable scheduleSpeech(Runnable task,int ms) {
         if(!main.postDelayed(task,ms))return null;
         return ()->main.removeCallbacks(task);
     }
-    private JSONObject gameOperation(Peer client,JSONObject message) throws Exception {
+    // Parse potentially long markup on the connection thread, in request order.
+    private List<NvdaPlaybackCoordinator.Part> prepareLine(JSONObject message) {
+        String text=message.optString("text","");
+        if(text.isEmpty() || text.length()>16000)return Collections.emptyList();
+        int rate=Math.max(0,Math.min(100,message.optInt("rate",getSavedRate())));
+        int pitch=Math.max(0,Math.min(100,message.optInt("pitch",getSavedPitch())));
+        int volume=Math.max(0,Math.min(100,message.optInt("volume",getSavedVolume())));
+        String name=message.optString("voice","");
+        Voice selected=gameVoices.get(name);
+        if(!name.isEmpty() && selected==null)return Collections.emptyList();
+        Locale locale=selected==null?primaryLocale:selected.getLocale();
+        return NvdaGameMarkup.parse(text,rate,pitch,volume,name,locale,
+                message.optBoolean("spell",false),message.optBoolean("descriptions",false),
+                message.optInt("symbols",-1),message.optBoolean("xml",false),
+                Math.min(4000,TextToSpeech.getMaxSpeechInputLength()));
+    }
+    private JSONObject gameOperation(Peer client,JSONObject message,List<NvdaPlaybackCoordinator.Part> parts) throws Exception {
         String type=message.optString("type");
         long owner=message.optLong("owner",0),seq=message.optLong("seq",0);
         if(owner<0 || seq<0)throw new IOException("Invalid game speech identity");
@@ -376,6 +446,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             if(seq==0)return reply.put("status",stream!=null && playback.busy(stream)?"busy":"idle");
             NvdaPlaybackCoordinator.State state=stream==null?null:stream.states.get(seq);
             return reply.put("status",state==null?"unknown":state.name().toLowerCase(Locale.ROOT));
+        }
+        if(type.equals("direct_skip")) {
+            int skipped=stream==null?0:playback.skipSentences(stream,message.optInt("count",0),primaryLocale);
+            return reply.put("status","done").put("skipped",skipped);
         }
         if(type.equals("direct_pause") || type.equals("direct_resume")) {
             if(stream==null && type.equals("direct_pause")) {
@@ -397,8 +471,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             return reply.put("status","cancelled");
         }
         if(!type.equals("direct_speak"))return reply.put("status","error");
-        String text=message.optString("text","");
-        if(text.isEmpty() || text.length()>16000)return reply.put("status","error");
+        if(parts==null || parts.isEmpty())return reply.put("status","error");
         if(stream==null) {
             if(client.streams.size()>=64)return reply.put("status","error");
             stream=new GameStream();client.streams.put(owner,stream);
@@ -412,12 +485,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             return reply.put("status",previous==null?"unknown":previous.name().toLowerCase(Locale.ROOT));
         }
         target.highestSeq=seq;
-        int rate=Math.max(0,Math.min(100,message.optInt("rate",getSavedRate())));
-        int pitch=Math.max(0,Math.min(100,message.optInt("pitch",getSavedPitch())));
-        int volume=Math.max(0,Math.min(100,message.optInt("volume",getSavedVolume())));
-        text=gameText(message,text);
-        boolean accepted=playback.enqueue(target,NvdaPlaybackCoordinator.chunks(text,Math.min(4000,TextToSpeech.getMaxSpeechInputLength())),
-                rate,pitch,volume,message.optBoolean("interrupt",false),state->{
+        boolean accepted=playback.enqueueParts(target,parts,message.optBoolean("interrupt",false),state->{
                     target.update(requestSeq,state);
                     if(diagnosticEpoch!=null && NvdaDiagnosticLog.isEnabled() && diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch()))
                         NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"api.speech.state",
@@ -428,11 +496,15 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     private final Semaphore pcmSlot=new Semaphore(1);
 
-    // Synchronous SRAL requests run on a separate connection and never queue on the live TTS.
+    // Synchronous PCM requests run on a separate connection and never queue on the live TTS.
     private void renderPcm(Peer client,JSONObject request) throws Exception {
         String text=request.optString("text","");
         if(text.length()>16000)throw new IOException("PCM text too long");
-        text=gameText(request,text);
+        String requested=request.optString("voice","");
+        Voice selected=gameVoices.get(requested);
+        if(!requested.isEmpty() && selected==null)throw new IOException("Unavailable game voice");
+        text=NvdaGameText.format(text,request.optBoolean("spell",false),request.optBoolean("descriptions",false),
+                request.optInt("symbols",-1),selected==null?primaryLocale:selected.getLocale());
         if (!active || closed || !ready || text.isEmpty() ||
                 text.length()>Math.min(4000,TextToSpeech.getMaxSpeechInputLength()) || !pcmSlot.tryAcquire())
             throw new IOException("PCM render unavailable");
@@ -445,15 +517,19 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             if (init.get(3,TimeUnit.SECONDS)!=TextToSpeech.SUCCESS || closed || !active)
                 throw new IOException("PCM engine unavailable");
             renderer.setLanguage(Locale.forLanguageTag(preferences.getString(PREF_LANGUAGE,"vi-VN")));
-            String name=preferences.getString(PREF_VOICE,"");
+            String name=selected==null?preferences.getString(PREF_VOICE,""):requested;
             Set<Voice> available=renderer.getVoices();
+            boolean applied=false;
             if (!name.isEmpty() && available!=null) {
-                for (Voice v:available) if (name.equals(v.getName())) { renderer.setVoice(v); break; }
+                for (Voice v:available) if (v!=null && name.equals(v.getName())) { applied=renderer.setVoice(v)==TextToSpeech.SUCCESS; break; }
             }
+            if(selected!=null && !applied)throw new IOException("Cannot set PCM voice");
             int rate=request.optInt("rate",-1);
             rate=rate<0?getSavedRate():Math.min(rate,100);
             renderer.setSpeechRate((float)Math.pow(2,(rate-50)/25.0));
-            renderer.setPitch((float)Math.pow(2,(getSavedPitch()-50)/50.0));
+            int pitch=request.optInt("pitch",-1);
+            pitch=pitch<0?getSavedPitch():Math.min(100,pitch);
+            renderer.setPitch((float)Math.pow(2,(pitch-50)/50.0));
             PcmCapture capture=new PcmCapture();
             renderer.setOnUtteranceProgressListener(capture);
             temp=File.createTempFile("game-voice-", ".wav",context.getCacheDir());
@@ -511,11 +587,16 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 String diagnosticEpoch=NvdaDiagnosticLog.isEnabled()?NvdaDiagnosticLog.currentEpoch():null;
                 long received=diagnosticEpoch!=null?System.nanoTime():0;
                 String operation=message.optString("type");
-                if ("direct_pcm".equals(operation) && protocol2 && "sral".equals(client.apiSource)) {
+                if ("direct_voices".equals(operation) && protocol2 && ready && active) {
+                    writeGameVoices(new DataOutputStream(new BufferedOutputStream(client.output)));
+                    return;
+                }
+                if ("direct_pcm".equals(operation) && protocol2 && ("sral".equals(client.apiSource) || "sapi".equals(client.apiSource))) {
                     renderPcm(client,message);
                     return;
                 }
-                FutureTask<JSONObject> task=new FutureTask<>(()->gameOperation(client,message));
+                List<NvdaPlaybackCoordinator.Part> parts="direct_speak".equals(operation)?prepareLine(message):null;
+                FutureTask<JSONObject> task=new FutureTask<>(()->gameOperation(client,message,parts));
                 if(!main.post(task))throw new IOException("Speech host unavailable");
                 JSONObject reply;
                 try {reply=task.get(200,TimeUnit.MILLISECONDS);}

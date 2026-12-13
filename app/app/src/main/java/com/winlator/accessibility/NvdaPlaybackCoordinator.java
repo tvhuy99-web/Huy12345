@@ -17,12 +17,22 @@ final class NvdaPlaybackCoordinator {
     }
     interface Output {
         boolean start(String id, String text, int rate, int pitch, int volume);
+        default boolean startPart(String id,String text,Part part) {
+            return start(id,text,part.rate,part.pitch,part.volume);
+        }
         void stop();
+    }
+    static final class Part {
+        final String text,voice;
+        final int rate,pitch,volume,silenceMs;
+        Part(String text,int rate,int pitch,int volume,String voice,int silenceMs) {
+            this.text=text;this.rate=rate;this.pitch=pitch;this.volume=volume;
+            this.voice=voice;this.silenceMs=silenceMs;
+        }
     }
     private static final class Job {
         final Object owner;
-        final List<String> chunks;
-        final int rate, pitch, volume;
+        final List<Part> chunks;
         final Listener listener;
         int next, offset, lastRange;
         String id;
@@ -31,9 +41,9 @@ final class NvdaPlaybackCoordinator {
             if(cancelDelay!=null)cancelDelay.run();
             cancelDelay=null;
         }
-        Job(Object owner, List<String> chunks, int rate, int pitch, int volume, Listener listener) {
+        Job(Object owner, List<Part> chunks, Listener listener) {
             this.owner=owner; this.chunks=new ArrayList<>(chunks);
-            this.rate=rate; this.pitch=pitch; this.volume=volume; this.listener=listener;
+            this.listener=listener;
         }
     }
     private final Output output;
@@ -61,6 +71,13 @@ final class NvdaPlaybackCoordinator {
 
     boolean enqueue(Object owner,List<String> chunks,int rate,int pitch,int volume,
                     boolean interrupt,Listener listener,int delayMs,Scheduler scheduler) {
+        List<Part> parts=new ArrayList<>(chunks.size());
+        for(String text:chunks)parts.add(new Part(text,rate,pitch,volume,"",0));
+        return enqueueParts(owner,parts,interrupt,listener,delayMs,scheduler);
+    }
+
+    boolean enqueueParts(Object owner,List<Part> chunks,boolean interrupt,Listener listener,
+                         int delayMs,Scheduler scheduler) {
         if (resetting || chunks.isEmpty() || (delayMs>0 && scheduler==null)) return false;
         // An interrupt replaces only this stream's speech. Other speakers keep their place.
         if (interrupt) cancelInternal(owner, false);
@@ -68,7 +85,7 @@ final class NvdaPlaybackCoordinator {
             pump();
             return false;
         }
-        Job job = new Job(owner,chunks,rate,pitch,volume,listener);
+        Job job = new Job(owner,chunks,listener);
         if(delayMs>0) {
             job.cancelDelay=scheduler.schedule(()->{
                 if(job.cancelDelay==null)return;
@@ -130,6 +147,46 @@ final class NvdaPlaybackCoordinator {
     void resume(Object owner) {
         clearTimer(owner);
         if (paused.remove(owner)) pump();
+    }
+
+    // Skip within the submitted line using actual UTF-16 range callbacks.
+    // A paused or pending line retains its position relative to other owners.
+    int skipSentences(Object owner,int amount,java.util.Locale locale) {
+        Job job=current!=null && current.owner==owner?current:null;
+        if(job==null)for(Job candidate:pending)if(candidate.owner==owner){job=candidate;break;}
+        if(job==null)return 0;
+        List<Integer> chunks=new ArrayList<>(),starts=new ArrayList<>();
+        int position=0;
+        java.text.BreakIterator sentences=java.text.BreakIterator.getSentenceInstance(locale);
+        for(int i=0;i<job.chunks.size();i++) {
+            String text=job.chunks.get(i).text;
+            sentences.setText(text);
+            for(int at=sentences.first();at<text.length();at=sentences.next()) {
+                if(at==java.text.BreakIterator.DONE)break;
+                if(i<job.next || (i==job.next && at<=job.lastRange))position=starts.size();
+                chunks.add(i);starts.add(at);
+            }
+        }
+        if(starts.isEmpty())return 0;
+        int target=(int)Math.max(0,Math.min((long)position+amount,starts.size()));
+        if(amount!=0 && target==position)return 0;
+        if(job==current) {
+            current=null;
+            job.id=null;
+            output.stop();
+            pending.addFirst(job);
+        }
+        if(target==starts.size()) {
+            pending.remove(job);
+            job.clearDelay();
+            job.listener.state(State.DONE);
+        } else {
+            job.next=chunks.get(target);
+            job.offset=job.lastRange=starts.get(target);
+            job.listener.state(State.QUEUED);
+        }
+        pump();
+        return Math.abs(target-position);
     }
 
     private Job nextPlayable() {
@@ -194,7 +251,8 @@ final class NvdaPlaybackCoordinator {
                 Job job=current;
                 job.id="winlator-play-"+(++serial);
                 boolean accepted;
-                try {accepted=output.start(job.id,job.chunks.get(job.next).substring(job.offset),job.rate,job.pitch,job.volume);}
+                Part part=job.chunks.get(job.next);
+                try {accepted=output.startPart(job.id,part.text.substring(job.offset),part);}
                 catch (RuntimeException error) {accepted=false;}
                 if (accepted) return;
                 current=null;
@@ -211,7 +269,7 @@ final class NvdaPlaybackCoordinator {
     }
     void range(String id,int start) {
         if (!matches(id) || start < 0) return;
-        String text=current.chunks.get(current.next);
+        String text=current.chunks.get(current.next).text;
         if (start >= text.length()-current.offset) return;
         int position=current.offset+start;
         if (position>0 && Character.isLowSurrogate(text.charAt(position))) position--;
