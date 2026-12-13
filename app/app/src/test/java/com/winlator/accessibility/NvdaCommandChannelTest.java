@@ -142,6 +142,57 @@ public class NvdaCommandChannelTest {
         NvdaPackage.write(new File(dir,"winlator-key-status.json"),new JSONObject().put("session",session).put("state","ready")
             .put("commandProtocol",1).put("heartbeat",System.currentTimeMillis()/1000).toString());
     }
+    @Test public void refreshedPreparationStillBelongsToOriginalStrokeAndExpiresIndependently() {
+        Object window=new Object();
+        NvdaSwipePreparation refreshed=new NvdaSwipePreparation(window,SESSION,1,2,3,100,710);
+        assertTrue(refreshed.current(SESSION,1,2,3,800));
+        assertFalse(refreshed.current(SESSION,1,2,3,1011));
+        assertFalse(refreshed.current(SESSION,2,2,3,800));
+        assertFalse(refreshed.claim(window,710,NvdaShortcut.parse("escape")));
+        assertTrue(refreshed.claim(window,100,NvdaShortcut.parse("escape")));
+    }
+    @Test public void slotRequiresMatchingCopiesAndDoesNotPublishAKey() throws Exception {
+        File dir=config(System.currentTimeMillis()/1000,1);fastStatus(dir,SESSION);
+        File status=new File(dir,"winlator-key-status.json");
+        NvdaPackage.write(status,new JSONObject(NvdaPackage.read(status)).put("swipeSlot",1).toString());
+        File path=new File(dir,"winlator-swipe-"+SESSION+".bin");
+        String id=java.util.UUID.randomUUID().toString();
+        String stale=java.util.UUID.randomUUID().toString();
+        ExecutorService executor=Executors.newSingleThreadExecutor();
+        try(java.io.RandomAccessFile page=new java.io.RandomAccessFile(path,"rw");
+                NvdaCommandChannel channel=new NvdaCommandChannel(dir)) {
+            page.setLength(160);page.seek(80);page.writeBytes("1"+id+"1"+stale);
+            Future<JSONObject> call=executor.submit(()->channel.exchange("game_prepare","",()->true,0,id,0));
+            long until=System.nanoTime()+1000000000L;
+            byte[] token=new byte[72];
+            while(System.nanoTime()<until) {
+                page.seek(0);page.readFully(token);
+                if(new String(token,java.nio.charset.StandardCharsets.US_ASCII).equals(id+id))break;
+                Thread.sleep(1);
+            }
+            assertEquals(id+id,new String(token,java.nio.charset.StandardCharsets.US_ASCII));
+            Thread.sleep(6);
+            assertFalse(call.isDone());
+            page.seek(80);page.writeBytes("1"+id+"1"+id);
+            JSONObject reply=call.get(1,TimeUnit.SECONDS);
+            assertEquals(id,reply.getString("id"));assertEquals("prepared",reply.getString("effect"));
+            assertFalse(new File(dir,"winlator-key-command.json").exists());
+        } finally {executor.shutdownNow();}
+    }
+    @Test public void missingSlotFallsBackToOrdinaryKeyMailboxForNextRequest() throws Exception {
+        File dir=config(System.currentTimeMillis()/1000,1);fastStatus(dir,SESSION);
+        File status=new File(dir,"winlator-key-status.json");
+        NvdaPackage.write(status,new JSONObject(NvdaPackage.read(status)).put("swipeSlot",1).toString());
+        ExecutorService executor=Executors.newSingleThreadExecutor();
+        try(NvdaCommandChannel channel=new NvdaCommandChannel(dir)) {
+            assertNull(channel.exchange("game_prepare",""));
+            Future<JSONObject> call=executor.submit(()->channel.exchange("game_prepare",""));
+            JSONObject request=awaitRequest(new File(dir,"winlator-key-command.json"));
+            assertEquals("game_prepare",request.getString("action"));
+            acknowledge(dir,"winlator-key-reply.json",request);
+            assertEquals(request.getString("id"),call.get(1,TimeUnit.SECONDS).getString("id"));
+        } finally {executor.shutdownNow();}
+    }
     @Test public void slowReadOnlyFeedbackDoesNotBlockTheIndependentKeyMailbox() throws Exception {
         File dir=config(System.currentTimeMillis()/1000,1);fastStatus(dir,SESSION);
         NvdaCommandChannel channel=new NvdaCommandChannel(dir);

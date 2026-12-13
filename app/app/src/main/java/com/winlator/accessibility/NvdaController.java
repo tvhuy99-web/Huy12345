@@ -662,21 +662,32 @@ public final class NvdaController implements AutoCloseable {
         return active&&!closed&&sample.current(activeSessionId,focusVersion,generation,inputEpoch,SystemClock.uptimeMillis());
     }
     void prepareSwipe(long down) {
+        prepareSwipe(down,down);
+    }
+    // A deliberate corner can last longer than the lifetime of the first
+    // sample. Refresh while moving, without extending a stale sample's TTL.
+    void refreshSwipe(long down,long event) {
+        if(swipe==null||swipe.down!=down||swipe.cancelled||event-swipe.requestedAt<240
+                ||swipe.focusVersion!=focusVersion||swipe.generation!=generation||swipe.epoch!=inputEpoch
+                ||!swipe.session.equals(activeSessionId)||!keyCommands.getQueue().isEmpty())return;
+        prepareSwipe(down,event);
+    }
+    private void prepareSwipe(long down,long requestedAt) {
         cancelSwipe();
         if(gameWindow==null||gameFocusVersion!=focusVersion||gameSession.isEmpty()||!gameSession.equals(activeSessionId)
                 ||closed||!active||directGameKeys()||!activity.hasWindowFocus()
                 ||gameWindow!=activity.getXServer().windowManager.getFocusedWindow()
                 ||!keyCommands.getQueue().isEmpty())return;
-        NvdaSwipePreparation sample=new NvdaSwipePreparation(gameWindow,gameSession,gameFocusVersion,generation,inputEpoch,down);
+        NvdaSwipePreparation sample=new NvdaSwipePreparation(gameWindow,gameSession,gameFocusVersion,generation,inputEpoch,down,requestedAt);
         swipe=sample;
         long queuedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
         try {
             keyCommands.execute(()->{
-                if(!current(sample)||SystemClock.uptimeMillis()-down>80)return;
+                if(!current(sample)||SystemClock.uptimeMillis()-requestedAt>80)return;
                 try {
                     String id=java.util.UUID.randomUUID().toString();
                     JSONObject result=channel.exchange("game_prepare","",
-                        ()->current(sample)&&SystemClock.uptimeMillis()-down<=150,0,id,queuedNs);
+                        ()->current(sample)&&SystemClock.uptimeMillis()-requestedAt<=150,0,id,queuedNs);
                     if(current(sample))sample.publish(result,SystemClock.uptimeMillis());
                 }catch(Exception error) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.error("swipe.prepare",error);}
             });

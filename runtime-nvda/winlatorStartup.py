@@ -2217,6 +2217,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             with self._requestLock:
                 self._preparedSwipes.append(dict(id=request['id'], started=ready,
                                                   focus=focus, gameSample=sample, keyChannel=True))
+        if request.get('_slot'):
+            return valid
         self._reply(request, valid, 'prepared' if valid else 'unavailable')
 
     def _commit_swipe(self, trigger, category, held_ms):
@@ -3931,6 +3933,52 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._reply(request, not (expired or cancelled), 'cancelled' if cancelled else 'expired' if expired else 'external')
 
     def _key_loop(self):
+        # Optional shared page for *read-only* preparation. No key, text,
+        # control handle or game data crosses it. JSON remains authoritative
+        # for real commands and post-delivery speech.
+        page = path = None
+        try:
+            if getattr(self, '_config', None):
+                try:
+                    import mmap
+                    name = os.path.join(self._config, 'winlator-swipe-' + self._session + '.bin')
+                    with open(name, 'x+b') as stream:
+                        path = name
+                        stream.write(bytes(160))
+                        stream.flush()
+                        page = mmap.mmap(stream.fileno(), 160)
+                except (ImportError, OSError, ValueError, AttributeError):
+                    page = None
+            self._serve_keys(page)
+        finally:
+            if page is not None:
+                page.close()
+            if path is not None:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+    def _read_swipe_slot(self, page):
+        # One writer per half. A duplicated UUID rejects torn reads. A
+        # cancelled or delayed token can never execute a command.
+        if not page[0]:
+            return None
+        data = page[:72]
+        if data == getattr(self, '_lastSlot', None):
+            return None
+        if data[:36] != data[36:] or not re.fullmatch(
+                rb'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}', data[:36]):
+            return None
+        self._lastSlot = data
+        identifier = data[:36].decode('ascii')
+        with self._requestLock:
+            if identifier in self._seen:
+                return None
+            self._seen.append(identifier)
+        return dict(id=identifier, action='game_prepare', _keyChannel=True, _slot=True)
+
+    def _serve_keys(self, page):
         last = burst_until = 0
         while not self._keyStop.is_set():
             request = None
@@ -3941,6 +3989,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     diag_enabled, diag_epoch = getattr(self, '_diagnosticPolicyAck', (False, ''))
                     status = dict(version=1, state='ready', session=self._session,
                                   heartbeat=int(time.time()), commandProtocol=1, keyProtocol=1)
+                    if page is not None:
+                        status['swipeSlot'] = 1
                     if diag_epoch:
                         status.update(diagnosticEnabled=diag_enabled, diagnosticEpoch=diag_epoch)
                     if self._write('winlator-key-status.json', status) and diag_epoch and not diag_enabled:
@@ -3949,8 +3999,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                             if self._diagnosticPolicyAck == (False, diag_epoch):
                                 self._diagnosticPolicyAck = (False, '')
                     last = time.monotonic()
-                request = self._read_request('winlator-key-command.json')
-                if request is not None and request.get('action') == 'game_prepare':
+                request = self._read_swipe_slot(page) if page is not None else None
+                if request is None:
+                    request = self._read_request('winlator-key-command.json')
+                if request is not None and request.get('_slot'):
+                    epoch = self._diagnosticEpoch if self._diagnosticEnabled else None
+                    start = time.monotonic() if epoch else None
+                    valid = self._prepare_swipe(request)
+                    result = (b'1' if valid else b'0') + request['id'].encode('ascii')
+                    page[80:154] = result * 2
+                    if start is not None and self._diagnosticEnabled and self._diagnosticEpoch == epoch:
+                        self._trace('swipe.slot', 'id=' + request['id'] + '; ok=' + str(valid)
+                                    + '; sampleUs=' + str(round((time.monotonic()-start)*1000000)))
+                elif request is not None and request.get('action') == 'game_prepare':
                     self._prepare_swipe(request)
                 elif request is not None:
                     request['_keyChannel'] = True
@@ -3975,7 +4036,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 pass
             except Exception as error:
                 self._trace_error('key.error', error)
-                if request is not None:
+                if request is not None and request.get('_slot'):
+                    failure = b'0' + request['id'].encode('ascii')
+                    page[80:154] = failure * 2
+                elif request is not None:
                     request['_keyChannel'] = True
                     self._reply(request, False, 'rejected')
             if request is not None:

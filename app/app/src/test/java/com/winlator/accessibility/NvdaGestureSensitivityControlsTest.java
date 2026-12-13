@@ -96,6 +96,11 @@ public class NvdaGestureSensitivityControlsTest {
         root.getChildAt(4).performClick();root.getChildAt(5).performClick();
         root.getChildAt(6).performClick();
         assertTrue(NvdaGesturePreferences.read(preferences).quickSwipe);
+        assertEquals(250,NvdaGesturePreferences.read(preferences).tapIntervalMs());
+        for(int expected:new int[]{180,220,250,180}) {
+            root.getChildAt(8).performClick();
+            assertEquals(expected,NvdaGesturePreferences.read(preferences).tapIntervalMs());
+        }
         assertEquals(120,NvdaGesturePreferences.read(preferences).turnDelayMs());
         for(int expected:new int[]{150,100,120,150}) {
             root.getChildAt(7).performClick();
@@ -109,6 +114,7 @@ public class NvdaGestureSensitivityControlsTest {
         assertEquals(NvdaGesturePreferences.STANDARD,current.speed);
         assertFalse(current.slide);assertTrue(current.smartDouble);assertFalse(current.quickSwipe);
         assertEquals(120,current.turnDelayMs());
+        assertEquals(250,current.tapIntervalMs());
     }
 
     @Test public void rightSidePreferenceAndArchivesMigrateWithoutOverridingNewChoice() throws Exception {
@@ -142,7 +148,7 @@ public class NvdaGestureSensitivityControlsTest {
         for(int distance:new int[]{0,1,2,3}) {
             preferences.edit().clear().putInt(NvdaGesturePreferences.DISTANCE,distance)
                     .putInt(NvdaGesturePreferences.SPEED,NvdaGesturePreferences.GAME)
-                    .putInt(NvdaGesturePreferences.TURN_DELAY,0)
+                    .putInt(NvdaGesturePreferences.TAP_INTERVAL,1).putInt(NvdaGesturePreferences.TURN_DELAY,0)
                     .putBoolean(NvdaGesturePreferences.QUICK,true).putBoolean(NvdaGesturePreferences.SLIDE,true).putBoolean(NvdaGesturePreferences.SMART,false)
                     .putInt(NvdaKeySender.PREF_KEY_HOLD_MS,25).putInt("nvda_tts_volume",35).commit();
             org.json.JSONObject archive=NvdaSettingsBackup.snapshot(preferences);
@@ -153,6 +159,7 @@ public class NvdaGestureSensitivityControlsTest {
             NvdaGesturePreferences restored=NvdaGesturePreferences.read(preferences);
             assertEquals(distance,restored.distanceLevel);
             assertEquals(100,restored.turnDelayMs());
+            assertEquals(220,restored.tapIntervalMs());
             assertEquals(NvdaGesturePreferences.GAME,restored.speed);
             assertTrue(restored.quickSwipe);assertTrue(restored.slide);assertFalse(restored.smartDouble);
             assertEquals(25,NvdaKeySender.readKeyHoldMs(preferences));
@@ -179,7 +186,7 @@ public class NvdaGestureSensitivityControlsTest {
 
     @Test public void onlyDistanceAcceptsLevelThree() throws Exception {
         for(String key:new String[]{NvdaGesturePreferences.DISTANCE,NvdaGesturePreferences.DURATION,
-                NvdaGesturePreferences.ANGLE,NvdaGesturePreferences.SPEED,NvdaGesturePreferences.TURN_DELAY}) {
+                NvdaGesturePreferences.ANGLE,NvdaGesturePreferences.SPEED,NvdaGesturePreferences.TURN_DELAY,NvdaGesturePreferences.TAP_INTERVAL}) {
             int limit=key.equals(NvdaGesturePreferences.DISTANCE)?3:2;
             for(Number bad:new Number[]{-1,limit+1,1.5}) {
                 org.json.JSONObject archive=NvdaSettingsBackup.snapshot(preferences).put(key,bad);

@@ -63,6 +63,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             public boolean canPredict(int fingers,String direction) {
                 return movementContext()&&bindings.canPredict(fingers,direction);
             }
+            public void turnReady(int fingers) {signalTurnReady(fingers);}
+            public void refresh(long down,long event) {nvda.refreshSwipe(down,event);}
             public void release() {nvda.endSlide();}
         });
         gestures.setCancelledTapPolicy(this::allowCancelledTap);
@@ -112,6 +114,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                     nvda.prepareSwipe(event.getEventTime());
             }
         }
+        if(event.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN&&event.getPointerCount()==3)
+            nvda.cancelSwipe();
         boolean consumed=touchInput.dispatch(event,available);
         if(!consumed||event.getActionMasked()==MotionEvent.ACTION_UP||event.getActionMasked()==MotionEvent.ACTION_CANCEL)
             nvda.cancelSwipe();
@@ -415,6 +419,13 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.deferred",
                 "fingers="+fingers+"; reason="+reason+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
         return false;
+    }
+    private void signalTurnReady(int fingers) {
+        if(!movementContext())return;
+        for(String dir:new String[]{"left","right","up","down"})if(bindings.reservedTurn(fingers,dir)) {
+            surface.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            return;
+        }
     }
     private boolean movementContext() {
         return mode==Mode.NORMAL&&!holdMode&&pendingComboRemaining==0&&!modifiers.isHeld()&&!nvda.hasHeldKeys()
@@ -781,7 +792,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     private int a11yItemCount() {
         if(a11yPage==A11Y_VOICE)return 11;
-        if(a11yPage==A11Y_SETTINGS)return 16;
+        if(a11yPage==A11Y_SETTINGS)return 17;
         return 7;
     }
     private String a11yLevelLabel(int level,int[] resIds) {
@@ -838,6 +849,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case 12:return nvda.touchTiming();
             case 13:return activity.getString(R.string.nvda_quick_swipe)+". "+(gp.quickSwipe?"Đang bật":"Đang tắt");
             case 14:return activity.getString(R.string.nvda_turn_delay,gp.turnDelayMs());
+            case 15:return activity.getString(R.string.nvda_tap_interval,gp.tapIntervalMs());
             default:return "Quay lại NVDA trợ năng";
         }
     }
@@ -967,6 +979,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 surface.invalidate();announce(a11yItemLabel());return;
             case 14:
                 gp.cycleDelay(prefs);
+                surface.invalidate();announce(a11yItemLabel());return;
+            case 15:
+                gp.cycleInterval(prefs);
                 surface.invalidate();announce(a11yItemLabel());return;
             default:
                 a11yPage=A11Y_ROOT;selection=4;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());return;

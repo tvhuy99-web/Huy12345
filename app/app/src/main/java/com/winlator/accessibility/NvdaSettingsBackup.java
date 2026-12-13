@@ -24,6 +24,7 @@ public final class NvdaSettingsBackup {
         data.put(NvdaGesturePreferences.SMART,gestures.smartDouble);
         data.put(NvdaGesturePreferences.QUICK,gestures.quickSwipe);
         data.put(NvdaGesturePreferences.TURN_DELAY,gestures.delayLevel);
+        data.put(NvdaGesturePreferences.TAP_INTERVAL,gestures.intervalLevel);
         data.put(NvdaKeySender.PREF_KEY_HOLD_MS,NvdaKeySender.readKeyHoldMs(prefs));
         data.put(NvdaAndroidSpeech.PREF_RATE,prefs.getInt(NvdaAndroidSpeech.PREF_RATE,50));
         data.put(NvdaAndroidSpeech.PREF_PITCH,prefs.getInt(NvdaAndroidSpeech.PREF_PITCH,50));
@@ -61,8 +62,8 @@ public final class NvdaSettingsBackup {
         String hold=NvdaKeySender.PREF_KEY_HOLD_MS,speed=NvdaGesturePreferences.SPEED;
         if(data.has(hold))editor.putInt(hold,level(data,hold,100));
         if(data.has(speed))editor.putInt(speed,level(data,speed,NvdaGesturePreferences.GAME));
-        String delay=NvdaGesturePreferences.TURN_DELAY;
-        if(data.has(delay))editor.putInt(delay,level(data,delay,2));
+        for(String key:new String[]{NvdaGesturePreferences.TURN_DELAY,NvdaGesturePreferences.TAP_INTERVAL})
+            if(data.has(key))editor.putInt(key,level(data,key,2));
         String quick=data.has(NvdaGesturePreferences.QUICK)?NvdaGesturePreferences.QUICK:NvdaGesturePreferences.LEGACY_QUICK;
         if(data.has(quick))editor.remove(NvdaGesturePreferences.LEGACY_QUICK)
                 .putBoolean(NvdaGesturePreferences.QUICK,data.getBoolean(quick));

@@ -1032,18 +1032,107 @@ public class NvdaGestureRecognizerTest {
         NvdaGestureBindings b=new NvdaGestureBindings("");
         detector.setTripleWaitPolicy(b::needsTripleWait);
         tap(0);tap(270);assertEquals(List.of("1:double"),commands);
+        assertTrue(NvdaDiagnosticLog.shared().snapshot("").contains("waitMs=0; reason=double"));
         b.set("1:triple","space");
         tap(500);tap(640);assertEquals(1,commands.size());
+        assertTrue(NvdaDiagnosticLog.shared().snapshot("").contains("waitMs=250; reason=tripleMapped"));
         tap(800);assertEquals(List.of("1:double","1:triple"),commands);
         tap(1200);event(1300,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
         event(2000,MotionEvent.ACTION_UP,new int[]{7},100,100);
         assertEquals(List.of("1:double","1:triple","1:double_hold"),commands);
     }
+    @Test public void recoveredDoubleWithoutTripleSettlesOnceAndStillChecksOwner() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        detector.setTripleWaitPolicy(f->false);
+        String[] owner={"A"};
+        detector.setTapContext(()->owner[0]);
+        cancelledTap(3,0,12);cancelledTap(3,140,16);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(47));
+        assertTrue(commands.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("3:double"),commands);
+        cancelledTap(3,500,12);cancelledTap(3,650,14);
+        owner[0]="B";
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+        assertEquals(List.of("3:double"),commands);
+    }
+    @Test public void recoveredSingleWithoutMultiTapStillChecksRiskAfterSettling() {
+        detector.setTapWaitPolicy(f->false);
+        boolean[] safe={true};
+        detector.setCancelledTapPolicy((f,k)->safe[0]);
+        cancelledTap(3,0,10);
+        assertTrue(commands.isEmpty());
+        safe[0]=false;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50));
+        assertTrue(commands.isEmpty());
+        safe[0]=true;
+        cancelledTap(3,500,12);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50));
+        assertEquals(List.of("3:tap"),commands);
+    }
+    @Test public void shortThreeFingerInterceptionToleratesSmallDriftButRejectsSwipe() {
+        detector.setCancelledTapPolicy((f,k)->true);
+        detector.setSwipeSettings(new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,false,true,true));
+        for(int drift:new int[]{17,24}) {
+            long start=drift*100;
+            event(start,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+            event(start+8,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+            event(start+24,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+            event(start+42,MotionEvent.ACTION_MOVE,new int[]{1,2,3},100,100-drift,200,93,300,94);
+            event(start+51,MotionEvent.ACTION_CANCEL,new int[]{1,2,3},100,100-drift,200,93,300,94);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260));
+            assertEquals(List.of("3:tap"),commands);
+        }
+    }
+    @Test public void stationaryPrefixCuesOnceAndRefreshesOnlyWhileMoving() {
+        enableQuick();
+        List<String> cues=new ArrayList<>();
+        detector.setLiveSwipe(new NvdaGestureRecognizer.LiveSwipe(){
+            public boolean start(String dir,boolean hold){throw new AssertionError("premature key");}
+            public void turnReady(int count){cues.add("ready"+count);}
+            public void refresh(long down,long time){cues.add(down+"/"+time);}
+            public boolean turn(String dir){return false;}
+            public void release(){}
+        });
+        int[] id={7};
+        event(0,MotionEvent.ACTION_DOWN,id,180,180);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(119));
+        assertTrue(cues.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("ready1"),cues);
+        event(250,MotionEvent.ACTION_MOVE,id,179,178);
+        event(300,MotionEvent.ACTION_MOVE,id,120,180);
+        event(310,MotionEvent.ACTION_MOVE,id,90,180);
+        event(560,MotionEvent.ACTION_MOVE,id,90,120);
+        event(660,MotionEvent.ACTION_UP,id,90,80);
+        assertEquals(List.of("ready1","0/300","0/560"),cues);
+        assertEquals(List.of("1:left_up"),commands);
+        event(700,MotionEvent.ACTION_DOWN,id,100,100);
+        event(740,MotionEvent.ACTION_CANCEL,id,100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
+        assertEquals(3,cues.size());
+    }
+    @Test public void configuredGapAppliesToSinglesTriplesAndDoubleHold() {
+        detector.setSwipeSettings(new NvdaGesturePreferences(3,2,1,2,false,true,true,1,1));
+        detector.setTripleWaitPolicy(f->true);
+        tap(0);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(219));
+        assertTrue(commands.isEmpty());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("1:tap"),commands);
+        tap(500);tap(750);tap(1000);
+        assertEquals(List.of("1:tap","1:triple"),commands);
+        tap(1500);event(1750,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(560));
+        event(2310,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        assertEquals(List.of("1:tap","1:triple","1:double_hold"),commands);
+    }
     @Test public void smartDoubleCanBeDisabled() {
         detector.setTripleWaitPolicy(fingers->false);
         detector.setSwipeSettings(new NvdaGesturePreferences(1,2,1,0,false,false));
         tap(0);tap(120);assertTrue(commands.isEmpty());
+        assertTrue(NvdaDiagnosticLog.shared().snapshot("").contains("waitMs=250; reason=smartDisabled"));
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260));
         assertEquals(List.of("1:double"),commands);
     }

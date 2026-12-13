@@ -8,19 +8,23 @@ final class NvdaSwipePreparation {
     final Object window;
     final String session;
     final int focusVersion, generation, epoch;
-    final long down;
+    final long down,requestedAt;
     volatile boolean cancelled;
     private boolean claimed;
     private long readyAt;
     private volatile JSONObject reply;
 
     NvdaSwipePreparation(Object window,String session,int focusVersion,int generation,int epoch,long down) {
+        this(window,session,focusVersion,generation,epoch,down,down);
+    }
+    NvdaSwipePreparation(Object window,String session,int focusVersion,int generation,int epoch,long down,long requestedAt) {
+        this.requestedAt=requestedAt;
         this.window=window;this.session=session;this.focusVersion=focusVersion;
         this.generation=generation;this.epoch=epoch;this.down=down;
     }
     boolean current(String session,int focusVersion,int generation,int epoch,long now) {
         return !cancelled && this.session.equals(session) && this.focusVersion==focusVersion
-            && this.generation==generation && this.epoch==epoch && now>=down && now-down<=300;
+            && this.generation==generation && this.epoch==epoch && requestedAt>=down && now>=requestedAt && now-requestedAt<=300;
     }
     boolean claim(Object target,long stroke,NvdaShortcut shortcut) {
         if(claimed||cancelled||window!=target||stroke!=down||!shortcut.isSingleKeyTap()

@@ -23,7 +23,7 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_queue_row_probe', '_row_loop', '_probe_game_row', '_accept_game_row', 'event_reorder', 'event_selectionWithin', '_prepare_swipe', '_commit_swipe', '_execute', '_read_request', '_log_request', '_write', '_diagnostic_loop', '_wake_diagnostics', '_read_diagnostic_policy', '_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_finish_close_hook_pause', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_game_natural', '_say_game_change', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
+names = {'_read_swipe_slot', '_serve_keys', '_queue_row_probe', '_row_loop', '_probe_game_row', '_accept_game_row', 'event_reorder', 'event_selectionWithin', '_prepare_swipe', '_commit_swipe', '_execute', '_read_request', '_log_request', '_write', '_diagnostic_loop', '_wake_diagnostics', '_read_diagnostic_policy', '_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_finish_close_hook_pause', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_game_natural', '_say_game_change', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(threading=threading, game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text', 'shell_action', 'observed_process_activity', 'window_is_responsive', '_progress_milestone', '_busy_progress_milestone'}]
@@ -1311,6 +1311,51 @@ class DiagnosticTests(unittest.TestCase):
             delay,fn,args=scheduled.pop();fn(*args)
             self.assertFalse(spoken or cancelled or scheduled or obj._diagnosticEvents)
             self.assertEqual(obj._lastContent,'Game speech')
+
+    def test_shared_swipe_slot_is_read_only_until_delivery_and_removed_on_exit(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        obj._foreign_foreground=lambda:True
+        obj._latestKeyId='previous'
+        obj._diagnosticEnabled=False
+        obj._seen=deque(maxlen=256)
+        token=b'01234567-89ab-cdef-0123-456789abcdef'
+        namespace['game_list_sample']=lambda identity,**kwargs:self.sample()
+        with tempfile.TemporaryDirectory() as path:
+            obj._config=path
+            page=Path(path)/('winlator-swipe-'+obj._session+'.bin')
+            ticks=[]
+            def tick(delay):
+                ticks.append(delay)
+                with page.open('r+b',buffering=0) as stream:
+                    if len(ticks)==1:
+                        stream.write(token+b'x'*36)
+                    elif len(ticks)==2:
+                        self.assertFalse(obj._preparedSwipes)
+                        stream.write(token*2)
+                    else:
+                        stream.seek(80)
+                        self.assertEqual(stream.read(74),(b'1'+token)*2)
+                        self.assertEqual(len(obj._preparedSwipes),1)
+            obj._keyStop=types.SimpleNamespace(is_set=lambda:len(ticks)==4,wait=tick)
+            obj._key_loop()
+            self.assertFalse(page.exists())
+            self.assertFalse(obj._externalKeys or spoken or scheduled or cancelled or obj._diagnosticEvents)
+            self.assertEqual(obj._latestKeyId,'previous')
+            self.assertTrue(obj._commit_swipe(token.decode(),'arrow',0))
+            self.assertFalse(obj._commit_swipe(token.decode(),'arrow',0))
+
+    def test_slot_rejects_protected_focus_and_duplicate_requests(self):
+        obj,spoken,cancelled,scheduled=self.game_feedback_subject()
+        obj._seen=deque(maxlen=256)
+        token=b'01234567-89ab-cdef-0123-456789abcdef'
+        self.assertIsNone(obj._read_swipe_slot(b'x'*72))
+        request=obj._read_swipe_slot(token*2)
+        self.assertIsNone(obj._read_swipe_slot(token*2))
+        obj._foreign_foreground=lambda:True
+        obj._protected_focus=lambda:True
+        namespace['game_list_sample']=lambda *args,**kw:self.fail('protected field')
+        self.assertFalse(obj._prepare_swipe(request))
+        self.assertFalse(obj._preparedSwipes or obj._externalKeys or spoken or scheduled)
 
     def test_regular_key_invalidates_swipe_even_if_feedback_is_delayed(self):
         obj,spoken,cancelled,scheduled=self.game_feedback_subject()

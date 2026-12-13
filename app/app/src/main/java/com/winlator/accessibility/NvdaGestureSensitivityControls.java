@@ -59,6 +59,14 @@ final class NvdaGestureSensitivityControls {
             delay.announceForAccessibility(delay.getText());
         });
         parent.addView(delay,new LinearLayout.LayoutParams(-1,-2));
+        Button interval=new Button(context);
+        interval.setText(context.getString(R.string.nvda_tap_interval,current.tapIntervalMs()));
+        interval.setOnClickListener(v->{
+            NvdaGesturePreferences.read(preferences).cycleInterval(preferences);
+            interval.setText(context.getString(R.string.nvda_tap_interval,NvdaGesturePreferences.read(preferences).tapIntervalMs()));
+            interval.announceForAccessibility(interval.getText());
+        });
+        parent.addView(interval,new LinearLayout.LayoutParams(-1,-2));
         SeekBar duration=slider(context,parent,preferences,NvdaGesturePreferences.DURATION,
                 current.durationLevel,R.string.nvda_swipe_duration_value,new int[]{
                         R.string.nvda_swipe_duration_quick,R.string.nvda_swipe_duration_standard,
@@ -86,6 +94,7 @@ final class NvdaGestureSensitivityControls {
             speed.setText(speedLabel(context,defaults));
             slide.setChecked(false);smart.setChecked(true);quick.setChecked(false);
             delay.setText(context.getString(R.string.nvda_turn_delay,defaults.turnDelayMs()));
+            interval.setText(context.getString(R.string.nvda_tap_interval,defaults.tapIntervalMs()));
             distance.setProgress(defaults.distanceIndex());
             duration.setProgress(defaults.durationLevel);
             angle.setProgress(defaults.angleLevel);

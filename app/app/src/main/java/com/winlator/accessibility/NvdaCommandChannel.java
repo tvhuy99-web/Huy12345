@@ -49,6 +49,7 @@ public final class NvdaCommandChannel implements AutoCloseable {
         }
     }
     private final File config;
+    private String unavailableSlotSession; // accessed under keyLock
     private final Object controlLock=new Object(),keyLock=new Object();
     public NvdaCommandChannel(File config) {this.config=config;}
     public boolean send(String action,String text) throws Exception {
@@ -92,8 +93,57 @@ public final class NvdaCommandChannel implements AutoCloseable {
         if(!fresh(state)) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.unavailable","id="+id+"; "+action+"; recoveryWaitMs="+((System.nanoTime()-began)/1000000));return null;}
         synchronized(fast?keyLock:controlLock) {
             if(closed||!current.getAsBoolean())return null;
+            if(fast&&"game_prepare".equals(action)&&state.optInt("swipeSlot")==1
+                    &&!state.optString("session").equals(unavailableSlotSession)&&id.length()==36) {
+                String session=state.getString("session");
+                try {
+                    JSONObject result=prepareSlot(session,id,current,queuedNs);
+                    if(result!=null||closed||!current.getAsBoolean())return result;
+                } catch(IOException|SecurityException unavailable) {
+                    if(closed||!current.getAsBoolean())return null;
+                }
+                // Mapping unsupported or not coherent under this Wine build.
+                // Never replay the token. The normal shortcut path still runs.
+                unavailableSlotSession=session;
+                if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("swipe.slot.fallback","unavailable");
+                return null;
+            }
             return transact(action,text,state,fast,current,began,id,queuedNs);
         }
+    }
+    // Android uses positional file I/O against NVDA's session-specific
+    // mapping. No mapped memory survives a runtime restart on the app side.
+    private JSONObject prepareSlot(String session,String id,BooleanSupplier current,long queuedNs) throws Exception {
+        File path=new File(config,"winlator-swipe-"+session+".bin");
+        if(path.length()!=160)return null;
+        String epoch=queuedNs==0?null:NvdaDiagnosticLog.activeEpoch();
+        byte[] token=(id+id).getBytes(StandardCharsets.US_ASCII);
+        byte[] answer=new byte[74];
+        try(RandomAccessFile slot=new RandomAccessFile(path,"rw")) {
+            if(slot.length()!=160||closed||!current.getAsBoolean())return null;
+            slot.write(token);
+            long sent=System.nanoTime();
+            while(!closed&&current.getAsBoolean()&&System.nanoTime()-sent<130000000L) {
+                slot.seek(80);
+                slot.readFully(answer);
+                if(matchesSlot(answer,token)) {
+                    boolean ok=answer[0]=='1';
+                    if(NvdaDiagnosticLog.current(epoch))NvdaDiagnosticLog.shared().appendIfCurrent(epoch,
+                            "command.timing","id="+id+"; action=game_prepare; queueToSendMs="+((sent-queuedNs)/1000000)
+                            +"; replyMs="+((System.nanoTime()-sent)/1000000)+"; wake=slot; totalToReplyMs="
+                            +((System.nanoTime()-queuedNs)/1000000)+"; ok="+ok);
+                    return new JSONObject().put("id",id).put("session",session).put("ok",ok)
+                            .put("effect",ok?"prepared":"unavailable");
+                }
+                Thread.sleep(2);
+            }
+        }
+        return null;
+    }
+    private static boolean matchesSlot(byte[] answer,byte[] token) {
+        if(token.length!=72||answer[0]!=answer[37]||(answer[0]!='1'&&answer[0]!='0'))return false;
+        for(int i=0;i<36;i++)if(answer[i+1]!=token[i]||answer[i+38]!=token[i])return false;
+        return true;
     }
     public boolean isFresh() {
         try {return fresh(read(new File(config,"winlator-status.json")));}catch(Exception e) {return false;}
