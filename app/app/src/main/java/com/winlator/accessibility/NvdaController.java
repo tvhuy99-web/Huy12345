@@ -329,6 +329,7 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/ZDSRAPI_x64.dll", new File(shimBase, "x64/ZDSRAPI.dll"));
 
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(driveC, "windows/syswow64/BoyCtrl.dll"));
+        copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(driveC, "windows/syswow64/BoyCtrl32.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(shimBase, "x86/BoyCtrl32.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl32.dll", new File(shimBase, "x86/BoyCtrl.dll"));
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(driveC, "windows/system32/BoyCtrl64.dll"));
@@ -337,6 +338,7 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/BoyCtrl64.dll", new File(shimBase, "x64/BoyCtrl.dll"));
 
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(driveC, "windows/syswow64/Tolk.dll"));
+        copyAssetStatic(context, "nvda/Tolk32.dll", new File(driveC, "windows/syswow64/Tolk32.dll"));
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(shimBase, "x86/Tolk32.dll"));
         copyAssetStatic(context, "nvda/Tolk32.dll", new File(shimBase, "x86/Tolk.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(driveC, "windows/system32/Tolk64.dll"));
@@ -344,9 +346,13 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk64.dll"));
         copyAssetStatic(context, "nvda/Tolk64.dll", new File(shimBase, "x64/Tolk.dll"));
         copyAssetStatic(context, "nvda/SAAPI32.dll", new File(driveC, "windows/syswow64/SAAPI32.dll"));
+        copyAssetStatic(context, "nvda/SAAPI32.dll", new File(driveC, "windows/syswow64/SAAPI.dll"));
         copyAssetStatic(context, "nvda/SAAPI32.dll", new File(shimBase, "x86/SAAPI32.dll"));
+        copyAssetStatic(context, "nvda/SAAPI32.dll", new File(shimBase, "x86/SAAPI.dll"));
         copyAssetStatic(context, "nvda/SAAPI64.dll", new File(driveC, "windows/system32/SAAPI64.dll"));
+        copyAssetStatic(context, "nvda/SAAPI64.dll", new File(driveC, "windows/system32/SAAPI.dll"));
         copyAssetStatic(context, "nvda/SAAPI64.dll", new File(shimBase, "x64/SAAPI64.dll"));
+        copyAssetStatic(context, "nvda/SAAPI64.dll", new File(shimBase, "x64/SAAPI.dll"));
         copyAssetStatic(context, "nvda/dolapi32.dll", new File(driveC, "windows/syswow64/dolapi.dll"));
         copyAssetStatic(context, "nvda/dolapi32.dll", new File(driveC, "windows/syswow64/dolapi32.dll"));
         copyAssetStatic(context, "nvda/dolapi32.dll", new File(shimBase, "x86/dolapi.dll"));
@@ -356,15 +362,19 @@ public final class NvdaController implements AutoCloseable {
         copyAssetStatic(context, "nvda/dolapi64.dll", new File(shimBase, "x64/dolapi.dll"));
         copyAssetStatic(context, "nvda/dolapi64.dll", new File(shimBase, "x64/dolapi64.dll"));
         copyAssetStatic(context, "nvda/UniversalSpeech32.dll", new File(driveC, "windows/syswow64/UniversalSpeech.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech32.dll", new File(driveC, "windows/syswow64/UniversalSpeech32.dll"));
         copyAssetStatic(context, "nvda/UniversalSpeech32.dll", new File(shimBase, "x86/UniversalSpeech.dll"));
         copyAssetStatic(context, "nvda/UniversalSpeech32.dll", new File(shimBase, "x86/UniversalSpeech32.dll"));
         copyAssetStatic(context, "nvda/UniversalSpeech64.dll", new File(driveC, "windows/system32/UniversalSpeech.dll"));
+        copyAssetStatic(context, "nvda/UniversalSpeech64.dll", new File(driveC, "windows/system32/UniversalSpeech64.dll"));
         copyAssetStatic(context, "nvda/UniversalSpeech64.dll", new File(shimBase, "x64/UniversalSpeech.dll"));
         copyAssetStatic(context, "nvda/UniversalSpeech64.dll", new File(shimBase, "x64/UniversalSpeech64.dll"));
         copyAssetStatic(context, "nvda/SRAL32.dll", new File(driveC, "windows/syswow64/SRAL.dll"));
+        copyAssetStatic(context, "nvda/SRAL32.dll", new File(driveC, "windows/syswow64/SRAL32.dll"));
         copyAssetStatic(context, "nvda/SRAL32.dll", new File(shimBase, "x86/SRAL.dll"));
         copyAssetStatic(context, "nvda/SRAL32.dll", new File(shimBase, "x86/SRAL32.dll"));
         copyAssetStatic(context, "nvda/SRAL64.dll", new File(driveC, "windows/system32/SRAL.dll"));
+        copyAssetStatic(context, "nvda/SRAL64.dll", new File(driveC, "windows/system32/SRAL64.dll"));
         copyAssetStatic(context, "nvda/SRAL64.dll", new File(shimBase, "x64/SRAL.dll"));
         copyAssetStatic(context, "nvda/SRAL64.dll", new File(shimBase, "x64/SRAL64.dll"));
         copyAssetStatic(context, "nvda/pctkusr.dll", new File(driveC, "windows/syswow64/pctkusr.dll"));

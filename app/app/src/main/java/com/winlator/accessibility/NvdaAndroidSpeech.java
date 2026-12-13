@@ -41,7 +41,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private TextToSpeech tts;
     private String activeEngine = "";
     private int engineGeneration;
-    private Locale primaryLocale = new Locale("vi", "VN");
+    private volatile Locale primaryLocale = new Locale("vi", "VN");
     private Voice voice;
     private final NvdaSpeechQueue speech;
     private final Object nvdaOwner=new Object(), systemOwner=new Object();
@@ -357,6 +357,14 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             default:return "unknown";
         }
     }
+    private String gameText(JSONObject request,String text) {
+        return NvdaGameText.format(text,request.optBoolean("spell",false),
+                request.optBoolean("descriptions",false),request.optInt("symbols",-1),primaryLocale);
+    }
+    private Runnable scheduleSpeech(Runnable task,int ms) {
+        if(!main.postDelayed(task,ms))return null;
+        return ()->main.removeCallbacks(task);
+    }
     private JSONObject gameOperation(Peer client,JSONObject message) throws Exception {
         String type=message.optString("type");
         long owner=message.optLong("owner",0),seq=message.optLong("seq",0);
@@ -376,8 +384,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 client.streams.put(owner,stream);
             }
             if(stream!=null) {
-                if(type.equals("direct_pause")) playback.pause(stream);
-                else playback.resume(stream);
+                int duration=message.optInt("durationMs",0);
+                if(type.equals("direct_resume"))playback.resume(stream);
+                else if(duration<=0)playback.pause(stream);
+                else if(!playback.pauseFor(stream,duration,this::scheduleSpeech))return reply.put("status","error");
             }
             return reply.put("status","done");
         }
@@ -403,14 +413,16 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         }
         target.highestSeq=seq;
         int rate=Math.max(0,Math.min(100,message.optInt("rate",getSavedRate())));
+        int pitch=Math.max(0,Math.min(100,message.optInt("pitch",getSavedPitch())));
         int volume=Math.max(0,Math.min(100,message.optInt("volume",getSavedVolume())));
+        text=gameText(message,text);
         boolean accepted=playback.enqueue(target,NvdaPlaybackCoordinator.chunks(text,Math.min(4000,TextToSpeech.getMaxSpeechInputLength())),
-                rate,getSavedPitch(),volume,message.optBoolean("interrupt",false),state->{
+                rate,pitch,volume,message.optBoolean("interrupt",false),state->{
                     target.update(requestSeq,state);
                     if(diagnosticEpoch!=null && NvdaDiagnosticLog.isEnabled() && diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch()))
                         NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"api.speech.state",
                             "api="+client.apiSource+"; bits="+client.apiBits+"; seq="+requestSeq+"; state="+state.name());
-                });
+                },message.optInt("delayMs",0),this::scheduleSpeech);
         if(!accepted)target.update(requestSeq,NvdaPlaybackCoordinator.State.ERROR);
         return reply.put("status",target.states.get(requestSeq).name().toLowerCase(Locale.ROOT));
     }
@@ -419,6 +431,8 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     // Synchronous SRAL requests run on a separate connection and never queue on the live TTS.
     private void renderPcm(Peer client,JSONObject request) throws Exception {
         String text=request.optString("text","");
+        if(text.length()>16000)throw new IOException("PCM text too long");
+        text=gameText(request,text);
         if (!active || closed || !ready || text.isEmpty() ||
                 text.length()>Math.min(4000,TextToSpeech.getMaxSpeechInputLength()) || !pcmSlot.tryAcquire())
             throw new IOException("PCM render unavailable");
@@ -436,7 +450,8 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             if (!name.isEmpty() && available!=null) {
                 for (Voice v:available) if (name.equals(v.getName())) { renderer.setVoice(v); break; }
             }
-            int rate=Math.max(0,Math.min(100,request.optInt("rate",50)));
+            int rate=request.optInt("rate",-1);
+            rate=rate<0?getSavedRate():Math.min(rate,100);
             renderer.setSpeechRate((float)Math.pow(2,(rate-50)/25.0));
             renderer.setPitch((float)Math.pow(2,(getSavedPitch()-50)/50.0));
             PcmCapture capture=new PcmCapture();

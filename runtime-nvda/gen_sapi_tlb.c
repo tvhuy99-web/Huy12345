@@ -45,6 +45,7 @@ static const TlbParamSpec k_param_audio_stream[] = { { L"AudioOutputStream", VT_
 static const TlbParamSpec k_param_rate[] = { { L"Rate", VT_I4, FALSE } };
 static const TlbParamSpec k_param_volume[] = { { L"Volume", VT_I4, FALSE } };
 static const TlbParamSpec k_param_priority[] = { { L"Priority", VT_I4, FALSE } };
+static const TlbParamSpec k_param_events[] = { { L"EventInterestFlags", VT_I4, FALSE } };
 static const TlbParamSpec k_param_alert[] = { { L"AlertBoundary", VT_I4, FALSE } };
 static const TlbParamSpec k_param_timeout[] = { { L"SynchronousSpeakTimeout", VT_I4, FALSE } };
 static const TlbParamSpec k_param_allow_fmt[] = { { L"Allow", VT_BOOL, FALSE } };
@@ -82,6 +83,8 @@ static const TlbFuncSpec k_speech_voice_funcs[] = {
     { L"Rate", DISPID_SVRate, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_rate },
     { L"Volume", DISPID_SVVolume, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
     { L"Volume", DISPID_SVVolume, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_volume },
+    { L"EventInterests", DISPID_SVEventInterests, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"EventInterests", DISPID_SVEventInterests, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_events },
     { L"Priority", DISPID_SVPriority, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
     { L"Priority", DISPID_SVPriority, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_priority },
     { L"AlertBoundary", DISPID_SVAlertBoundary, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },

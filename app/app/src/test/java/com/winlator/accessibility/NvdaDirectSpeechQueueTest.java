@@ -90,4 +90,88 @@ public class NvdaDirectSpeechQueueTest {
         q.resume(game);assertTrue(q.started(out.latest()));
         assertEquals(Arrays.asList("một hai ba","hai ba"),out.spoken);
     }
+
+    @Test public void sralDelayedLineKeepsOrderWithoutBlockingAnotherReader() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,5);
+        Object game=new Object(),nvda=new Object();
+        List<Runnable> timers=new ArrayList<>();
+        Record r=new Record();
+        assertTrue(q.enqueue(game,Arrays.asList("one"),50,50,100,false,r,800,(task,delay)->{
+            assertEquals(800,delay);timers.add(task);return ()->timers.remove(task);
+        }));
+        assertTrue(q.busy(game));
+        speak(q,game,new Record(),false,"two");
+        speak(q,nvda,new Record(),false,"menu");
+        assertEquals(Arrays.asList("menu"),o.spoken);
+        q.finished(o.latest(),NvdaPlaybackCoordinator.State.DONE);
+        assertEquals(1,o.spoken.size());
+        q.pause(game);
+        timers.remove(0).run();
+        assertEquals(1,o.spoken.size());
+        q.resume(game);
+        q.finished(o.latest(),NvdaPlaybackCoordinator.State.DONE);
+        assertEquals(Arrays.asList("menu","one","two"),o.spoken);
+    }
+
+    @Test public void interruptedAndResetDelaysCannotReviveOldGameSpeech() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,2);
+        Object owner=new Object();
+        List<Runnable> tasks=new ArrayList<>();
+        NvdaPlaybackCoordinator.Scheduler timer=(task,ms)->{tasks.add(task);return ()->tasks.remove(task);};
+        Record r=new Record();
+        q.enqueue(owner,Arrays.asList("old"),50,50,100,false,r,300,timer);
+        Runnable late=tasks.get(0);
+        speak(q,owner,new Record(),true,"now");
+        assertTrue(tasks.isEmpty());
+        assertEquals(NvdaPlaybackCoordinator.State.CANCELLED,r.last());
+        late.run();
+        q.enqueue(owner,Arrays.asList("later"),50,50,100,false,r,300,timer);
+        q.reset();
+        assertTrue(tasks.isEmpty());
+        assertFalse(q.busy(owner));
+        assertEquals(Arrays.asList("now"),o.spoken);
+    }
+
+    @Test public void gameSpellingAndSymbolsPreserveVietnameseAndSupplementaryCharacters() {
+        Locale vi=Locale.forLanguageTag("vi-VN");
+        assertEquals("A ế 1 🎲",NvdaGameText.format("Ae\u0302\u03011🎲",true,false,-1,vi));
+        assertEquals("Alfa cộng Bravo",NvdaGameText.format("A+B",true,true,-1,vi));
+        assertEquals("HP +5!",NvdaGameText.format("HP +5!",false,true,-1,vi));
+        assertEquals("HP cộng 5!",NvdaGameText.format("HP +5!",false,false,100,vi));
+        assertEquals("HP plus 5 exclamation",NvdaGameText.format("HP +5!",false,false,300,Locale.ENGLISH));
+        assertEquals("dấu huyền",NvdaGameText.format(String.valueOf((char)96),true,false,-1,vi));
+        assertEquals("A/B",NvdaGameText.format("A/B",false,false,300,Locale.JAPANESE));
+    }
+
+    @Test public void timedPausesAreReplacedAndCancelledPerGame() {
+        Output o=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(o,5);
+        Object owner=new Object();
+        List<Runnable> timers=new ArrayList<>();
+        NvdaPlaybackCoordinator.Scheduler scheduler=(callback,ms)->{
+            timers.add(callback);
+            return ()->timers.remove(callback);
+        };
+        assertTrue(q.pauseFor(owner,10,scheduler));
+        speak(q,owner,new Record(),false,"one");
+        Runnable stale=timers.get(0);
+        assertTrue(q.pauseFor(owner,40,scheduler));
+        stale.run();
+        assertTrue(o.spoken.isEmpty());
+        assertEquals(1,timers.size());
+        timers.remove(0).run();
+        assertEquals(Arrays.asList("one"),o.spoken);
+        assertTrue(q.pauseFor(owner,20,scheduler));
+        stale=timers.get(0);
+        q.cancel(owner);
+        assertTrue(timers.isEmpty());
+        q.pause(owner);
+        speak(q,owner,new Record(),false,"two");
+        stale.run();
+        assertEquals(Arrays.asList("one"),o.spoken);
+        q.resume(owner);
+        assertEquals(Arrays.asList("one","two"),o.spoken);
+        q.pauseFor(owner,50,scheduler);
+        q.reset();
+        assertTrue(timers.isEmpty());
+    }
 }

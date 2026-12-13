@@ -338,8 +338,14 @@ static inline WsState ws_wait_ticket(WsTicket ticket,HANDLE cancel_event,DWORD t
     }
 }
 
-static inline BOOL ws_submit_utf8(const char *utf8,int len,BOOL interrupt,const char *api,
-                                   uint64_t owner,int rate,int volume,WsTicket *ticket) {
+typedef struct {
+    int pitch, symbols; // -1 leaves the Android settings unchanged
+    BOOL spell, descriptions;
+    LONG delay_ms;
+} WsSpeechOptions;
+
+static inline BOOL ws_submit_utf8_ex(const char *utf8,int len,BOOL interrupt,const char *api,
+                                   uint64_t owner,int rate,int volume,WsTicket *ticket,const WsSpeechOptions *options) {
     if (!utf8 || len<=0 || len>WS_MAX_TEXT_UTF8) return FALSE;
     int cap=len*6+512;
     char *frame=(char *)malloc((size_t)cap);
@@ -351,6 +357,13 @@ static inline BOOL ws_submit_utf8(const char *utf8,int len,BOOL interrupt,const 
         (unsigned long long)owner,(unsigned long long)seq,interrupt?"true":"false",api?api:"shim");
     if(plen>0 && rate>=0)plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"rate\":%d,",rate);
     if(plen>0 && volume>=0)plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"volume\":%d,",volume);
+    if (options && plen>0 && plen+128<cap) {
+        if (options->delay_ms>0) plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"delayMs\":%ld,",options->delay_ms);
+        if (options->pitch>=0) plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"pitch\":%d,",options->pitch);
+        if (options->symbols>=0) plen+=snprintf(frame+plen,(size_t)(cap-plen),"\"symbols\":%d,",options->symbols);
+        if (options->spell) plen+=snprintf(frame+plen,(size_t)(cap-plen),
+            "\"spell\":true,\"descriptions\":%s,",options->descriptions?"true":"false");
+    }
     WsState result=WS_UNKNOWN;
     if(plen>0 && plen+16<cap) {
         memcpy(frame+plen,"\"text\":\"",8);plen+=8;
@@ -366,48 +379,65 @@ static inline BOOL ws_submit_utf8(const char *utf8,int len,BOOL interrupt,const 
     free(frame);
     return ok;
 }
-static inline BOOL ws_speak_utf8_api(const char *utf8,int len,BOOL interrupt,const char *api) {
-    if(!utf8 || len<=0)return TRUE;
-    return ws_submit_utf8(utf8,len,interrupt,api,0,-1,-1,NULL);
-}
-static inline BOOL ws_speak_utf8(const char *utf8,int len,BOOL interrupt) {
-    return ws_speak_utf8_api(utf8,len,interrupt,"shim");
-}
-static inline BOOL ws_submit_wide(const wchar_t *text,int count,BOOL interrupt,const char *api,
-                                  uint64_t owner,int rate,int volume,WsTicket *ticket) {
+static inline BOOL ws_submit_wide_ex(const wchar_t *text,int count,BOOL interrupt,const char *api,
+                                  uint64_t owner,int rate,int volume,WsTicket *ticket,const WsSpeechOptions *options) {
     if(!text || count<=0)return FALSE;
     int len=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,count,NULL,0,NULL,NULL);
     if(len<=0 || len>WS_MAX_TEXT_UTF8)return FALSE;
     char *utf8=(char *)malloc((size_t)len);
     if(!utf8)return FALSE;
     int actual=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,count,utf8,len,NULL,NULL);
-    BOOL ok=actual==len && ws_submit_utf8(utf8,len,interrupt,api,owner,rate,volume,ticket);
+    BOOL ok=actual==len && ws_submit_utf8_ex(utf8,len,interrupt,api,owner,rate,volume,ticket,options);
     free(utf8);
     return ok;
 }
-static inline BOOL ws_speak_w(const wchar_t *text,BOOL interrupt) {
-    if(!text || !text[0])return TRUE;
+static inline BOOL ws_submit_wide(const wchar_t *text,int count,BOOL interrupt,const char *api,
+                                  uint64_t owner,int rate,int volume,WsTicket *ticket) {
+    return ws_submit_wide_ex(text,count,interrupt,api,owner,rate,volume,ticket,NULL);
+}
+
+static inline BOOL ws_speak_w_ex(const wchar_t *text,BOOL interrupt,uint64_t owner,int rate,int volume,
+                                 const WsSpeechOptions *options) {
+    if(!text)return FALSE;
+    if(!text[0])return !interrupt || ws_cancel_owner(owner);
+    WsSpeechOptions current={-1,-1,FALSE,FALSE,0};
+    if(options)current=*options;
     size_t total=wcslen(text);
+    BOOL ok=TRUE;
+    if(g_ws_lock_ready)EnterCriticalSection(&g_ws_lock);
     for(size_t at=0;at<total;) {
         int n=(int)((total-at)>3000?3000:(total-at));
         if(at+(size_t)n<total && text[at+n-1]>=0xD800 && text[at+n-1]<=0xDBFF)n--;
-        if(!ws_submit_wide(text+at,n,at==0 && interrupt,"shim",0,-1,-1,NULL))return FALSE;
+        if(!ws_submit_wide_ex(text+at,n,at==0 && interrupt,WS_SOURCE,owner,rate,volume,NULL,&current)) {
+            ok=FALSE;
+            break;
+        }
+        current.delay_ms=0;
         at+=(size_t)n;
     }
-    return TRUE;
+    if(g_ws_lock_ready)LeaveCriticalSection(&g_ws_lock);
+    return ok;
 }
-
-static inline BOOL ws_speak_a(const char *text, UINT codepage, BOOL interrupt) {
-    if (!text || !text[0]) return TRUE;
-    if (codepage == CP_UTF8) {
-        return ws_speak_utf8(text, (int)strlen(text), interrupt);
+static inline BOOL ws_speak_w(const wchar_t *text,BOOL interrupt) {
+    return ws_speak_w_ex(text,interrupt,0,-1,-1,NULL);
+}
+static inline wchar_t *ws_to_wide(const char *text,UINT codepage) {
+    if(!text)return NULL;
+    DWORD flags=codepage==CP_UTF8?MB_ERR_INVALID_CHARS:0;
+    int count=MultiByteToWideChar(codepage,flags,text,-1,NULL,0);
+    if(count<=0)return NULL;
+    wchar_t *wide=(wchar_t *)malloc((size_t)count*sizeof(wchar_t));
+    if(!wide)return NULL;
+    if(MultiByteToWideChar(codepage,flags,text,-1,wide,count)!=count) {
+        free(wide);
+        return NULL;
     }
-    int wlen = MultiByteToWideChar(codepage, 0, text, -1, NULL, 0);
-    if (wlen <= 1) return TRUE;
-    wchar_t *wide = (wchar_t *)malloc((size_t)wlen * sizeof(wchar_t));
-    if (!wide) return FALSE;
-    int actual = MultiByteToWideChar(codepage, 0, text, -1, wide, wlen);
-    BOOL ok = (actual > 1) ? ws_speak_w(wide, interrupt) : TRUE;
+    return wide;
+}
+static inline BOOL ws_speak_a(const char *text, UINT codepage, BOOL interrupt) {
+    wchar_t *wide=ws_to_wide(text,codepage);
+    if(!wide)return FALSE;
+    BOOL ok=ws_speak_w(wide,interrupt);
     free(wide);
     return ok;
 }

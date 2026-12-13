@@ -19,24 +19,26 @@ enum {
 };
 
 static volatile LONG g_us_paused = 0;
-static volatile LONG g_us_volume = 100;
-static volatile LONG g_us_rate = 50;
-static volatile LONG g_us_pitch = 50;
+static volatile LONG g_us_volume = -1;
+static volatile LONG g_us_rate = -1;
+static volatile LONG g_us_pitch = -1;
 static volatile LONG g_us_native_enabled = 0;
 static volatile LONG g_us_forced_engine = -1;
 
 static BOOL us_speak_wide(const wchar_t *str, int interrupt) {
-    if (!str) return FALSE;
-    if (!str[0]) {
-        if (interrupt) ws_cancel();
-        return TRUE;
+    WsSpeechOptions options={g_us_pitch,-1,FALSE,FALSE,0};
+    return ws_speak_w_ex(str,interrupt!=0,0,g_us_rate,g_us_volume,&options);
+}
+
+static int us_wait(DWORD timeout) {
+    ULONGLONG start=GetTickCount64();
+    for (;;) {
+        WsState state=ws_owner_status(0);
+        if(state!=WS_BUSY)return state==WS_IDLE;
+        ULONGLONG elapsed=GetTickCount64()-start;
+        if(timeout!=INFINITE && elapsed>=timeout)return 0;
+        Sleep(timeout!=INFINITE && timeout-elapsed<20 ? (DWORD)(timeout-elapsed) : 20);
     }
-    int rate = (int)InterlockedCompareExchange(&g_us_rate, 0, 0);
-    int volume = (int)InterlockedCompareExchange(&g_us_volume, 0, 0);
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    BOOL ok = ws_submit_wide(str, (int)wcslen(str), interrupt != 0, WS_SOURCE, 0, rate, volume, NULL);
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    return ok;
 }
 
 int __cdecl speechSay(const wchar_t *str, int interrupt) {
@@ -44,16 +46,8 @@ int __cdecl speechSay(const wchar_t *str, int interrupt) {
 }
 
 int __cdecl speechSayA(const char *str, int interrupt) {
-    if (!str) return 0;
-    if (!str[0]) {
-        if (interrupt) ws_cancel();
-        return 1;
-    }
-    int wlen = MultiByteToWideChar(CP_ACP, 0, str, -1, NULL, 0);
-    if (wlen <= 0) return 0;
-    wchar_t *wbuf = (wchar_t *)malloc((size_t)wlen * sizeof(wchar_t));
-    if (!wbuf) return 0;
-    MultiByteToWideChar(CP_ACP, 0, str, -1, wbuf, wlen);
+    wchar_t *wbuf=ws_to_wide(str,CP_ACP);
+    if(!wbuf)return 0;
     int res = us_speak_wide(wbuf, interrupt) ? 1 : 0;
     free(wbuf);
     return res;
@@ -77,15 +71,15 @@ int __cdecl speechStop(void) {
 
 int __cdecl speechGetValue(int what) {
     switch (what) {
-        case SP_VOLUME: return (int)InterlockedCompareExchange(&g_us_volume, 0, 0);
+        case SP_VOLUME: { LONG v=g_us_volume; return v<0?100:(int)v; }
         case SP_VOLUME_MIN: return 0;
         case SP_VOLUME_MAX: return 100;
         case SP_VOLUME_SUPPORTED: return 1;
-        case SP_RATE: return (int)InterlockedCompareExchange(&g_us_rate, 0, 0);
+        case SP_RATE: { LONG v=g_us_rate; return v<0?50:(int)v; }
         case SP_RATE_MIN: return 0;
         case SP_RATE_MAX: return 100;
         case SP_RATE_SUPPORTED: return 1;
-        case SP_PITCH: return (int)InterlockedCompareExchange(&g_us_pitch, 0, 0);
+        case SP_PITCH: { LONG v=g_us_pitch; return v<0?50:(int)v; }
         case SP_PITCH_MIN: return 0;
         case SP_PITCH_MAX: return 100;
         case SP_PITCH_SUPPORTED: return 1;
@@ -99,13 +93,7 @@ int __cdecl speechGetValue(int what) {
         case SP_BUSY: return ws_is_speaking() ? 1 : 0;
         case SP_BUSY_SUPPORTED: return 1;
         case SP_WAIT_SUPPORTED: return 1;
-        case SP_WAIT: {
-            ULONGLONG start = GetTickCount64();
-            while (ws_is_speaking() && (GetTickCount64() - start) < 30000ULL) {
-                Sleep(20);
-            }
-            return 1;
-        }
+        case SP_WAIT: return us_wait(INFINITE);
         case SP_ENABLE_NATIVE_SPEECH:
             return (int)InterlockedCompareExchange(&g_us_native_enabled, 0, 0);
         case SP_AUTO_ENGINE:
@@ -161,14 +149,12 @@ int __cdecl speechSetValue(int what, int value) {
                 return 1;
             }
             return 0;
-        case SP_WAIT: {
-            DWORD timeout = value > 0 ? (DWORD)value : 30000;
-            ULONGLONG start = GetTickCount64();
-            while (ws_is_speaking() && (GetTickCount64() - start) < (ULONGLONG)timeout) {
-                Sleep(20);
-            }
+        case SP_WAIT: return us_wait(value<0?INFINITE:(DWORD)value);
+        case SP_AUTO_ENGINE:
+            if (value) InterlockedExchange(&g_us_forced_engine,-1);
+            else if (g_us_forced_engine<0) InterlockedExchange(&g_us_forced_engine,0);
             return 1;
-        }
+        case SP_LANGUAGE:
         case SP_VOICE:
             return value == 0 ? 1 : 0;
         default:
@@ -185,8 +171,12 @@ const wchar_t * __cdecl speechGetString(int what) {
 }
 
 int __cdecl speechSetString(int what, const wchar_t *str) {
-    (void)what;
-    (void)str;
+    if(!str || (what!=SP_ENGINE && what!=SP_VOICE && what!=SP_LANGUAGE))return 0;
+    for(int i=0;;i++) {
+        const wchar_t *name=speechGetString(what+i);
+        if(!name)break;
+        if(!_wcsicmp(str,name))return speechSetValue(what,i);
+    }
     return 0;
 }
 
@@ -199,9 +189,10 @@ const char * __cdecl speechGetStringA(int what) {
 }
 
 int __cdecl speechSetStringA(int what, const char *value) {
-    (void)what;
-    (void)value;
-    return 0;
+    wchar_t *wide=ws_to_wide(value,CP_ACP);
+    int result=speechSetString(what,wide);
+    free(wide);
+    return result;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {

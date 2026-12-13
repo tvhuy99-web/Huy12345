@@ -43,7 +43,7 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             hello = self.receive()
             assert hello.get('token') == self.server.token and hello.get('directProtocol') == 2
-            assert hello.get('api') in ('nvda_controller','tolk','sapi','sral'), 'Missing shim identity'
+            assert hello.get('api') in ('nvda_controller','tolk','sapi','sral','universal_speech','boyctrl','zdsr'), 'Missing shim identity'
             assert hello.get('bits') in (32,64), 'Missing shim bitness'
             self.server.sources.add((hello['api'],hello['bits']))
             self.send(dict(type='ready', version=1, directProtocol=2))
@@ -58,9 +58,13 @@ class Handler(socketserver.StreamRequestHandler):
                     self.wfile.flush()
                     return
                 if typ in ('direct_pause','direct_resume'):
+                    if hello['api']=='boyctrl' and typ=='direct_pause':
+                        assert msg.get('durationMs')==300
+                        self.server.timed_pauses.add(hello['bits'])
                     status='done'
                 elif typ == 'direct_speak':
                     assert seq > 0 and msg.get('text')
+                    self.server.lines.setdefault((hello['api'],hello['bits']),[]).append(msg)
                     if msg.get('text') == 'SAPI Automation activation':
                         self.server.automation_count += 1
                     if msg.get('interrupt'):
@@ -107,6 +111,8 @@ def main():
         server.daemon_threads = True
         server.token = secrets.token_hex(32)
         server.failures = []
+        server.lines = {}
+        server.timed_pauses = set()
         server.automation_count = 0
         server.sources = set()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -144,7 +150,9 @@ def main():
                                 '-static', '-static-libgcc', str(RUNTIME / 'speech_protocol_fixture.c'),
                                 '-lole32', '-loleaut32', '-luuid', '-o', str(exe)], check=True, timeout=60)
                 result = subprocess.run(['wine', str(exe), f'nvdaControllerClient{bits}.dll',
-                                         f'Tolk{bits}.dll', f'winlator-sapi-{arch}.dll', f'SRAL{bits}.dll'],
+                                         f'Tolk{bits}.dll', f'winlator-sapi-{arch}.dll', f'SRAL{bits}.dll',
+                                         f'UniversalSpeech{bits}.dll',f'BoyCtrl{bits}.dll',
+                                         'ZDSRAPI_x64.dll' if bits=='64' else 'ZDSRAPI.dll'],
                                         cwd=ASSETS, env=env, capture_output=True, text=True, timeout=60)
                 timings = {}
                 for line in result.stdout.splitlines():
@@ -160,9 +168,24 @@ def main():
                 assert len(timings) == 6 and all(v >= 0 for v in timings.values()), timings
             assert not server.failures, server.failures
             assert server.automation_count == 2, server.automation_count
-            expected={(api,bits) for api in ('nvda_controller','tolk','sapi','sral') for bits in (32,64)}
+            expected={(api,bits) for api in ('nvda_controller','tolk','sapi','sral','universal_speech','boyctrl','zdsr') for bits in (32,64)}
             assert server.sources == expected, server.sources
-            print('PASS: authenticated speech sources identify NVDA Controller, Tolk, SAPI and SRAL for both architectures',flush=True)
+            assert server.timed_pauses=={32,64}
+            for bits in (32,64):
+                lines=server.lines['universal_speech',bits]
+                assert ''.join(m['text'] for m in lines)=='a'*2999+'🎲'+'a'*7999
+                assert all((m['rate'],m['pitch'],m['volume'])==(63,74,29) for m in lines)
+                assert [m['interrupt'] for m in lines]==[True,False,False,False]
+                sral={m['text']:m for m in server.lines['sral',bits]}
+                named=sral['AB+1']
+                assert named['owner']==64 and named['rate']==67 and named['spell'] and named['delayMs']==340
+                auto=sral['NVDA separately']
+                assert auto['owner']==2 and not {'rate','volume','spell','delayMs'}.intersection(auto)
+                assert 'HP: 5 A & B > 2' in sral
+                sapi={m['text']:m for m in server.lines['sapi',bits]}
+                assert server.lines['boyctrl',bits][0]['text']=='UTF-8 đ'
+                assert 'HP: 1 2' in sapi and '<Enter>' in sapi and sapi['rate snapshot']['rate']==60
+            print('PASS: authenticated NVDA Controller, Tolk, SAPI, SRAL, UniversalSpeech, BoyCtrl and ZDSR for both architectures',flush=True)
         finally:
             subprocess.run(['wineserver', '-k'], env=env, check=False, timeout=15)
             server.shutdown()

@@ -11,6 +11,10 @@ final class NvdaPlaybackCoordinator {
         void state(State state);
         default void range(int start) {}
     }
+    interface Scheduler {
+        // Schedule on the coordinator thread and return a cancellation action.
+        Runnable schedule(Runnable task,int delayMs);
+    }
     interface Output {
         boolean start(String id, String text, int rate, int pitch, int volume);
         void stop();
@@ -22,6 +26,11 @@ final class NvdaPlaybackCoordinator {
         final Listener listener;
         int next, offset, lastRange;
         String id;
+        Runnable cancelDelay;
+        void clearDelay() {
+            if(cancelDelay!=null)cancelDelay.run();
+            cancelDelay=null;
+        }
         Job(Object owner, List<String> chunks, int rate, int pitch, int volume, Listener listener) {
             this.owner=owner; this.chunks=new ArrayList<>(chunks);
             this.rate=rate; this.pitch=pitch; this.volume=volume; this.listener=listener;
@@ -32,6 +41,10 @@ final class NvdaPlaybackCoordinator {
     private final ArrayDeque<Job> pending=new ArrayDeque<>();
     private final java.util.Set<Object> paused =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private static final class TimedPause {
+        Runnable cancel;
+    }
+    private final java.util.IdentityHashMap<Object,TimedPause> timers=new java.util.IdentityHashMap<>();
     private Job current;
     private long serial;
     private boolean pumping, resetting;
@@ -43,7 +56,12 @@ final class NvdaPlaybackCoordinator {
 
     boolean enqueue(Object owner, List<String> chunks, int rate, int pitch, int volume,
                     boolean interrupt, Listener listener) {
-        if (resetting || chunks.isEmpty()) return false;
+        return enqueue(owner,chunks,rate,pitch,volume,interrupt,listener,0,null);
+    }
+
+    boolean enqueue(Object owner,List<String> chunks,int rate,int pitch,int volume,
+                    boolean interrupt,Listener listener,int delayMs,Scheduler scheduler) {
+        if (resetting || chunks.isEmpty() || (delayMs>0 && scheduler==null)) return false;
         // An interrupt replaces only this stream's speech. Other speakers keep their place.
         if (interrupt) cancelInternal(owner, false);
         if (pending.size()+(current==null?0:1)>=capacity) {
@@ -51,6 +69,14 @@ final class NvdaPlaybackCoordinator {
             return false;
         }
         Job job = new Job(owner,chunks,rate,pitch,volume,listener);
+        if(delayMs>0) {
+            job.cancelDelay=scheduler.schedule(()->{
+                if(job.cancelDelay==null)return;
+                job.cancelDelay=null;
+                pump();
+            },delayMs);
+            if(job.cancelDelay==null) { pump(); return false; }
+        }
         pending.addLast(job);
         listener.state(State.QUEUED);
         pump();
@@ -63,12 +89,33 @@ final class NvdaPlaybackCoordinator {
         return false;
     }
 
+    private void clearTimer(Object owner) {
+        TimedPause timer=timers.remove(owner);
+        if(timer!=null)timer.cancel.run();
+    }
+
     void cancel(Object owner) {
+        clearTimer(owner);
         paused.remove(owner);
         cancelInternal(owner,true);
     }
 
+    boolean pauseFor(Object owner,int ms,Scheduler scheduler) {
+        if(ms<=0 || resetting)return false;
+        TimedPause timer=new TimedPause();
+        timer.cancel=scheduler.schedule(()->{
+            if(timers.get(owner)!=timer)return;
+            timers.remove(owner);
+            resume(owner);
+        },ms);
+        if(timer.cancel==null)return false;
+        pause(owner);
+        timers.put(owner,timer);
+        return true;
+    }
+
     void pause(Object owner) {
+        clearTimer(owner);
         if (!paused.add(owner) || current == null || current.owner != owner) return;
         Job job = current;
         current = null;
@@ -81,14 +128,23 @@ final class NvdaPlaybackCoordinator {
     }
 
     void resume(Object owner) {
+        clearTimer(owner);
         if (paused.remove(owner)) pump();
     }
 
     private Job nextPlayable() {
-        if (paused.isEmpty()) return pending.pollFirst();
+        if(pending.isEmpty())return null;
+        if(paused.isEmpty() && pending.peekFirst().cancelDelay==null)return pending.pollFirst();
+        java.util.Set<Object> waiting=null;
         for (Iterator<Job> it=pending.iterator(); it.hasNext();) {
             Job job=it.next();
-            if (!paused.contains(job.owner)) { it.remove(); return job; }
+            if(job.cancelDelay!=null) {
+                if(waiting==null)waiting=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+                waiting.add(job.owner);
+            } else if(!paused.contains(job.owner) && (waiting==null || !waiting.contains(job.owner))) {
+                it.remove();
+                return job;
+            }
         }
         return null;
     }
@@ -103,12 +159,17 @@ final class NvdaPlaybackCoordinator {
             Job old=current; current=null; cancelled.add(old);
             output.stop();
         }
-        for (Job job:cancelled) job.listener.state(State.CANCELLED);
+        for (Job job:cancelled) {
+            job.clearDelay();
+            job.listener.state(State.CANCELLED);
+        }
         if (advance) pump();
     }
 
     void reset() {
         resetting=true;
+        for(TimedPause timer:timers.values())timer.cancel.run();
+        timers.clear();
         paused.clear();
         List<Job> cancelled=new ArrayList<>(pending);
         pending.clear();
@@ -116,7 +177,10 @@ final class NvdaPlaybackCoordinator {
             cancelled.add(current); current=null;
             output.stop();
         }
-        for (Job job:cancelled) job.listener.state(State.CANCELLED);
+        for (Job job:cancelled) {
+            job.clearDelay();
+            job.listener.state(State.CANCELLED);
+        }
         resetting=false;
     }
 

@@ -1,6 +1,7 @@
 #define COBJMACROS
 #define WS_SOURCE "sapi"
 #include "winlator_speech_common.h"
+#include "winlator_speech_xml.h"
 #include <objbase.h>
 #include <oleauto.h>
 #include <initguid.h>
@@ -51,6 +52,7 @@ static const SapiParamSpec k_param_audio_stream[] = { { L"AudioOutputStream", VT
 static const SapiParamSpec k_param_rate[] = { { L"Rate", VT_I4, FALSE } };
 static const SapiParamSpec k_param_volume[] = { { L"Volume", VT_I4, FALSE } };
 static const SapiParamSpec k_param_priority[] = { { L"Priority", VT_I4, FALSE } };
+static const SapiParamSpec k_param_events[] = { { L"EventInterestFlags", VT_I4, FALSE } };
 static const SapiParamSpec k_param_alert[] = { { L"AlertBoundary", VT_I4, FALSE } };
 static const SapiParamSpec k_param_timeout[] = { { L"SynchronousSpeakTimeout", VT_I4, FALSE } };
 static const SapiParamSpec k_param_allow_fmt[] = { { L"Allow", VT_BOOL, FALSE } };
@@ -88,6 +90,8 @@ static const SapiFuncSpec k_speech_voice_funcs[] = {
     { L"Rate", DISPID_SVRate, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_rate },
     { L"Volume", DISPID_SVVolume, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
     { L"Volume", DISPID_SVVolume, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_volume },
+    { L"EventInterests", DISPID_SVEventInterests, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
+    { L"EventInterests", DISPID_SVEventInterests, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_events },
     { L"Priority", DISPID_SVPriority, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
     { L"Priority", DISPID_SVPriority, INVOKE_PROPERTYPUT, VT_VOID, 1, 0, k_param_priority },
     { L"AlertBoundary", DISPID_SVAlertBoundary, INVOKE_PROPERTYGET, VT_I4, 0, 0, NULL },
@@ -586,50 +590,6 @@ static HRESULT get_sapi_typeinfo_count(REFIID riid, UINT *pctinfo) {
 }
 
 
-static wchar_t *strip_xml_tags(const wchar_t *src) {
-    if (!src) return NULL;
-    size_t len = wcslen(src);
-    wchar_t *dst = (wchar_t *)malloc((len + 1) * sizeof(wchar_t));
-    if (!dst) return NULL;
-
-    size_t j = 0;
-    BOOL in_tag = FALSE;
-    for (size_t i = 0; i < len; i++) {
-        if (src[i] == L'<') {
-            in_tag = TRUE;
-        } else if (src[i] == L'>') {
-            in_tag = FALSE;
-        } else if (!in_tag) {
-            if (src[i] == L'&') {
-                if (wcsncmp(&src[i], L"&lt;", 4) == 0) {
-                    dst[j++] = L'<';
-                    i += 3;
-                    continue;
-                } else if (wcsncmp(&src[i], L"&gt;", 4) == 0) {
-                    dst[j++] = L'>';
-                    i += 3;
-                    continue;
-                } else if (wcsncmp(&src[i], L"&amp;", 5) == 0) {
-                    dst[j++] = L'&';
-                    i += 4;
-                    continue;
-                } else if (wcsncmp(&src[i], L"&quot;", 6) == 0) {
-                    dst[j++] = L'"';
-                    i += 5;
-                    continue;
-                } else if (wcsncmp(&src[i], L"&apos;", 6) == 0) {
-                    dst[j++] = L'\'';
-                    i += 5;
-                    continue;
-                }
-            }
-            dst[j++] = src[i];
-        }
-    }
-    dst[j] = L'\0';
-    return dst;
-}
-
 static wchar_t *dup_wide(const wchar_t *s) {
     if (!s) return NULL;
     size_t len = wcslen(s);
@@ -643,10 +603,16 @@ static wchar_t *dup_wide(const wchar_t *s) {
 typedef struct SpeakItem {
     wchar_t *text;
     BOOL interrupt;
+    int rate,volume;
+    HANDLE finished;
+    volatile LONG refs;
+    HRESULT result;
     ULONG stream_number;
     struct SpeakItem *next;
 } SpeakItem;
 
+#define VOICE_EVENT_CAPACITY 256u
+#define VOICE_EVENT_MASK ((1ULL<<SPEI_START_INPUT_STREAM)|(1ULL<<SPEI_END_INPUT_STREAM))
 typedef struct SpVoiceObj {
     ISpVoice sp_voice;
     ISpeechVoice speech_voice;
@@ -654,12 +620,16 @@ typedef struct SpVoiceObj {
 
     CRITICAL_SECTION lock;
     HANDLE complete_event;
+    HANDLE notify_event;
+    ULONGLONG interest,queued_interest;
+    SPEVENT events[VOICE_EVENT_CAPACITY];
+    ULONG event_head,event_count;
     HANDLE work_event;
     HANDLE purge_event;
     HANDLE worker_thread;
 
     BOOL shutdown;
-    BOOL paused;
+    BOOL paused,rate_set,volume_set;
     LONG rate;
     USHORT volume;
     SPVPRIORITY priority;
@@ -697,16 +667,68 @@ static inline SpVoiceStatusObj *status_from_iface(ISpeechVoiceStatus *iface) {
     return (SpVoiceStatusObj *)((char *)iface - offsetof(SpVoiceStatusObj, status_iface));
 }
 
+// A synchronous caller owns a second reference until its wait ends. A timeout
+// must never close an event that the worker or purge path may still signal.
+static void release_item(SpeakItem *item) {
+    if(InterlockedDecrement(&item->refs)!=0)return;
+    if(item->finished)CloseHandle(item->finished);
+    free(item->text);
+    free(item);
+}
+static void finish_item(SpeakItem *item,HRESULT result) {
+    item->result=result;
+    if(item->finished)SetEvent(item->finished);
+    release_item(item);
+}
+
 static void free_queue_locked(SpVoiceObj *obj) {
     SpeakItem *cur = obj->queue_head;
     while (cur) {
         SpeakItem *next = cur->next;
-        free(cur->text);
-        free(cur);
+        finish_item(cur,S_OK);
         cur = next;
     }
     obj->queue_head = NULL;
     obj->queue_tail = NULL;
+}
+
+// Stream boundary events contain no borrowed strings or COM references.
+// Keep the newest events when a client stops draining its queue.
+static void stream_event_locked(SpVoiceObj *obj,ULONG stream,WORD id) {
+    ULONGLONG mask=1ULL<<id;
+    if(!(obj->interest & mask))return;
+    if(obj->queued_interest & mask) {
+        if(obj->event_count==VOICE_EVENT_CAPACITY) {
+            obj->event_head=(obj->event_head+1)%VOICE_EVENT_CAPACITY;
+            obj->event_count--;
+        }
+        SPEVENT *event=&obj->events[(obj->event_head+obj->event_count)%VOICE_EVENT_CAPACITY];
+        memset(event,0,sizeof(*event));
+        event->ulStreamNum=stream;
+        event->eEventId=id;
+        obj->event_count++;
+    }
+    SetEvent(obj->notify_event);
+}
+
+static WsState wait_for_chunk(SpVoiceObj *obj,SpeakItem *item,WsTicket ticket,BOOL *started) {
+    ULONGLONG begin=GetTickCount64();
+    for(;;) {
+        if(WaitForSingleObject(obj->purge_event,0)==WAIT_OBJECT_0)return WS_CANCELLED;
+        WsState state=ws_ticket_status(ticket);
+        // Very short utterances can finish between two status queries.
+        if(!*started && (state==WS_SPEAKING || state==WS_DONE)) {
+            EnterCriticalSection(&obj->lock);
+            if(!obj->shutdown && WaitForSingleObject(obj->purge_event,0)!=WAIT_OBJECT_0) {
+                stream_event_locked(obj,item->stream_number,SPEI_START_INPUT_STREAM);
+                *started=TRUE;
+            }
+            LeaveCriticalSection(&obj->lock);
+        }
+        if(state!=WS_QUEUED && state!=WS_SPEAKING)return state;
+        if(GetTickCount64()-begin>=120000)return WS_ERROR;
+        if(WaitForSingleObject(obj->purge_event,30)==WAIT_OBJECT_0)return WS_CANCELLED;
+    }
 }
 
 static DWORD WINAPI voice_worker_proc(LPVOID param) {
@@ -718,8 +740,6 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
 
         for (;;) {
             SpeakItem *item = NULL;
-            LONG rate_snapshot = 0;
-            USHORT volume_snapshot = 100;
 
             EnterCriticalSection(&obj->lock);
             if (obj->shutdown) {
@@ -729,7 +749,7 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
                 LeaveCriticalSection(&obj->lock);
                 return 0;
             }
-            if (obj->paused) {
+            if (obj->paused && obj->queue_head) {
                 ResetEvent(obj->purge_event);
                 LeaveCriticalSection(&obj->lock);
                 break;
@@ -748,11 +768,10 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
             }
             obj->current_stream = item->stream_number;
             obj->running_state = SPRS_IS_SPEAKING;
-            rate_snapshot = obj->rate;
-            volume_snapshot = obj->volume;
             ResetEvent(obj->purge_event);
             LeaveCriticalSection(&obj->lock);
 
+            BOOL started=FALSE;
             WsState state=WS_DONE;
             size_t total=wcslen(item->text);
             for(size_t at=0;at<total;) {
@@ -764,9 +783,9 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
                     LeaveCriticalSection(&obj->lock);state=WS_CANCELLED;break;
                 }
                 BOOL sent=ws_submit_wide(item->text+at,count,at==0 && item->interrupt,"sapi",
-                                         obj->owner,50+(int)rate_snapshot*5,(int)volume_snapshot,&ticket);
+                                         obj->owner,item->rate,item->volume,&ticket);
                 LeaveCriticalSection(&obj->lock);
-                state=sent?ws_wait_ticket(ticket,obj->purge_event,120000):WS_ERROR;
+                state=sent?wait_for_chunk(obj,item,ticket,&started):WS_ERROR;
                 if(state!=WS_DONE)break;
                 at+=(size_t)count;
             }
@@ -774,10 +793,13 @@ static DWORD WINAPI voice_worker_proc(LPVOID param) {
             if(state!=WS_DONE && state!=WS_CANCELLED && !obj->shutdown &&
                WaitForSingleObject(obj->purge_event,0)!=WAIT_OBJECT_0) (void)ws_cancel_owner(obj->owner);
             obj->last_hresult=(state==WS_DONE || state==WS_CANCELLED)?S_OK:E_FAIL;
+            if(!obj->queue_head) {
+                obj->running_state=SPRS_DONE;
+                SetEvent(obj->complete_event);
+            }
+            if(started && !obj->shutdown)stream_event_locked(obj,item->stream_number,SPEI_END_INPUT_STREAM);
+            finish_item(item,obj->last_hresult);
             LeaveCriticalSection(&obj->lock);
-
-            free(item->text);
-            free(item);
         }
     }
     return 0;
@@ -799,6 +821,7 @@ static void voice_destroy(SpVoiceObj *obj) {
     }
     ws_release_owner(obj->owner);
     free_queue_locked(obj);
+    CloseHandle(obj->notify_event);
     if (obj->complete_event) CloseHandle(obj->complete_event);
     if (obj->work_event) CloseHandle(obj->work_event);
     if (obj->purge_event) CloseHandle(obj->purge_event);
@@ -1528,7 +1551,8 @@ static ISpeechVoiceStatus *create_status_snapshot(SpVoiceObj *obj) {
 static HRESULT voice_query_interface_impl(SpVoiceObj *obj, REFIID riid, void **ppv) {
     if (!ppv) return E_POINTER;
     *ppv = NULL;
-    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ISpVoice)) {
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ISpVoice) ||
+        IsEqualIID(riid, &IID_ISpEventSource) || IsEqualIID(riid, &IID_ISpNotifySource)) {
         *ppv = &obj->sp_voice;
         InterlockedIncrement(&obj->ref_count);
         return S_OK;
@@ -1579,33 +1603,55 @@ static HRESULT STDMETHODCALLTYPE sp_SetNotifyCallbackInterface(ISpVoice *This, I
 }
 
 static HRESULT STDMETHODCALLTYPE sp_SetNotifyWin32Event(ISpVoice *This) {
-    (void)This;
-    return E_NOTIMPL;
+    return voice_from_sp(This)->notify_event?S_OK:E_FAIL;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_WaitForNotifyEvent(ISpVoice *This, DWORD dwMilliseconds) {
-    (void)This; (void)dwMilliseconds;
-    return E_NOTIMPL;
+    DWORD result=WaitForSingleObject(voice_from_sp(This)->notify_event,dwMilliseconds);
+    return result==WAIT_OBJECT_0?S_OK:(result==WAIT_TIMEOUT?S_FALSE:E_FAIL);
 }
 
 static HANDLE STDMETHODCALLTYPE sp_GetNotifyEventHandle(ISpVoice *This) {
-    return voice_from_sp(This)->complete_event;
+    return voice_from_sp(This)->notify_event;
 }
 
-static HRESULT STDMETHODCALLTYPE sp_SetInterest(ISpVoice *This, ULONGLONG ullEventInterest, ULONGLONG ullQueuedInterest) {
-    (void)This; (void)ullEventInterest; (void)ullQueuedInterest;
-    return E_NOTIMPL;
+static HRESULT STDMETHODCALLTYPE sp_SetInterest(ISpVoice *This, ULONGLONG interest, ULONGLONG queued) {
+    if(queued & ~interest)return E_INVALIDARG;
+    SpVoiceObj *obj=voice_from_sp(This);
+    EnterCriticalSection(&obj->lock);
+    obj->interest=interest & VOICE_EVENT_MASK;
+    obj->queued_interest=queued & VOICE_EVENT_MASK;
+    LeaveCriticalSection(&obj->lock);
+    return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE sp_GetEvents(ISpVoice *This, ULONG ulCount, SPEVENT *pEventArray, ULONG *pulFetched) {
-    (void)This; (void)ulCount; (void)pEventArray;
-    if (pulFetched) *pulFetched = 0;
-    return E_NOTIMPL;
+static HRESULT STDMETHODCALLTYPE sp_GetEvents(ISpVoice *This, ULONG count, SPEVENT *events, ULONG *fetched) {
+    if(fetched)*fetched=0;
+    if(count && !events)return E_POINTER;
+    SpVoiceObj *obj=voice_from_sp(This);
+    EnterCriticalSection(&obj->lock);
+    ULONG n=0;
+    while(n<count && obj->event_count) {
+        events[n++]=obj->events[obj->event_head];
+        obj->event_head=(obj->event_head+1)%VOICE_EVENT_CAPACITY;
+        obj->event_count--;
+    }
+    if(obj->event_count)SetEvent(obj->notify_event);
+    else if(n)ResetEvent(obj->notify_event);
+    LeaveCriticalSection(&obj->lock);
+    if(fetched)*fetched=n;
+    return n==count?S_OK:S_FALSE;
 }
 
-static HRESULT STDMETHODCALLTYPE sp_GetInfo(ISpVoice *This, SPEVENTSOURCEINFO *pInfo) {
-    (void)This; (void)pInfo;
-    return E_NOTIMPL;
+static HRESULT STDMETHODCALLTYPE sp_GetInfo(ISpVoice *This, SPEVENTSOURCEINFO *info) {
+    if(!info)return E_POINTER;
+    SpVoiceObj *obj=voice_from_sp(This);
+    EnterCriticalSection(&obj->lock);
+    info->ullEventInterest=obj->interest;
+    info->ullQueuedInterest=obj->queued_interest;
+    info->ulCount=obj->event_count;
+    LeaveCriticalSection(&obj->lock);
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_SetOutput(ISpVoice *This, IUnknown *pUnkOutput, WINBOOL fAllowFormatChanges) {
@@ -1704,7 +1750,14 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
         return cancelled?S_OK:E_FAIL;
     }
 
-    wchar_t *plain = is_xml ? strip_xml_tags(pwcs) : dup_wide(pwcs);
+    if (!(dwFlags & SPF_IS_NOT_XML)) {
+        const wchar_t *start=pwcs;
+        while (iswspace(*start)) start++;
+        if (*start==L'<' && (iswalpha(start[1]) || start[1]==L'?') &&
+            (wcsstr(start,L"</") || wcsstr(start,L"/>") || start[1]==L'?'))
+            is_xml=TRUE;
+    } else is_xml=FALSE;
+    wchar_t *plain = is_xml ? ws_xml_text(pwcs) : dup_wide(pwcs);
     if (!plain) return E_OUTOFMEMORY;
 
     if (!plain[0]) {
@@ -1734,6 +1787,11 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
     }
     item->text = plain;
     item->interrupt = purge;
+    item->refs=1;
+    if(!async) {
+        item->finished=CreateEventW(NULL,TRUE,FALSE,NULL);
+        if(!item->finished) { release_item(item); return E_OUTOFMEMORY; }
+    }
 
     ULONG stream_num = 0;
     ULONG sync_timeout = 10000;
@@ -1743,18 +1801,23 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
         free_queue_locked(obj);
         SetEvent(obj->purge_event);
         if(!ws_cancel_owner(obj->owner)) {
+            obj->running_state=SPRS_DONE;
+            SetEvent(obj->complete_event);
             LeaveCriticalSection(&obj->lock);
-            free(item->text);free(item);return E_FAIL;
+            release_item(item);return E_FAIL;
         }
     }
 
     unsigned pending=0;
     for(SpeakItem *cur=obj->queue_head;cur;cur=cur->next)pending++;
     if(pending>=128) {
-        LeaveCriticalSection(&obj->lock);free(item->text);free(item);return E_OUTOFMEMORY;
+        LeaveCriticalSection(&obj->lock);release_item(item);return E_OUTOFMEMORY;
     }
     stream_num = ++obj->last_stream_queued;
     item->stream_number = stream_num;
+    item->rate=obj->rate_set?50+5*(int)obj->rate:-1;
+    item->volume=obj->volume_set?(int)obj->volume:-1;
+    if(!async)InterlockedIncrement(&item->refs);
     if (obj->queue_tail) {
         obj->queue_tail->next = item;
         obj->queue_tail = item;
@@ -1773,11 +1836,9 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
     }
 
     if (!async) {
-        HRESULT wait_hr=sp_WaitUntilDone(This,sync_timeout);
-        if(wait_hr!=S_OK)return wait_hr;
-        EnterCriticalSection(&obj->lock);
-        HRESULT outcome=obj->last_hresult;
-        LeaveCriticalSection(&obj->lock);
+        DWORD waited=WaitForSingleObject(item->finished,sync_timeout);
+        HRESULT outcome=waited==WAIT_OBJECT_0?item->result:(waited==WAIT_TIMEOUT?S_FALSE:E_FAIL);
+        release_item(item);
         return outcome;
     }
     return S_OK;
@@ -1916,6 +1977,7 @@ static HRESULT STDMETHODCALLTYPE sp_SetRate(ISpVoice *This, LONG RateAdjust) {
     }
     SpVoiceObj *obj = voice_from_sp(This);
     EnterCriticalSection(&obj->lock);
+    obj->rate_set=TRUE;
     obj->rate = RateAdjust;
     LeaveCriticalSection(&obj->lock);
     return S_OK;
@@ -1936,6 +1998,7 @@ static HRESULT STDMETHODCALLTYPE sp_SetVolume(ISpVoice *This, USHORT usVolume) {
     }
     SpVoiceObj *obj = voice_from_sp(This);
     EnterCriticalSection(&obj->lock);
+    obj->volume_set=TRUE;
     obj->volume = usVolume;
     LeaveCriticalSection(&obj->lock);
     return S_OK;
@@ -2078,6 +2141,8 @@ static HRESULT STDMETHODCALLTYPE speech_GetIDsOfNames(ISpeechVoice *This, REFIID
             rgDispId[i] = DISPID_SVRate;
         } else if (_wcsicmp(name, L"Volume") == 0) {
             rgDispId[i] = DISPID_SVVolume;
+        } else if (_wcsicmp(name, L"EventInterests") == 0) {
+            rgDispId[i] = DISPID_SVEventInterests;
         } else if (_wcsicmp(name, L"Priority") == 0) {
             rgDispId[i] = DISPID_SVPriority;
         } else if (_wcsicmp(name, L"AlertBoundary") == 0) {
@@ -2171,6 +2236,24 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
             if (cArgs != 0) return DISP_E_BADPARAMCOUNT;
             return sp_Resume(sp);
+        }
+        case DISPID_SVEventInterests: {
+            if(wFlags & DISPATCH_PROPERTYGET) {
+                SPEVENTSOURCEINFO info={0};
+                HRESULT hr=sp_GetInfo(sp,&info);
+                if(SUCCEEDED(hr) && pVarResult) {
+                    pVarResult->vt=VT_I4;
+                    pVarResult->lVal=(LONG)info.ullEventInterest;
+                }
+                return hr;
+            }
+            if(wFlags & DISPATCH_PROPERTYPUT) {
+                if(cArgs!=1)return DISP_E_BADPARAMCOUNT;
+                LONG mask=0;
+                HRESULT hr=variant_to_long(&pDispParams->rgvarg[0],&mask);
+                return FAILED(hr)?hr:sp_SetInterest(sp,(ULONG)mask,(ULONG)mask);
+            }
+            return DISP_E_MEMBERNOTFOUND;
         }
         case DISPID_SVRate: {
             if (wFlags & DISPATCH_PROPERTYGET) {
@@ -2432,15 +2515,15 @@ static HRESULT STDMETHODCALLTYPE speech_get_AllowAudioOutputFormatChangesOnNextS
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_EventInterests(ISpeechVoice *This, SpeechVoiceEvents *EventInterestFlags) {
-    (void)This;
     if (!EventInterestFlags) return E_POINTER;
-    *EventInterestFlags = 0;
-    return E_NOTIMPL;
+    SPEVENTSOURCEINFO info={0};
+    HRESULT hr=sp_GetInfo(&voice_from_speech(This)->sp_voice,&info);
+    *EventInterestFlags=(SpeechVoiceEvents)info.ullEventInterest;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_put_EventInterests(ISpeechVoice *This, SpeechVoiceEvents EventInterestFlags) {
-    (void)This; (void)EventInterestFlags;
-    return E_NOTIMPL;
+    return sp_SetInterest(&voice_from_speech(This)->sp_voice,EventInterestFlags,EventInterestFlags);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_put_Priority(ISpeechVoice *This, SpeechVoicePriority Priority) {
@@ -2608,7 +2691,9 @@ static SpVoiceObj *create_sp_voice_obj(void) {
     obj->complete_event = CreateEventW(NULL, TRUE, TRUE, NULL);
     obj->work_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     obj->purge_event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!obj->complete_event || !obj->work_event || !obj->purge_event) {
+    obj->notify_event=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!obj->complete_event || !obj->work_event || !obj->purge_event || !obj->notify_event) {
+        if (obj->notify_event) CloseHandle(obj->notify_event);
         if (obj->complete_event) CloseHandle(obj->complete_event);
         if (obj->work_event) CloseHandle(obj->work_event);
         if (obj->purge_event) CloseHandle(obj->purge_event);
@@ -2619,6 +2704,7 @@ static SpVoiceObj *create_sp_voice_obj(void) {
 
     obj->worker_thread = CreateThread(NULL, 0, voice_worker_proc, obj, 0, NULL);
     if (!obj->worker_thread) {
+        CloseHandle(obj->notify_event);
         CloseHandle(obj->complete_event);
         CloseHandle(obj->work_event);
         CloseHandle(obj->purge_event);

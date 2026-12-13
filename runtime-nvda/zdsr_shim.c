@@ -18,18 +18,14 @@ int WINAPI InitTTS(int type, const wchar_t *channelName, BOOL bKeyDownInterrupt)
 int WINAPI Speak(const wchar_t *text, BOOL bInterrupt) {
     if (!InterlockedCompareExchange(&g_zdsr_initialized, 0, 0)) return 1;
     if (!text) return 1;
-    if (!text[0]) {
-        if (bInterrupt) ws_cancel();
-        return 0;
-    }
     return ws_speak_w(text, bInterrupt) ? 0 : 1;
 }
 
 int WINAPI GetSpeakState(void) {
 
     if (!InterlockedCompareExchange(&g_zdsr_initialized, 0, 0)) return 1;
-    if (!ws_is_available()) return 1;
-    return ws_is_speaking() ? 2 : 3;
+    WsState state=ws_owner_status(0);
+    return state==WS_BUSY?2:(state==WS_IDLE?3:1);
 }
 
 void WINAPI StopSpeak(void) {

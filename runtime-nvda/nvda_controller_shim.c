@@ -1,7 +1,7 @@
 #define WS_SOURCE "nvda_controller"
 #include "winlator_speech_common.h"
 #include <ctype.h>
-#include <wctype.h>
+#include "winlator_speech_xml.h"
 
 #define RPC_UNAVAILABLE 1722UL
 
@@ -23,7 +23,8 @@ static onSsmlMarkReachedFuncType g_mark_callback = NULL;
 
 static BOOL shim_endpoint_ready(void) {return ws_is_available();}
 
-static BOOL shim_send_wide_text(const wchar_t *text,size_t wlen,BOOL interrupt,LONG gen,BOOL wait) {
+static BOOL shim_send_wide_text(const wchar_t *text,size_t wlen,BOOL interrupt,LONG gen,BOOL wait,int symbols) {
+    WsSpeechOptions options={-1,symbols,FALSE,FALSE,0};
     if(!text || !wlen)return TRUE;
     for(size_t at=0;at<wlen;) {
         if(InterlockedCompareExchange(&g_speech_gen,0,0)!=gen)return FALSE;
@@ -32,7 +33,7 @@ static BOOL shim_send_wide_text(const wchar_t *text,size_t wlen,BOOL interrupt,L
         WsTicket ticket={0};
         if(g_ws_lock_ready)EnterCriticalSection(&g_ws_lock);
         BOOL valid=InterlockedCompareExchange(&g_speech_gen,0,0)==gen;
-        BOOL sent=valid && ws_submit_wide(text+at,count,at==0 && interrupt,"nvda",0,-1,-1,&ticket);
+        BOOL sent=valid && ws_submit_wide_ex(text+at,count,at==0 && interrupt,"nvda",0,-1,-1,&ticket,&options);
         if(g_ws_lock_ready)LeaveCriticalSection(&g_ws_lock);
         if(!sent)return FALSE;
         if(wait && ws_wait_ticket(ticket,NULL,120000)!=WS_DONE)return FALSE;
@@ -124,86 +125,6 @@ static BOOL shim_read_pid_from_file(unsigned long *out_pid) {
     return TRUE;
 }
 
-static size_t shim_decode_xml_entity(const wchar_t *src, size_t len, size_t pos,
-                                     wchar_t *out, size_t *out_count) {
-    *out_count = 0;
-    if (pos >= len || src[pos] != L'&') return 0;
-
-    size_t semi = pos + 1;
-    while (semi < len && semi - pos <= 16 && src[semi] != L';') {
-        if (src[semi] == L'<' || src[semi] == L'&' || iswspace(src[semi])) {
-            return 0;
-        }
-        semi++;
-    }
-    if (semi >= len || src[semi] != L';') return 0;
-
-    size_t ent_len = semi - (pos + 1);
-    const wchar_t *ent = src + pos + 1;
-
-    if (ent_len == 3 && wcsncmp(ent, L"amp", 3) == 0) {
-        out[0] = L'&';
-        *out_count = 1;
-        return semi - pos + 1;
-    }
-    if (ent_len == 2 && wcsncmp(ent, L"lt", 2) == 0) {
-        out[0] = L'<';
-        *out_count = 1;
-        return semi - pos + 1;
-    }
-    if (ent_len == 2 && wcsncmp(ent, L"gt", 2) == 0) {
-        out[0] = L'>';
-        *out_count = 1;
-        return semi - pos + 1;
-    }
-    if (ent_len == 4 && wcsncmp(ent, L"quot", 4) == 0) {
-        out[0] = L'"';
-        *out_count = 1;
-        return semi - pos + 1;
-    }
-    if (ent_len == 4 && wcsncmp(ent, L"apos", 4) == 0) {
-        out[0] = L'\'';
-        *out_count = 1;
-        return semi - pos + 1;
-    }
-    if (ent_len >= 2 && ent[0] == L'#') {
-        unsigned long cp = 0;
-        size_t k = 1;
-        if (ent[1] == L'x' || ent[1] == L'X') {
-            k = 2;
-            if (k >= ent_len) return 0;
-            for (; k < ent_len; k++) {
-                wchar_t c = ent[k];
-                if (c >= L'0' && c <= L'9') cp = cp * 16UL + (unsigned long)(c - L'0');
-                else if (c >= L'a' && c <= L'f') cp = cp * 16UL + (unsigned long)(c - L'a' + 10);
-                else if (c >= L'A' && c <= L'F') cp = cp * 16UL + (unsigned long)(c - L'A' + 10);
-                else return 0;
-                if (cp > 0x10FFFFUL) return 0;
-            }
-        } else {
-            for (; k < ent_len; k++) {
-                wchar_t c = ent[k];
-                if (c >= L'0' && c <= L'9') cp = cp * 10UL + (unsigned long)(c - L'0');
-                else return 0;
-                if (cp > 0x10FFFFUL) return 0;
-            }
-        }
-        if (cp == 0 || (cp >= 0xD800UL && cp <= 0xDFFFUL)) return 0;
-        if (cp <= 0xFFFFUL) {
-            out[0] = (wchar_t)cp;
-            *out_count = 1;
-        } else {
-            cp -= 0x10000UL;
-            out[0] = (wchar_t)(0xD800UL + (cp >> 10));
-            out[1] = (wchar_t)(0xDC00UL + (cp & 0x3FFUL));
-            *out_count = 2;
-        }
-        return semi - pos + 1;
-    }
-
-    return 0;
-}
-
 static size_t shim_decode_xml_range(const wchar_t *src, size_t len, wchar_t *dst, size_t dst_cap) {
     size_t j = 0;
     for (size_t i = 0; i < len && j + 2 < dst_cap; ) {
@@ -287,9 +208,8 @@ unsigned long __stdcall nvdaController_testIfRunning(void) {
 
 unsigned long __stdcall nvdaController_speakText(const wchar_t *text) {
     if (!text || !text[0]) return 0UL;
-    if (!shim_endpoint_ready()) return RPC_UNAVAILABLE;
     LONG gen = InterlockedCompareExchange(&g_speech_gen, 0, 0);
-    return shim_send_wide_text(text, wcslen(text), FALSE, gen, FALSE) ? 0UL : RPC_UNAVAILABLE;
+    return shim_send_wide_text(text, wcslen(text), FALSE, gen, FALSE,-1) ? 0UL : RPC_UNAVAILABLE;
 }
 
 unsigned long __stdcall nvdaController_cancelSpeech(void) {
@@ -385,7 +305,7 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
                     if (seg_len > 0) {
                         seg[seg_len] = L'\0';
                         BOOL intr = (first_segment && interrupt_first) ? TRUE : FALSE;
-                        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait)) {
+                        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait,symbolLevel)) {
                             rc = RPC_UNAVAILABLE;
                             break;
                         }
@@ -422,13 +342,13 @@ unsigned long __stdcall nvdaController_speakSsml(const wchar_t *ssml, int symbol
     if (rc == 0UL && seg_len > 0 && InterlockedCompareExchange(&g_speech_gen, 0, 0) == gen) {
         seg[seg_len] = L'\0';
         BOOL intr = (first_segment && interrupt_first) ? TRUE : FALSE;
-        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait)) {
+        if (!shim_send_wide_text(seg, seg_len, intr, gen, wait,symbolLevel)) {
             rc = RPC_UNAVAILABLE;
         }
     }
 
     free(seg);
-    if(rc==0UL && InterlockedCompareExchange(&g_speech_gen,0,0)!=gen)return ERROR_CANCELLED;
+    if(InterlockedCompareExchange(&g_speech_gen,0,0)!=gen)return ERROR_CANCELLED;
     return rc;
 }
 

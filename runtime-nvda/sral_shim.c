@@ -1,6 +1,7 @@
 #define WS_SOURCE "sral"
 #include "winlator_speech_common.h"
 #include <stdbool.h>
+#include "winlator_speech_xml.h"
 
 enum {
     SRAL_ENGINE_NONE = 0,
@@ -54,80 +55,50 @@ typedef struct {
 
 static volatile LONG g_sral_initialized = 0;
 static volatile LONG g_sral_exclude = 0;
-static volatile LONG g_sral_rate = 50;
-static volatile LONG g_sral_volume = 100;
 static volatile LONG g_sral_delay_ms = 0;
-static volatile LONG g_sral_spelling = 0;
-static volatile LONG g_sral_char_desc = 0;
-static volatile LONG g_sral_symbol_level = 100;
+typedef struct {
+    int engine;
+    volatile LONG rate,volume,spelling,descriptions,symbols;
+} SralStream;
+
+static SralStream streams[]={
+    {SRAL_ENGINE_NVDA,-1,-1,0,0,-1},
+    {SRAL_ENGINE_SAPI,-1,-1,0,0,-1},
+    {SRAL_ENGINE_UIA,-1,-1,0,0,-1}
+};
+#define SRAL_AVAILABLE (SRAL_ENGINE_NVDA|SRAL_ENGINE_SAPI|SRAL_ENGINE_UIA)
+
+// Exclusion applies only to auto-selection. Named Ex calls remain usable.
+static SralStream *sral_stream(int engine) {
+    if(!g_sral_initialized)return NULL;
+    int exclude=g_sral_exclude;
+    for(size_t i=0;i<sizeof(streams)/sizeof(streams[0]);i++) {
+        if(engine ? streams[i].engine==engine : !(streams[i].engine & exclude))return &streams[i];
+    }
+    return NULL;
+}
 
 static int sral_pick_engine(void) {
-    if (!InterlockedCompareExchange(&g_sral_initialized, 0, 0)) return SRAL_ENGINE_NONE;
-    if (!ws_is_available()) return SRAL_ENGINE_NONE;
-    int excl = (int)InterlockedCompareExchange(&g_sral_exclude, 0, 0);
-    if (!(excl & SRAL_ENGINE_NVDA)) return SRAL_ENGINE_NVDA;
-    if (!(excl & SRAL_ENGINE_SAPI)) return SRAL_ENGINE_SAPI;
-    if (!(excl & SRAL_ENGINE_UIA)) return SRAL_ENGINE_UIA;
-    return SRAL_ENGINE_NONE;
+    SralStream *stream=sral_stream(0);
+    return stream && ws_is_available()?stream->engine:SRAL_ENGINE_NONE;
 }
 
-static char *sral_strip_xml(const char *src) {
-    if (!src) return NULL;
-    size_t len = strlen(src);
-    char *dst = (char *)malloc(len + 1);
-    if (!dst) return NULL;
-    size_t j = 0;
-    BOOL in_tag = FALSE;
-    for (size_t i = 0; i < len; i++) {
-        if (src[i] == '<') {
-            in_tag = TRUE;
-        } else if (src[i] == '>') {
-            in_tag = FALSE;
-        } else if (!in_tag) {
-            if (src[i] == '&') {
-                if (strncmp(&src[i], "&lt;", 4) == 0) { dst[j++] = '<'; i += 3; continue; }
-                if (strncmp(&src[i], "&gt;", 4) == 0) { dst[j++] = '>'; i += 3; continue; }
-                if (strncmp(&src[i], "&amp;", 5) == 0) { dst[j++] = '&'; i += 4; continue; }
-                if (strncmp(&src[i], "&quot;", 6) == 0) { dst[j++] = '"'; i += 5; continue; }
-                if (strncmp(&src[i], "&apos;", 6) == 0) { dst[j++] = '\''; i += 5; continue; }
-            }
-            dst[j++] = src[i];
-        }
+static bool sral_speak_utf8(int engine,const char *text,bool interrupt,bool xml) {
+    SralStream *stream=sral_stream(engine);
+    if(!stream || !text)return false;
+    wchar_t *wide=ws_to_wide(text,CP_UTF8);
+    if(!wide)return false;
+    if(xml) {
+        wchar_t *plain=ws_xml_text(wide);
+        free(wide);
+        if(!plain)return false;
+        wide=plain;
     }
-    dst[j] = '\0';
-    return dst;
-}
-
-static bool sral_speak_utf8(const char *text, bool interrupt) {
-    if (!InterlockedCompareExchange(&g_sral_initialized, 0, 0)) return false;
-    if (!text) return false;
-    LONG delay = InterlockedExchange(&g_sral_delay_ms, 0);
-    if (delay > 0) {
-        Sleep((DWORD)(delay > 5000 ? 5000 : delay));
-    }
-    if (!text[0]) {
-        if (interrupt) ws_cancel();
-        return true;
-    }
-    int rate = (int)InterlockedCompareExchange(&g_sral_rate, 0, 0);
-    int volume = (int)InterlockedCompareExchange(&g_sral_volume, 0, 0);
-    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    BOOL ok = TRUE;
-    size_t total = strlen(text);
-    for (size_t offset=0; offset<total;) {
-        size_t n=total-offset;
-        if (n>WS_MAX_TEXT_UTF8) {
-            n=WS_MAX_TEXT_UTF8;
-            while (n && ((unsigned char)text[offset+n] & 0xc0)==0x80) --n;
-        }
-        if (!n || !ws_submit_utf8(text+offset,(int)n,interrupt && offset==0,WS_SOURCE,0,rate,volume,NULL)) {
-            ok=FALSE;
-            break;
-        }
-        offset+=n;
-    }
-    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
-    return ok ? true : false;
+    WsSpeechOptions options={-1,stream->symbols,stream->spelling,stream->descriptions,
+                             InterlockedExchange(&g_sral_delay_ms,0)};
+    BOOL ok=ws_speak_w_ex(wide,interrupt,stream->engine,stream->rate,stream->volume,&options);
+    free(wide);
+    return ok!=FALSE;
 }
 
 void * __cdecl SRAL_malloc(size_t size) {
@@ -140,18 +111,18 @@ void __cdecl SRAL_free(void *memory) {
 
 bool __cdecl SRAL_Initialize(int engines_exclude) {
     InterlockedExchange(&g_sral_exclude, engines_exclude);
-    int available = (SRAL_ENGINE_NVDA | SRAL_ENGINE_SAPI | SRAL_ENGINE_UIA) & ~engines_exclude;
-    if (available == 0) {
-        InterlockedExchange(&g_sral_initialized, 0);
-        return false;
-    }
     InterlockedExchange(&g_sral_initialized, 1);
     return true;
 }
 
 void __cdecl SRAL_Uninitialize(void) {
     if (InterlockedCompareExchange(&g_sral_initialized, 0, 1) == 1) {
-        ws_release_owner(0);
+        InterlockedExchange(&g_sral_delay_ms,0);
+        for(size_t i=0;i<sizeof(streams)/sizeof(streams[0]);i++) {
+            ws_release_owner(streams[i].engine);
+            streams[i].rate=streams[i].volume=streams[i].symbols=-1;
+            streams[i].spelling=streams[i].descriptions=0;
+        }
     }
 }
 
@@ -160,16 +131,16 @@ bool __cdecl SRAL_IsInitialized(void) {
 }
 
 bool __cdecl SRAL_Speak(const char *text, bool interrupt) {
-    if (sral_pick_engine() == SRAL_ENGINE_NONE) return false;
-    return sral_speak_utf8(text, interrupt);
+    return sral_speak_utf8(0,text,interrupt,false);
 }
 
-void * __cdecl SRAL_SpeakToMemory(const char *text, uint64_t *buffer_size, int *channels, int *sample_rate, int *bits_per_sample) {
+static void *sral_render(int engine,const char *text, uint64_t *buffer_size, int *channels, int *sample_rate, int *bits_per_sample) {
     if (buffer_size) *buffer_size = 0;
     if (channels) *channels = 0;
     if (sample_rate) *sample_rate = 0;
     if (bits_per_sample) *bits_per_sample = 0;
-    if (!SRAL_IsInitialized() || !text || !*text || !buffer_size) return NULL;
+    SralStream *stream=sral_stream(engine);
+    if (!stream || !text || !*text || !buffer_size) return NULL;
     size_t len=strlen(text);
     if (len>WS_MAX_TEXT_UTF8) return NULL;
     int port=0;
@@ -190,8 +161,13 @@ void * __cdecl SRAL_SpeakToMemory(const char *text, uint64_t *buffer_size, int *
     char *frame=(char *)malloc((size_t)cap);
     char *pcm=NULL;
     if (!frame) goto done;
-    int prefix=snprintf(frame,(size_t)cap,"{\"type\":\"direct_pcm\",\"rate\":%d,\"text\":\"",
-                       (int)InterlockedCompareExchange(&g_sral_rate,0,0));
+    int volume=stream->volume;
+    int prefix=snprintf(frame,(size_t)cap,
+        "{\"type\":\"direct_pcm\",\"rate\":%d,\"symbols\":%d,"
+        "\"spell\":%s,\"descriptions\":%s,\"text\":\"",
+        (int)stream->rate,(int)stream->symbols,
+        stream->spelling?"true":"false",stream->descriptions?"true":"false");
+    if(prefix<=0 || prefix+4>=cap)goto done;
     int escaped=ws_json_escape(text,(int)len,frame+prefix,cap-prefix-4);
     memcpy(frame+prefix+escaped,"\"}",3);
     if (!ws_send_frame(sock,frame,prefix+escaped+2)) goto done;
@@ -206,6 +182,16 @@ void * __cdecl SRAL_SpeakToMemory(const char *text, uint64_t *buffer_size, int *
         pcm=NULL;
         goto done;
     }
+    // PCM is returned to the game mixer. Apply only an explicit game gain.
+    if(volume>=0 && volume<100) {
+        if(bits==16) {
+            int16_t *samples=(int16_t *)pcm;
+            for(uint32_t i=0;i<size/2;i++)samples[i]=(int16_t)(samples[i]*volume/100);
+        } else {
+            unsigned char *samples=(unsigned char *)pcm;
+            for(uint32_t i=0;i<size;i++)samples[i]=(unsigned char)(128+(samples[i]-128)*volume/100);
+        }
+    }
     *buffer_size=size;
     if (channels) *channels=(int)ch;
     if (sample_rate) *sample_rate=(int)hz;
@@ -216,14 +202,12 @@ done:
     return pcm;
 }
 
+void * __cdecl SRAL_SpeakToMemory(const char *text,uint64_t *size,int *channels,int *rate,int *bits) {
+    return sral_render(0,text,size,channels,rate,bits);
+}
+
 bool __cdecl SRAL_SpeakSsml(const char *ssml, bool interrupt) {
-    if (sral_pick_engine() == SRAL_ENGINE_NONE) return false;
-    if (!ssml) return false;
-    char *plain = sral_strip_xml(ssml);
-    if (!plain) return false;
-    bool ok = sral_speak_utf8(plain, interrupt);
-    free(plain);
-    return ok;
+    return sral_speak_utf8(0,ssml,interrupt,true);
 }
 
 bool __cdecl SRAL_Braille(const char *text) {
@@ -235,70 +219,66 @@ bool __cdecl SRAL_Output(const char *text, bool interrupt) {
     return SRAL_Speak(text, interrupt);
 }
 
-bool __cdecl SRAL_StopSpeech(void) {
-    if (!SRAL_IsInitialized()) return false;
-    return ws_cancel() ? true : false;
+bool __cdecl SRAL_StopSpeechEx(int engine) {
+    SralStream *stream=sral_stream(engine);
+    return stream && ws_cancel_owner(stream->engine);
 }
-
-bool __cdecl SRAL_PauseSpeech(void) {
-    return SRAL_IsInitialized() && ws_pause_owner(0,TRUE);
+bool __cdecl SRAL_PauseSpeechEx(int engine) {
+    SralStream *stream=sral_stream(engine);
+    return stream && ws_pause_owner(stream->engine,TRUE);
 }
-
-bool __cdecl SRAL_ResumeSpeech(void) {
-    return SRAL_IsInitialized() && ws_pause_owner(0,FALSE);
+bool __cdecl SRAL_ResumeSpeechEx(int engine) {
+    SralStream *stream=sral_stream(engine);
+    return stream && ws_pause_owner(stream->engine,FALSE);
 }
-
-bool __cdecl SRAL_IsSpeaking(void) {
-    if (!SRAL_IsInitialized()) return false;
-    return ws_is_speaking() ? true : false;
+bool __cdecl SRAL_IsSpeakingEx(int engine) {
+    SralStream *stream=sral_stream(engine);
+    return stream && ws_owner_status(stream->engine)==WS_BUSY;
 }
+bool __cdecl SRAL_StopSpeech(void) { return SRAL_StopSpeechEx(0); }
+bool __cdecl SRAL_PauseSpeech(void) { return SRAL_PauseSpeechEx(0); }
+bool __cdecl SRAL_ResumeSpeech(void) { return SRAL_ResumeSpeechEx(0); }
+bool __cdecl SRAL_IsSpeaking(void) { return SRAL_IsSpeakingEx(0); }
 
 int __cdecl SRAL_GetCurrentEngine(void) {
     return sral_pick_engine();
 }
 
 int __cdecl SRAL_GetEngineFeatures(int engine) {
-    if (!SRAL_IsInitialized()) return 0;
-    int target = engine == 0 ? sral_pick_engine() : engine;
-    if (target == SRAL_ENGINE_NONE) return 0;
-    if ((target & (SRAL_ENGINE_NVDA|SRAL_ENGINE_SAPI|SRAL_ENGINE_UIA)) != target ||
-        (target & InterlockedCompareExchange(&g_sral_exclude,0,0))) return 0;
-    int feats = SRAL_SUPPORTS_SPEECH | SRAL_SUPPORTS_PAUSE_SPEECH | SRAL_SUPPORTS_SPEECH_RATE |
-                SRAL_SUPPORTS_SPEECH_VOLUME | SRAL_SUPPORTS_SSML;
-    if (target == SRAL_ENGINE_SAPI) {
-        feats |= SRAL_SUPPORTS_SPEAK_TO_MEMORY;
-    }
-    return feats;
+    if(!sral_stream(engine))return 0;
+    return SRAL_SUPPORTS_SPEECH | SRAL_SUPPORTS_PAUSE_SPEECH | SRAL_SUPPORTS_SPEECH_RATE |
+           SRAL_SUPPORTS_SPEECH_VOLUME | SRAL_SUPPORTS_SSML | SRAL_SUPPORTS_SPELLING |
+           SRAL_SUPPORTS_SPEAK_TO_MEMORY;
 }
 
 bool __cdecl SRAL_SetEngineParameter(int engine, int param, const void *value) {
-    (void)engine;
-    if (!value) return false;
+    SralStream *stream=sral_stream(engine);
+    if (!stream || !value) return false;
     switch (param) {
         case SRAL_PARAM_SPEECH_RATE: {
             int v = *(const int *)value;
             if (v < 0) v = 0;
             if (v > 100) v = 100;
-            InterlockedExchange(&g_sral_rate, v);
+            InterlockedExchange(&stream->rate, v);
             return true;
         }
         case SRAL_PARAM_SPEECH_VOLUME: {
             int v = *(const int *)value;
             if (v < 0) v = 0;
             if (v > 100) v = 100;
-            InterlockedExchange(&g_sral_volume, v);
+            InterlockedExchange(&stream->volume, v);
             return true;
         }
         case SRAL_PARAM_VOICE_INDEX:
             return (*(const int *)value) == 0;
         case SRAL_PARAM_SYMBOL_LEVEL:
-            InterlockedExchange(&g_sral_symbol_level, *(const int *)value);
+            InterlockedExchange(&stream->symbols, *(const int *)value);
             return true;
         case SRAL_PARAM_ENABLE_SPELLING:
-            InterlockedExchange(&g_sral_spelling, *(const int *)value ? 1 : 0);
+            InterlockedExchange(&stream->spelling, *(const int *)value ? 1 : 0);
             return true;
         case SRAL_PARAM_USE_CHARACTER_DESCRIPTIONS:
-            InterlockedExchange(&g_sral_char_desc, *(const int *)value ? 1 : 0);
+            InterlockedExchange(&stream->descriptions, *(const int *)value ? 1 : 0);
             return true;
         default:
             return false;
@@ -306,14 +286,16 @@ bool __cdecl SRAL_SetEngineParameter(int engine, int param, const void *value) {
 }
 
 bool __cdecl SRAL_GetEngineParameter(int engine, int param, void *value) {
-    (void)engine;
-    if (!value) return false;
+    SralStream *stream=sral_stream(engine);
+    if (!stream || !value) return false;
     switch (param) {
         case SRAL_PARAM_SPEECH_RATE:
-            *(int *)value = (int)InterlockedCompareExchange(&g_sral_rate, 0, 0);
+            *(int *)value = (int)InterlockedCompareExchange(&stream->rate, 0, 0);
+            if (*(int *)value<0) *(int *)value=50;
             return true;
         case SRAL_PARAM_SPEECH_VOLUME:
-            *(int *)value = (int)InterlockedCompareExchange(&g_sral_volume, 0, 0);
+            *(int *)value = (int)InterlockedCompareExchange(&stream->volume, 0, 0);
+            if (*(int *)value<0) *(int *)value=100;
             return true;
         case SRAL_PARAM_VOICE_INDEX:
             *(int *)value = 0;
@@ -333,16 +315,17 @@ bool __cdecl SRAL_GetEngineParameter(int engine, int param, void *value) {
             return true;
         }
         case SRAL_PARAM_SYMBOL_LEVEL:
-            *(int *)value = (int)InterlockedCompareExchange(&g_sral_symbol_level, 0, 0);
+            *(int *)value = (int)InterlockedCompareExchange(&stream->symbols, 0, 0);
+            if (*(int *)value<0) *(int *)value=100;
             return true;
         case SRAL_PARAM_ENABLE_SPELLING:
-            *(int *)value = (int)InterlockedCompareExchange(&g_sral_spelling, 0, 0);
+            *(int *)value = (int)InterlockedCompareExchange(&stream->spelling, 0, 0);
             return true;
         case SRAL_PARAM_USE_CHARACTER_DESCRIPTIONS:
-            *(int *)value = (int)InterlockedCompareExchange(&g_sral_char_desc, 0, 0);
+            *(int *)value = (int)InterlockedCompareExchange(&stream->descriptions, 0, 0);
             return true;
         case SRAL_PARAM_NVDA_IS_CONTROL_EX:
-            *(int *)value = 1;
+            *(int *)value = stream->engine==SRAL_ENGINE_NVDA;
             return true;
         default:
             return false;
@@ -350,23 +333,15 @@ bool __cdecl SRAL_GetEngineParameter(int engine, int param, void *value) {
 }
 
 bool __cdecl SRAL_SpeakEx(int engine, const char *text, bool interrupt) {
-    (void)engine;
-    return sral_speak_utf8(text, interrupt);
+    return sral_speak_utf8(engine,text,interrupt,false);
 }
 
 void * __cdecl SRAL_SpeakToMemoryEx(int engine, const char *text, uint64_t *buffer_size, int *channels, int *sample_rate, int *bits_per_sample) {
-    (void)engine;
-    return SRAL_SpeakToMemory(text, buffer_size, channels, sample_rate, bits_per_sample);
+    return sral_render(engine,text, buffer_size, channels, sample_rate, bits_per_sample);
 }
 
 bool __cdecl SRAL_SpeakSsmlEx(int engine, const char *ssml, bool interrupt) {
-    (void)engine;
-    if (!ssml) return false;
-    char *plain = sral_strip_xml(ssml);
-    if (!plain) return false;
-    bool ok = sral_speak_utf8(plain, interrupt);
-    free(plain);
-    return ok;
+    return sral_speak_utf8(engine,ssml,interrupt,true);
 }
 
 bool __cdecl SRAL_BrailleEx(int engine, const char *text) {
@@ -376,26 +351,6 @@ bool __cdecl SRAL_BrailleEx(int engine, const char *text) {
 
 bool __cdecl SRAL_OutputEx(int engine, const char *text, bool interrupt) {
     return SRAL_SpeakEx(engine, text, interrupt);
-}
-
-bool __cdecl SRAL_StopSpeechEx(int engine) {
-    (void)engine;
-    return SRAL_StopSpeech();
-}
-
-bool __cdecl SRAL_PauseSpeechEx(int engine) {
-    (void)engine;
-    return SRAL_PauseSpeech();
-}
-
-bool __cdecl SRAL_ResumeSpeechEx(int engine) {
-    (void)engine;
-    return SRAL_ResumeSpeech();
-}
-
-bool __cdecl SRAL_IsSpeakingEx(int engine) {
-    (void)engine;
-    return SRAL_IsSpeaking();
 }
 
 void __cdecl SRAL_Delay(int time) {
@@ -411,18 +366,18 @@ void __cdecl SRAL_UnregisterKeyboardHooks(void) {
 
 int __cdecl SRAL_GetAvailableEngines(void) {
     if (!SRAL_IsInitialized()) return SRAL_ENGINE_NONE;
-    return (SRAL_ENGINE_NVDA | SRAL_ENGINE_SAPI | SRAL_ENGINE_UIA) & ~InterlockedCompareExchange(&g_sral_exclude,0,0);
+    return SRAL_AVAILABLE;
 }
 
 int __cdecl SRAL_GetActiveEngines(void) {
     if (!SRAL_IsInitialized() || !ws_is_available()) return SRAL_ENGINE_NONE;
-    return (SRAL_ENGINE_NVDA | SRAL_ENGINE_SAPI | SRAL_ENGINE_UIA) & ~InterlockedCompareExchange(&g_sral_exclude,0,0);
+    return SRAL_AVAILABLE;
 }
 
 SRAL_EngineCategory __cdecl SRAL_GetEngineCategory(int engine) {
-    if (!SRAL_IsInitialized()) return SRAL_ENGINE_CATEGORY_UNKNOWN;
-    if (engine == 0) engine = sral_pick_engine();
-    switch (engine) {
+    SralStream *stream=sral_stream(engine);
+    if (!stream) return SRAL_ENGINE_CATEGORY_UNKNOWN;
+    switch (stream->engine) {
         case SRAL_ENGINE_NVDA:
         case SRAL_ENGINE_JAWS:
         case SRAL_ENGINE_ZDSR:

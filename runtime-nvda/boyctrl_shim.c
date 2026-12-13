@@ -23,9 +23,7 @@ int WINAPI BoyCtrlInitializeAnsi(const char *logPath) {
 
 void WINAPI BoyCtrlUninitialize(void) {
     if (InterlockedCompareExchange(&g_boyctrl_initialized, 0, 1) == 1) {
-        if (ws_is_speaking()) {
-            ws_cancel();
-        }
+        ws_release_owner(0);
     }
 }
 
@@ -42,10 +40,6 @@ int WINAPI BoyCtrlSpeak(const wchar_t *text, BOOL withSlave, BOOL append, BOOL a
     (void)onCompletion;
     if (!InterlockedCompareExchange(&g_boyctrl_initialized, 0, 0)) return 1;
     if (!text) return 1;
-    if (!text[0]) {
-        if (!append) ws_cancel();
-        return 0;
-    }
     return ws_speak_w(text, !append) ? 0 : 1;
 }
 
@@ -55,10 +49,6 @@ int WINAPI BoyCtrlSpeakU8(const char *text, BOOL withSlave, BOOL append, BOOL al
     (void)onCompletion;
     if (!InterlockedCompareExchange(&g_boyctrl_initialized, 0, 0)) return 1;
     if (!text) return 1;
-    if (!text[0]) {
-        if (!append) ws_cancel();
-        return 0;
-    }
     return ws_speak_a(text, CP_UTF8, !append) ? 0 : 1;
 }
 
@@ -68,10 +58,6 @@ int WINAPI BoyCtrlSpeakAnsi(const char *text, BOOL withSlave, BOOL append, BOOL 
     (void)onCompletion;
     if (!InterlockedCompareExchange(&g_boyctrl_initialized, 0, 0)) return 1;
     if (!text) return 1;
-    if (!text[0]) {
-        if (!append) ws_cancel();
-        return 0;
-    }
     return ws_speak_a(text, CP_ACP, !append) ? 0 : 1;
 }
 
@@ -84,7 +70,13 @@ int WINAPI BoyCtrlStopSpeaking(BOOL withSlave) {
 int WINAPI BoyCtrlPauseScreenReader(int ms) {
     if (!InterlockedCompareExchange(&g_boyctrl_initialized, 0, 0)) return 1;
     if (ms < 0) return 1;
-    return 0;
+    if (ms == 0) return ws_pause_owner(0,FALSE)?0:1;
+    char frame[128];
+    snprintf(frame,sizeof(frame),"{\"type\":\"direct_pause\",\"owner\":0,\"durationMs\":%d}",ms);
+    if(g_ws_lock_ready)EnterCriticalSection(&g_ws_lock);
+    WsState result=ws_exchange_locked(frame,TRUE);
+    if(g_ws_lock_ready)LeaveCriticalSection(&g_ws_lock);
+    return result==WS_DONE?0:1;
 }
 
 BOOL WINAPI BoyCtrlVerify(void) {
