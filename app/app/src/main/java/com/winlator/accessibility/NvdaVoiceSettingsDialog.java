@@ -45,6 +45,7 @@ public final class NvdaVoiceSettingsDialog {
 
     private TextToSpeech previewTts;
     private boolean previewReady;
+    private int previewGeneration;
     private boolean dismissed;
     private boolean updatingSpinners;
 
@@ -196,6 +197,7 @@ public final class NvdaVoiceSettingsDialog {
     }
 
     private void loadEngine(String enginePackage) {
+        final int generation=++previewGeneration;
         shutdownPreview();
         previewReady = false;
         allEngineVoices.clear();
@@ -210,6 +212,7 @@ public final class NvdaVoiceSettingsDialog {
         updatingSpinners = false;
 
         TextToSpeech.OnInitListener listener = status -> main.post(() -> {
+            if (generation!=previewGeneration)return;
             if (dismissed) {
                 shutdownPreview();
                 return;

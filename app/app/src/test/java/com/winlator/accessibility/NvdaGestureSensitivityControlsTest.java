@@ -102,4 +102,53 @@ public class NvdaGestureSensitivityControlsTest {
         assertEquals(NvdaGesturePreferences.STANDARD,current.speed);
         assertFalse(current.slide);assertTrue(current.smartDouble);
     }
+
+    @Test public void backupRestoresEveryDistanceAndPreservesCustomGameSettings() throws Exception {
+        for(int distance:new int[]{0,1,2,3}) {
+            preferences.edit().clear().putInt(NvdaGesturePreferences.DISTANCE,distance)
+                    .putInt(NvdaGesturePreferences.SPEED,NvdaGesturePreferences.GAME)
+                    .putBoolean(NvdaGesturePreferences.SLIDE,true).putBoolean(NvdaGesturePreferences.SMART,false)
+                    .putInt(NvdaKeySender.PREF_KEY_HOLD_MS,25).putInt("nvda_tts_volume",35).commit();
+            org.json.JSONObject archive=NvdaSettingsBackup.snapshot(preferences);
+            preferences.edit().clear().commit();
+            SharedPreferences.Editor editor=preferences.edit();
+            NvdaSettingsBackup.restore(editor,archive);
+            editor.commit();
+            NvdaGesturePreferences restored=NvdaGesturePreferences.read(preferences);
+            assertEquals(distance,restored.distanceLevel);
+            assertEquals(NvdaGesturePreferences.GAME,restored.speed);
+            assertTrue(restored.slide);assertFalse(restored.smartDouble);
+            assertEquals(25,NvdaKeySender.readKeyHoldMs(preferences));
+            assertEquals(35,preferences.getInt("nvda_tts_volume",-1));
+        }
+    }
+
+    @Test public void backupFromEarlierVersionDoesNotResetNewOptions() throws Exception {
+        preferences.edit().clear().commit();
+        org.json.JSONObject archive=NvdaSettingsBackup.snapshot(preferences);
+        for(String key:new String[]{NvdaGesturePreferences.SPEED,NvdaGesturePreferences.SMART,
+                NvdaGesturePreferences.SLIDE,NvdaKeySender.PREF_KEY_HOLD_MS})archive.remove(key);
+        archive.put("nvda_game_volume",0).put("nvda_game_priority",true);
+        preferences.edit().putInt(NvdaGesturePreferences.SPEED,1).putBoolean(NvdaGesturePreferences.SLIDE,true)
+                .putBoolean(NvdaGesturePreferences.SMART,false).putInt(NvdaKeySender.PREF_KEY_HOLD_MS,15).commit();
+        SharedPreferences.Editor editor=preferences.edit();
+        NvdaSettingsBackup.restore(editor,archive);
+        editor.commit();
+        NvdaGesturePreferences restored=NvdaGesturePreferences.read(preferences);
+        assertEquals(1,restored.speed);assertTrue(restored.slide);assertFalse(restored.smartDouble);
+        assertEquals(15,NvdaKeySender.readKeyHoldMs(preferences));
+        assertFalse(preferences.contains("nvda_game_volume"));assertFalse(preferences.contains("nvda_game_priority"));
+    }
+
+    @Test public void onlyDistanceAcceptsLevelThree() throws Exception {
+        for(String key:new String[]{NvdaGesturePreferences.DISTANCE,NvdaGesturePreferences.DURATION,
+                NvdaGesturePreferences.ANGLE,NvdaGesturePreferences.SPEED}) {
+            int limit=key.equals(NvdaGesturePreferences.DISTANCE)?3:2;
+            for(Number bad:new Number[]{-1,limit+1,1.5}) {
+                org.json.JSONObject archive=NvdaSettingsBackup.snapshot(preferences).put(key,bad);
+                try {NvdaSettingsBackup.restore(preferences.edit(),archive);fail("accepted "+key);}
+                catch(org.json.JSONException expected) { }
+            }
+        }
+    }
 }

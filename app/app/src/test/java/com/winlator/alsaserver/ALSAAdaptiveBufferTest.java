@@ -154,4 +154,29 @@ public class ALSAAdaptiveBufferTest {
         assertEquals(-0.5f,b.getFloat(0),0f);
         assertEquals(0.25f,b.getFloat(4),0f);
     }
+
+    @Test public void fragmentedAudioRequestsWaitForTheirEntirePayload() throws Exception {
+        for(int i=0;i<6;i++)assertFalse(ALSARequestHandler.payloadReady(RequestCodes.MIN_BUFFER_SIZE,6,i,-1));
+        assertTrue(ALSARequestHandler.payloadReady(RequestCodes.MIN_BUFFER_SIZE,6,6,-1));
+        assertFalse(ALSARequestHandler.payloadReady(RequestCodes.PREPARE,10,9,512));
+        assertTrue(ALSARequestHandler.payloadReady(RequestCodes.PREPARE,10,10,512));
+        assertFalse(ALSARequestHandler.payloadReady(RequestCodes.WRITE,512,511,-1));
+        assertTrue(ALSARequestHandler.payloadReady(RequestCodes.WRITE,512,512,-1));
+        assertTrue(ALSARequestHandler.payloadReady(RequestCodes.WRITE,512,0,512));
+    }
+
+    @Test public void audioWritesRespectSharedBufferCapacityAndRejectInvalidLengths() {
+        for(int length:new int[]{-1,513,Integer.MAX_VALUE}) {
+            try {
+                ALSARequestHandler.payloadReady(RequestCodes.WRITE,length,0,512);
+                org.junit.Assert.fail("accepted invalid PCM size");
+            } catch(java.io.IOException expected) { }
+        }
+        ALSAClient client=new ALSAClient(new ALSAClient.Options());
+        client.setChannels(2);client.setDataType(ALSAClient.DataType.FLOATLE);
+        client.setSampleRate(48000);client.setBufferSize(2048);
+        assertTrue(client.isValidBufferSize());
+        client.setBufferSize(Integer.MAX_VALUE);
+        assertFalse(client.isValidBufferSize());
+    }
 }

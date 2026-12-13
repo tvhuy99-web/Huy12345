@@ -300,4 +300,32 @@ public class NvdaKeySenderTest {
         assertEquals(List.of("press","done","blocked"),seen);
         assertEquals(List.of("+KEY_UP","-KEY_UP"),out.events);
     }
+
+    @Test public void failedStepSkipsEnterButDoesNotDiscardNextIndependentRequest() {
+        Output out=new Output() {
+            @Override public void press(XKeycode key) {
+                super.press(key);
+                if(key==XKeycode.KEY_DOWN)throw new IllegalStateException();
+            }
+        };
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        List<String> results=new ArrayList<>();
+        sender.send(NvdaShortcut.parse("I, Down, Enter"),()->results.add("unexpected"),()->results.add("failed"));
+        sender.send(NvdaShortcut.parse("Space"),()->results.add("next"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertEquals(List.of("failed","next"),results);
+        assertFalse(out.events.contains("+KEY_ENTER"));
+        assertTrue(out.held.isEmpty());
+    }
+
+    @Test public void focusChangeAbortsEntireSequenceEvenIfTargetReturns() {
+        Output out=new Output();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        int[] attempts={0},errors={0};
+        sender.send(NvdaShortcut.parse("Up, Down, Enter"),()->fail(),()->errors[0]++,
+                ()->++attempts[0]!=2,null);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertEquals(1,errors[0]);
+        assertEquals(List.of("+KEY_UP","-KEY_UP"),out.events);
+    }
 }

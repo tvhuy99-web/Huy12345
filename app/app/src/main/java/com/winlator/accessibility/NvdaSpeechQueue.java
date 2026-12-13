@@ -33,8 +33,11 @@ public final class NvdaSpeechQueue {
         String type=message.getString("type");long next=message.getLong("epoch");
         if(next<0 || next<epoch)return;
         if(type.equals("cancel")) {cancel(next);return;}
-        if(next>epoch)cancel(next);
-        if(type.equals("pause")) {pause(message.getBoolean("paused"));return;}
+        if(type.equals("pause")) {
+            boolean value=message.getBoolean("paused");
+            if(next>epoch)cancel(next);
+            pause(value);return;
+        }
         if(!type.equals("speak"))throw new IOException("Unsupported speech operation");
         JSONArray parts=message.getJSONArray("parts");
         int rate=range(message,"rate"),pitch=range(message,"pitch"),volume=range(message,"volume");
@@ -52,6 +55,8 @@ public final class NvdaSpeechQueue {
                 additions.add(new Part(text.substring(at,end),end==text.length()?index:-1,rate,pitch,volume));at=end;
             }
         }
+        // Do not discard speech that is still playing for a malformed new message.
+        if(next>epoch)cancel(next);
         if(pending.size()+pausedParts.size()+additions.size()>128) {
             cancel(epoch);output.event("error",epoch,-1);output.event("done",epoch,-1);return;
         }
@@ -72,11 +77,11 @@ public final class NvdaSpeechQueue {
         if(!parts.isEmpty())drain();
     }
     public void finished(String id,boolean success) {
-        Part part=pending.get(id);if(part==null)return;
+        Part part=pending.get(id);if(part==null||part.complete)return;
         part.complete=true;part.success=success;drain();
     }
     public void interrupted(String id) {
-        Part part=pending.get(id);if(part==null)return;
+        Part part=pending.get(id);if(part==null||part.complete)return;
         part.complete=true;part.success=false;part.cancelled=true;drain();
     }
     private void drain() {
@@ -91,7 +96,10 @@ public final class NvdaSpeechQueue {
         if(removed && pending.isEmpty())output.event("done",epoch,-1);
     }
     public void range(String id,int start) {
-        Part part=pending.get(id);if(part!=null)part.start=Math.max(0,Math.min(start,part.text.length()));
+        Part part=pending.get(id);
+        if(part==null||part.complete||start<=part.start||start>=part.text.length())return;
+        if(Character.isLowSurrogate(part.text.charAt(start)))start--;
+        part.start=start;
     }
     public void pause(boolean value) {
         if(value==paused)return;

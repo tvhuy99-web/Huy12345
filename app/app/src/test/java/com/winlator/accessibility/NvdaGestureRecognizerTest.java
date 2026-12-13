@@ -873,4 +873,28 @@ public class NvdaGestureRecognizerTest {
         event(1040,MotionEvent.ACTION_UP,p,100,0);
         assertEquals(List.of("1:hold","1:right"),commands);
     }
+
+    @Test public void standardSwipesCannotCrossWindowsOrActivateAfterCancelledUp() {
+        int[] owner={1};int[] p={1};
+        detector.setTapContext(()->owner[0]);
+        event(0,MotionEvent.ACTION_DOWN,p,0,0);
+        event(20,MotionEvent.ACTION_MOVE,p,75,0);
+        owner[0]++;
+        event(60,MotionEvent.ACTION_UP,p,85,0);
+        event(100,MotionEvent.ACTION_DOWN,p,0,0);
+        eventFlags=MotionEvent.FLAG_CANCELED;
+        event(135,MotionEvent.ACTION_UP,p,100,0);
+        eventFlags=0;
+        assertTrue(commands.isEmpty());
+        tap(500);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+        assertEquals(List.of("1:tap"),commands);
+    }
+
+    @Test public void pendingTapOpeningMenuCannotSendFollowingSwipeIntoMenu() {
+        detector.setTapContext(()->commands.isEmpty()?"game":"menu");
+        tap(0);
+        event(110,MotionEvent.ACTION_DOWN,new int[]{7},0,0);
+        event(160,MotionEvent.ACTION_UP,new int[]{7},80,0);
+        assertEquals(List.of("1:tap"),commands);
+    }
 }

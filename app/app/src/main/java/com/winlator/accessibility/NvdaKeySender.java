@@ -45,7 +45,9 @@ public final class NvdaKeySender {
     public int getKeyHoldMs() {return keyHoldMs;}
     public static int readKeyHoldMs(android.content.SharedPreferences preferences) {
         if(preferences==null)return DEFAULT_KEY_HOLD_MS;
-        int value=preferences.getInt(PREF_KEY_HOLD_MS,DEFAULT_KEY_HOLD_MS);
+        int value;
+        try {value=preferences.getInt(PREF_KEY_HOLD_MS,DEFAULT_KEY_HOLD_MS);}
+        catch(ClassCastException invalid) {return DEFAULT_KEY_HOLD_MS;}
         for(int option:KEY_HOLD_OPTIONS)if(option==value)return value;
         return Math.max(0,Math.min(100,value));
     }
@@ -58,12 +60,24 @@ public final class NvdaKeySender {
         List<NvdaShortcut> steps=shortcut.steps;
         if(waiting.size()+steps.size()>16) {NvdaDiagnosticLog.record("keys.rejected","Queue full");return false;}
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("keys.queued",NvdaDiagnosticLog.shortcut(shortcut.canonical()));
+        // A failed step invalidates the rest of this sequence, never a later request.
+        final class Sequence implements Runnable {
+            boolean aborted;
+            @Override public void run() {
+                if(aborted)return;
+                aborted=true;
+                failed.run();
+            }
+        }
+        Sequence sequence=steps.size()>1?new Sequence():null;
+        Runnable onFailure=sequence!=null?sequence:failed;
         for(int i=0;i<steps.size();i++) {
             final NvdaShortcut step=steps.get(i);
             final boolean isLast=(i==steps.size()-1);
             waiting.add(()->{
+                if(sequence!=null&&sequence.aborted) {busy=false;next();return;}
                 if(targetValid!=null&&!targetValid.getAsBoolean()) {
-                    busy=false;failed.run();next();return;
+                    busy=false;onFailure.run();next();return;
                 }
                 int request=generation;
                 try {
@@ -75,13 +89,13 @@ public final class NvdaKeySender {
                         boolean released=releaseOwned();busy=false;release=null;
                         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record(released?"keys.delivered":"keys.failed",NvdaDiagnosticLog.shortcut(step.canonical()));
                         if(request==generation) {
-                            if(!released)failed.run();
+                            if(!released)onFailure.run();
                             else if(isLast)delivered.run();
                         }
                         next();
                     };
                     if(keyHoldMs<=0)release.run();else handler.postDelayed(release,keyHoldMs);
-                }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);release=null;releaseOwned();busy=false;if(request==generation)failed.run();next();}
+                }catch(Exception e) {NvdaDiagnosticLog.error("keys.error",e);release=null;releaseOwned();busy=false;if(request==generation)onFailure.run();next();}
             });
         }
         next();return true;

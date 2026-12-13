@@ -40,6 +40,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
 
     private TextToSpeech tts;
     private String activeEngine = "";
+    private int engineGeneration;
     private Locale primaryLocale = new Locale("vi", "VN");
     private Voice voice;
     private final NvdaSpeechQueue speech;
@@ -108,7 +109,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             boolean diagnostic=diagnosticEpoch!=null&&NvdaDiagnosticLog.isEnabled()&&diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch());
             long before=diagnostic?System.nanoTime():0;
             if(state==NvdaPlaybackCoordinator.State.SPEAKING) {
-                playback.started(id);
+                if(!playback.started(id))return;
                 boolean wasFailed=failed;failed=false;if(wasFailed)changed.run();
             } else finishPlayback(id,state);
             if(diagnostic) {
@@ -184,6 +185,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     private void onNvdaPlaybackRange(String id,int start) {speech.range(id,start);}
     private void initTts(String enginePackage, boolean allowFallback) {
+        final int generation=++engineGeneration;
         String requested = enginePackage == null ? "" : enginePackage.trim();
         if (tts != null) {
             playback.reset();
@@ -192,9 +194,11 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             tts = null;
         }
         ready = false;
+        voices.clear();
+        voice=null;
         activeEngine = requested;
         TextToSpeech.OnInitListener listener = status -> main.post(() -> {
-            if (closed) return;
+            if (closed || generation!=engineGeneration) return;
             if (status == TextToSpeech.SUCCESS && tts != null) {
                 tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
@@ -229,7 +233,8 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         int language=tts.setLanguage(primaryLocale);
         Voice preferred=tts.getVoice();Set<Voice> available=tts.getVoices();
         if(available!=null)for(Voice v:available) {
-            if(v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
+            if(v==null||v.getLocale()==null||v.getName()==null)continue;
+            if(v.getFeatures()!=null&&v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
             String lang=v.getLocale().getLanguage();
             if(targetLang.equalsIgnoreCase(lang))voices.add(v);
         }
@@ -240,10 +245,12 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             .thenComparing(v->!v.equals(preferred)).thenComparing(Comparator.comparingInt(Voice::getQuality).reversed())
             .thenComparingInt(Voice::getLatency).thenComparing(Voice::getName));
         NvdaDiagnosticLog.record("tts.voices","selectedLanguage="+primaryLocale.toLanguageTag()+"; available="+voices.size());
-        if(!voices.isEmpty()) {
-            Voice best=voices.get(0);
-            if(tts.setVoice(best)==TextToSpeech.SUCCESS) {voice=best;ready=true;}
-        } else if(language>=TextToSpeech.LANG_AVAILABLE) {voice=null;ready=true;}
+        for(Voice candidate:voices) {
+            if(tts.setVoice(candidate)==TextToSpeech.SUCCESS) {
+                voice=candidate;ready=true;failed=false;return;
+            }
+        }
+        if(language>=TextToSpeech.LANG_AVAILABLE) {voice=null;ready=true;failed=false;}
     }
     public String getEnginePackage() {
         String saved = preferences.getString(PREF_ENGINE, "");
@@ -320,12 +327,16 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             context.getString(voices.get(i).isNetworkConnectionRequired()?R.string.nvda_voice_online:R.string.nvda_voice_offline);
         return names;
     }
-    public void selectVoice(int index) {
-        if(index>=0 && index<voices.size() && tts.setVoice(voices.get(index))==TextToSpeech.SUCCESS) {
-            voice=voices.get(index);failed=false;changed.run();
-            preferences.edit().putString("nvda_android_voice",voice.getName()).apply();
-        }
+    public boolean selectVoice(int index) {
+        if(!ready||tts==null||index<0||index>=voices.size())return false;
+        Voice candidate=voices.get(index);
+        if(tts.setVoice(candidate)!=TextToSpeech.SUCCESS)return false;
+        voice=candidate;failed=false;
+        preferences.edit().putString(PREF_VOICE,voice.getName()).apply();
+        changed.run();
+        return true;
     }
+    int currentVoiceIndex() {return voices.indexOf(voice);}
     public void setActive(boolean value) {
         active=value;NvdaDiagnosticLog.record("tts.lifecycle",value?"resuming":"suspended intentionally");
         if(!value) {speech.reset();playback.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;}

@@ -17,6 +17,7 @@ import java.nio.ByteOrder;
 public class ALSAClient {
     public static final boolean USE_SHARED_MEMORY = true;
     public static final byte BUFFER_OFFSET = 4;
+    static final int MAX_BUFFER_BYTES=16*1024*1024;
     public enum DataType {
         U8(1), S16LE(2), S16BE(2), FLOATLE(4), FLOATBE(4);
         public final byte byteCount;
@@ -218,6 +219,7 @@ public class ALSAClient {
 
     public void release() {
         adaptiveBufferController = null;
+        auxBuffer = null;
         actualTrackFrames = 0;
         if (sharedBuffer != null) {
             SysVSharedMemory.unmapSHMSegment(sharedBuffer, sharedBuffer.capacity());
@@ -574,8 +576,11 @@ public class ALSAClient {
         return bufferSize * frameBytes;
     }
 
-    private boolean isValidBufferSize() {
-        return bufferSize > 0 && frameBytes > 0 && sampleRate > 0 && (long)bufferSize*frameBytes <= 16L*1024*1024;
+    boolean isValidBufferSize() {
+        // Check before narrowing to the byte-sized frame width or allocating shared memory.
+        int width=channels*dataType.byteCount;
+        return bufferSize>0&&width>0&&width<=Byte.MAX_VALUE&&sampleRate>0
+                &&(long)bufferSize*width<=MAX_BUFFER_BYTES;
     }
 
     public static void assignFramesPerBuffer(Context context) {
@@ -583,7 +588,7 @@ public class ALSAClient {
             AudioManager am = (AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
             String framesPerBufferStr = am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER);
             framesPerBuffer = Short.parseShort(framesPerBufferStr);
-            if (framesPerBuffer == 0) framesPerBuffer = 256;
+            if (framesPerBuffer <= 0) framesPerBuffer = 256;
         }
         catch (Exception e) {
             framesPerBuffer = 256;

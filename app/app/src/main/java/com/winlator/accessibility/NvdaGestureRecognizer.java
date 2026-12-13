@@ -85,10 +85,7 @@ public final class NvdaGestureRecognizer {
                     &&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
                 clearPending();
                 listener.onGesture(expectedFingers,"double_hold");
-            } else {
-                flushPending();
-                listener.onGesture(expectedFingers,"hold");
-            }
+            } else if(flushBeforeGesture())listener.onGesture(expectedFingers,"hold");
         };
         handler.postDelayed(liveHold,LIVE_HOLD_MS);
     }
@@ -226,9 +223,19 @@ public final class NvdaGestureRecognizer {
         if(dir==null)noteReject("vuốt_chéo");
         return dir;
     }
+    private boolean sameContext() {
+        return sessionOwner!=null&&sessionOwner.equals(tapContext.get());
+    }
+    // An earlier tap can open a menu, change the active window or arm a modifier.
+    // Never reinterpret a stroke already in progress in that new context.
+    private boolean flushBeforeGesture() {
+        if(pending==null)return true;
+        flushPending();
+        return sameContext();
+    }
     private void finish(long time) {
         if(holdFired) {record("UP","đã_phát_giữ",time);resetSession();return;}
-        if(swipeSettings.speed!=NvdaGesturePreferences.STANDARD&&!Objects.equals(sessionOwner,tapContext.get())) {
+        if(!sameContext()) {
             clearPending();resetSession();return;
         }
         int count=fingers;String kind=classify(time);
@@ -240,11 +247,8 @@ public final class NvdaGestureRecognizer {
             if(pending!=null&&!pendingRecovered&&Objects.equals(sessionOwner,pendingOwner)&&taps==1&&pendingFingers==count&&count<=2&&downTime>=pendingTime&&downTime-pendingTime<=TAP_GAP) {
                 clearPending();
                 listener.onGesture(count,"double_hold");
-            } else {
-                flushPending();
-                listener.onGesture(count,"hold");
-            }
-        } else {flushPending();if(kind!=null)listener.onGesture(count,kind);}
+            } else if(flushBeforeGesture())listener.onGesture(count,"hold");
+        } else if(flushBeforeGesture()&&kind!=null)listener.onGesture(count,kind);
     }
     private void emitTap(int count,int number,boolean recovered) {
         String kind=number==1?"tap":number==2?"double":"triple";
@@ -266,7 +270,8 @@ public final class NvdaGestureRecognizer {
                 clearPending();emitTap(count,number,synthetic);return;
             }
         } else {
-            if(recovered)clearPending();else flushPending();
+            if(recovered)clearPending();
+            else if(!flushBeforeGesture())return;
 
             if(!recovered&&tapWaitPolicy!=null&&!tapWaitPolicy.shouldWaitForMultiTap(count)) {
                 emitTap(count,1,false);return;
@@ -347,7 +352,8 @@ public final class NvdaGestureRecognizer {
     public boolean onTouch(MotionEvent event) {
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_CANCEL ||
-                (action==MotionEvent.ACTION_POINTER_UP&&(event.getFlags()&MotionEvent.FLAG_CANCELED)!=0)) {
+                ((action==MotionEvent.ACTION_POINTER_UP||action==MotionEvent.ACTION_UP)
+                        &&(event.getFlags()&MotionEvent.FLAG_CANCELED)!=0)) {
 
             if(action==MotionEvent.ACTION_CANCEL&&canRecoverCancelledTap(event)) {
                 int count=fingers;long time=event.getEventTime();

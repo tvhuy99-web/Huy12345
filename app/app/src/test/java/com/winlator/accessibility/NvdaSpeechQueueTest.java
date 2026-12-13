@@ -79,4 +79,32 @@ public class NvdaSpeechQueueTest {
         assertEquals(List.of("index:2:1","done:2:-1"),out.events);
     }
 
+
+    @Test public void malformedNewEpochKeepsCurrentSpeechAndIndexes() throws Exception {
+        Output out=new Output();NvdaSpeechQueue q=new NvdaSpeechQueue(out);
+        q.accept(speak(1,"đang đọc"),4000);
+        int stops=out.stops;
+        try {q.accept(speak(2,"lỗi").put("volume",101),4000);fail();}
+        catch(IOException expected) { }
+        assertEquals(stops,out.stops);
+        q.finished(out.ids.get(0),true);
+        assertEquals(List.of("index:1:1","done:1:-1"),out.events);
+    }
+
+    @Test public void staleStopCannotOverwriteCompletedPartWhileWaitingForEarlierIndex() throws Exception {
+        Output out=new Output();NvdaSpeechQueue q=new NvdaSpeechQueue(out);
+        q.accept(speak(1,"một","hai"),4000);
+        q.finished(out.ids.get(1),true);q.interrupted(out.ids.get(1));
+        q.finished(out.ids.get(0),true);
+        assertEquals(List.of("index:1:1","index:1:2","done:1:-1"),out.events);
+    }
+
+    @Test public void resumeNeverSplitsUnicodeOrMovesBackOnLateRanges() throws Exception {
+        Output out=new Output();NvdaSpeechQueue q=new NvdaSpeechQueue(out);
+        q.accept(speak(1,"a😀b"),4000);
+        String id=out.ids.get(0);
+        q.range(id,2);q.range(id,0);q.range(id,55);
+        q.pause(true);q.pause(false);
+        assertEquals(List.of("a😀b","😀b"),out.texts);
+    }
 }

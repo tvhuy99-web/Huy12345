@@ -79,4 +79,15 @@ public class NvdaDirectSpeechQueueTest {
         q.reset();assertEquals(NvdaPlaybackCoordinator.State.CANCELLED,a.last());
         assertEquals(NvdaPlaybackCoordinator.State.CANCELLED,b.last());assertEquals(1,o.stops);
     }
+
+    @Test public void lateStartAndOutOfOrderRangesDoNotRewindResumedGameSpeech() {
+        Output out=new Output();NvdaPlaybackCoordinator q=new NvdaPlaybackCoordinator(out,4);
+        Object game=new Object();
+        speak(q,game,new Record(),false,"một hai ba");
+        String first=out.latest();
+        q.range(first,4);q.range(first,0);q.pause(game);
+        assertFalse(q.started(first));
+        q.resume(game);assertTrue(q.started(out.latest()));
+        assertEquals(Arrays.asList("một hai ba","hai ba"),out.spoken);
+    }
 }

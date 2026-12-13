@@ -31,7 +31,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private final Set<Integer> editKeysDown=new HashSet<>();
     private android.app.AlertDialog shortcutNameDialog;
     private boolean shortcutPending;
-    private int selection,a11yPage,a11yVoiceIndex,voiceGeneration;
+    private int selection,a11yPage,voiceGeneration;
     private static final int A11Y_ROOT=0, A11Y_VOICE=1, A11Y_SETTINGS=2;
     private final NvdaVirtualKeyboard virtualKeyboard=new NvdaVirtualKeyboard();
     private boolean assignedEscapeDown;
@@ -853,9 +853,16 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                     if(speech==null) {announce(activity.getString(R.string.nvda_android_missing));return;}
                     String[] voices=speech.voiceNames();
                     if(voices.length==0) {announce("Không có giọng đọc khả dụng.");return;}
-                    a11yVoiceIndex=Math.floorMod(a11yVoiceIndex+1,voices.length);
-                    speech.selectVoice(a11yVoiceIndex);
-                    surface.invalidate();announce("Đã chọn giọng "+voices[a11yVoiceIndex]);return;
+                    int current=speech.currentVoiceIndex();
+                    if(current>=0&&voices.length==1) {announce("Chỉ có một giọng đọc. "+voices[0]);return;}
+                    int choices=current<0?voices.length:voices.length-1;
+                    for(int step=1;step<=choices;step++) {
+                        int next=(current+step)%voices.length;
+                        if(speech.selectVoice(next)) {
+                            surface.invalidate();announce("Đã chọn giọng "+voices[next]);return;
+                        }
+                    }
+                    announce("Không thể chuyển giọng đọc. Vẫn giữ giọng hiện tại.");return;
                 default:
                     a11yPage=A11Y_ROOT;selection=3;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());return;
             }

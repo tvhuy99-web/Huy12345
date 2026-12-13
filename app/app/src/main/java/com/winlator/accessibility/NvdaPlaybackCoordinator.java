@@ -140,13 +140,18 @@ final class NvdaPlaybackCoordinator {
     }
 
     private boolean matches(String id) {return current!=null && id!=null && id.equals(current.id);}
-    void started(String id) {if(matches(id)) current.listener.state(State.SPEAKING);}
+    boolean started(String id) {
+        if(!matches(id))return false;
+        current.listener.state(State.SPEAKING);
+        return true;
+    }
     void range(String id,int start) {
         if (!matches(id) || start < 0) return;
         String text=current.chunks.get(current.next);
         if (start >= text.length()-current.offset) return;
         int position=current.offset+start;
         if (position>0 && Character.isLowSurrogate(text.charAt(position))) position--;
+        if(position<current.lastRange)return;
         current.lastRange=position;
         current.listener.range(position);
     }

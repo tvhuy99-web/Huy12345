@@ -12,6 +12,7 @@ final class NvdaGesturePreferences {
     static final int STANDARD=0, FAST=1, GAME=2;
     // Preserve the existing preference values for 32, 48 and 72 dp.
     private static final int[] DISTANCES={32,48,72,24};
+    static final int MAX_DISTANCE_LEVEL=DISTANCES.length-1;
     static final int[] DISTANCE_ORDER={3,0,1,2};
     final int speed;
     final boolean slide,smartDouble;
@@ -38,7 +39,7 @@ final class NvdaGesturePreferences {
         this.speed=speed>=STANDARD&&speed<=GAME?speed:STANDARD;
         this.slide=slide;
         smartDouble=smart;
-        distanceLevel=distance==3?3:clamp(distance);
+        distanceLevel=distance>=0&&distance<=MAX_DISTANCE_LEVEL?distance:clamp(distance);
         durationLevel=clamp(duration);
         angleLevel=clamp(angle);
     }

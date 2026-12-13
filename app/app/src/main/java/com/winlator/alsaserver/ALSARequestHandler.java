@@ -13,6 +13,31 @@ import java.nio.ByteBuffer;
 
 public class ALSARequestHandler implements RequestHandler {
     private int maxSHMemoryId = 0;
+    private static final ALSAClient.DataType[] FORMATS=ALSAClient.DataType.values();
+
+    static boolean payloadReady(byte code,int length,int available,int sharedBytes) throws IOException {
+        // A shared WRITE carries just a header on the socket. Its length describes PCM in shared memory.
+        if(code==RequestCodes.WRITE) {
+            if(length<0||length>ALSAClient.MAX_BUFFER_BYTES||(sharedBytes>=0&&length>sharedBytes))
+                throw new IOException("Invalid ALSA write length");
+            return sharedBytes>=0||available>=length;
+        }
+        int expected;
+        switch(code) {
+            case RequestCodes.MIN_BUFFER_SIZE:expected=6;break;
+            case RequestCodes.PREPARE:expected=10;break;
+            case RequestCodes.START:case RequestCodes.STOP:case RequestCodes.PAUSE:
+            case RequestCodes.CLOSE:case RequestCodes.POINTER:case RequestCodes.DRAIN:expected=0;break;
+            default:throw new IOException("Unknown ALSA request");
+        }
+        if(length!=expected)throw new IOException("Invalid ALSA request length");
+        return available>=expected;
+    }
+
+    private static ALSAClient.DataType format(byte ordinal) throws IOException {
+        if(ordinal<0||ordinal>=FORMATS.length)throw new IOException("Invalid PCM format");
+        return FORMATS[ordinal];
+    }
 
     @Override
     public boolean handleRequest(ConnectedClient client) throws IOException {
@@ -23,6 +48,9 @@ public class ALSARequestHandler implements RequestHandler {
         if (inputStream.available() < 5) return false;
         byte requestCode = inputStream.readByte();
         int requestLength = inputStream.readInt();
+        ByteBuffer sharedBuffer = alsaClient.getSharedBuffer();
+        int sharedBytes=sharedBuffer==null?-1:sharedBuffer.capacity()-ALSAClient.BUFFER_OFFSET;
+        if(!payloadReady(requestCode,requestLength,inputStream.available(),sharedBytes))return false;
 
         switch (requestCode) {
             case RequestCodes.CLOSE:
@@ -38,25 +66,22 @@ public class ALSARequestHandler implements RequestHandler {
                 alsaClient.pause();
                 break;
             case RequestCodes.PREPARE:
-                if (inputStream.available() < requestLength) return false;
-
                 alsaClient.setChannels(inputStream.readByte());
-                alsaClient.setDataType(ALSAClient.DataType.values()[inputStream.readByte()]);
+                alsaClient.setDataType(format(inputStream.readByte()));
                 alsaClient.setSampleRate(inputStream.readInt());
                 alsaClient.setBufferSize(inputStream.readInt());
+                if(!alsaClient.isValidBufferSize())throw new IOException("Invalid ALSA buffer parameters");
                 alsaClient.prepare();
 
                 if (ALSAClient.USE_SHARED_MEMORY) createSharedMemory(alsaClient, outputStream);
                 break;
             case RequestCodes.WRITE:
-                ByteBuffer sharedBuffer = alsaClient.getSharedBuffer();
                 if (sharedBuffer != null) {
                     copySharedBuffer(alsaClient, requestLength, outputStream);
                     alsaClient.writeDataToTrack(alsaClient.getAuxBuffer());
                     sharedBuffer.putInt(0, alsaClient.pointer());
                 }
                 else {
-                    if (inputStream.available() < requestLength) return false;
                     alsaClient.writeDataToTrack(inputStream.readByteBuffer(requestLength));
                 }
                 break;
@@ -70,7 +95,7 @@ public class ALSARequestHandler implements RequestHandler {
                 break;
             case RequestCodes.MIN_BUFFER_SIZE:
                 byte channels = inputStream.readByte();
-                ALSAClient.DataType dataType = ALSAClient.DataType.values()[inputStream.readByte()];
+                ALSAClient.DataType dataType = format(inputStream.readByte());
                 int sampleRate = inputStream.readInt();
                 int minBufferSize = ALSAClient.latencyMillisToBufferSize(alsaClient.options.latencyMillis, channels, dataType, sampleRate);
 
