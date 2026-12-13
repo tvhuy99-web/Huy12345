@@ -37,7 +37,10 @@ public class ALSAClient {
         public static final int DEFAULT_UP_HYSTERESIS_CYCLES = 2;
         public static final int DEFAULT_DOWN_HYSTERESIS_CYCLES = 64;
 
-        private final int minFrames;
+        private int minFrames;
+        private final int allocationFloor;
+        private int probeFloor,probeStep,stableAtFloor,fullSamples;
+        private boolean probing;
         private final int maxFrames;
         private final int stepFrames;
         private final int upHysteresisCycles;
@@ -57,6 +60,7 @@ public class ALSAClient {
         public AdaptiveBufferController(int minFrames, int maxFrames, int stepFrames, int upHysteresisCycles, int downHysteresisCycles) {
             this.minFrames = Math.max(1, minFrames);
             this.maxFrames = Math.max(this.minFrames, maxFrames);
+            allocationFloor=this.minFrames;
             this.stepFrames = Math.max(1, stepFrames);
             this.upHysteresisCycles = Math.max(1, upHysteresisCycles);
             this.downHysteresisCycles = Math.max(1, downHysteresisCycles);
@@ -67,7 +71,35 @@ public class ALSAClient {
             this.stableCycles = 0;
         }
 
+        // The allocation minimum can grow to hundreds of ms on some routes.
+        // Tune only the effective write limit, never the AudioTrack allocation
+        // or the guest period. Leave ordinary buffers and other modes alone.
+        void enableQueueTuning(int sampleRate,int period) {
+            if(sampleRate<=0||allocationFloor*1000L<=120L*sampleRate)return;
+            int floor=Math.max((int)(sampleRate*80L/1000),Math.max(2*period,2*stepFrames));
+            if(floor>0&&floor<allocationFloor) {
+                probeFloor=floor;
+                probeStep=Math.max(stepFrames,sampleRate/50);
+            }
+        }
+
+        boolean wantsQueueSample() {
+            return probeFloor>0&&minFrames>probeFloor&&stableAtFloor>=32&&stableAtFloor%8==0;
+        }
+
+        boolean tryLowerLimit(int queued,ByteBuffer pcm,DataType format) {
+            if(!wantsQueueSample())return false;
+            if(queued<0||queued*4L<appliedFrames*3L) {fullSamples=0;return false;}
+            if(fullSamples<2)fullSamples++;
+            if(fullSamples<2||!silentPeriod(pcm,format))return false;
+            currentFrames=Math.max(probeFloor,appliedFrames-probeStep);
+            probing=true;
+            stableAtFloor=fullSamples=0;
+            return true;
+        }
+
         public void reset(int initialUnderrunCount) {
+            stableAtFloor=fullSamples=0;
             this.previousUnderrunCount = Math.max(0, initialUnderrunCount);
             this.consecutiveUnderrunCycles = 0;
             this.stableCycles = 0;
@@ -82,10 +114,24 @@ public class ALSAClient {
          */
         public boolean update(int underrunCount) {
             int sanitizedUnderrun = Math.max(0, underrunCount);
+            if(sanitizedUnderrun!=previousUnderrunCount)stableAtFloor=fullSamples=0;
+            if(sanitizedUnderrun>previousUnderrunCount&&minFrames<allocationFloor) {
+                // Stop experimenting on this track on the first sign of starvation.
+                minFrames=allocationFloor;
+                probeFloor=0;
+                previousUnderrunCount=sanitizedUnderrun;
+                currentFrames=minFrames;
+                consecutiveUnderrunCycles=stableCycles=resizeCooldown=0;
+                return true;
+            }
             if (resizeCooldown > 0) {
                 resizeCooldown--;
                 previousUnderrunCount = sanitizedUnderrun;
                 return false;
+            }
+            if(currentFrames<minFrames) {
+                currentFrames=minFrames;
+                return true;
             }
             if (sanitizedUnderrun > previousUnderrunCount) {
                 int delta=sanitizedUnderrun-previousUnderrunCount;
@@ -108,6 +154,7 @@ public class ALSAClient {
             }
             consecutiveUnderrunCycles = 0;
 
+            if(probeFloor>0&&currentFrames==minFrames)stableAtFloor++;
             if (currentFrames > minFrames) {
                 stableCycles++;
                 if (stableCycles >= downHysteresisCycles) {
@@ -128,12 +175,20 @@ public class ALSAClient {
         public void syncAppliedFrames(int appliedFrames) {
             if (appliedFrames > 0) {
                 // AudioTrack may clamp or round. Preserve its actual value.
+                if(probing) {
+                    probing=false;
+                    if(appliedFrames>=this.appliedFrames||appliedFrames<probeFloor)probeFloor=0;
+                    minFrames=Math.min(allocationFloor,Math.max(currentFrames,appliedFrames));
+                }
+                if(appliedFrames<currentFrames&&currentFrames==minFrames)resizeCooldown=64;
                 this.appliedFrames = appliedFrames;
                 this.currentFrames = appliedFrames;
             }
         }
 
         public void resizeFailed() {
+            probing=false;probeFloor=0;
+            stableAtFloor=fullSamples=0;
             currentFrames = appliedFrames;
             consecutiveUnderrunCycles = stableCycles = 0;
             resizeCooldown = 64;
@@ -178,6 +233,8 @@ public class ALSAClient {
     private byte channels = 2;
     private int sampleRate = 0;
     private long position;
+    // Guest pointer remains cumulative. The Android head restarts on stop/flush.
+    private long headBaseBytes;
     private int bufferSize;
     private byte frameBytes;
     private int lastUnderrunCount = 0;
@@ -267,7 +324,7 @@ public class ALSAClient {
     }
 
     public void prepare() {
-        position = 0;
+        position = headBaseBytes = 0;
         lastUnderrunCount = 0;
         frameBytes = (byte)(channels * dataType.byteCount);
         release();
@@ -348,6 +405,8 @@ public class ALSAClient {
             adaptiveBufferController = new AdaptiveBufferController(minTargetFrames,maxCapacityFrames,Math.max(1,(int)framesPerBuffer));
             adaptiveBufferController.syncAppliedFrames(initialTrackFrames);
             adaptiveBufferController.reset(audioTrack.getUnderrunCount());
+            if(usedPerformanceMode==AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                adaptiveBufferController.enableQueueTuning(sampleRate,bufferSize);
             if (initialTrackFrames != minTargetFrames) applyTrackBufferSize(minTargetFrames);
         }
         lastUnderrunCount = audioTrack.getUnderrunCount();
@@ -397,6 +456,7 @@ public class ALSAClient {
         if (audioTrack != null) {
             audioTrack.stop();
             audioTrack.flush();
+            headBaseBytes=position;
         }
     }
 
@@ -405,7 +465,25 @@ public class ALSAClient {
     }
 
     public void drain() {
-        if (audioTrack != null) audioTrack.flush();
+        if (audioTrack != null) {
+            boolean resets=audioTrack.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING;
+            audioTrack.flush();
+            if(resets)headBaseBytes=position;
+        }
+    }
+
+    static int pendingFrames(long written,int head,int capacity) {
+        // Playback head is an unsigned 32-bit counter. Reject an impossible
+        // offset after a reset or route change rather than reporting zero.
+        long pending=(written-Integer.toUnsignedLong(head))&0xffffffffL;
+        return written>=0&&capacity>0&&pending<=capacity?(int)pending:-1;
+    }
+
+    static boolean silentPeriod(ByteBuffer pcm,DataType format) {
+        if(pcm.limit()==0)return false;
+        byte silence=format==DataType.U8?(byte)0x80:0;
+        for(int i=0;i<pcm.limit();i++)if(pcm.get(i)!=silence)return false;
+        return true;
     }
 
     // AudioTrack consumes raw bytes. Changing ByteBuffer.order alone does not swap PCM.
@@ -472,26 +550,38 @@ public class ALSAClient {
             while (data.position() != data.limit());
 
             // Evaluate once per guest period, independent of partial Android writes.
-            if (totalWritten>0) adaptBufferSizeIfNeeded();
+            long submitted=(position-headBaseBytes+totalWritten)/frameBytes;
+            boolean sample=NvdaDiagnosticLog.current(diagnosticEpoch)&&totalWritten>0&&bufferSize>0
+                &&(submitted<=bufferSize||submitted/(8L*bufferSize)!=(submitted-totalWritten/frameBytes)/(8L*bufferSize));
+            int pending=totalWritten>0?adaptBufferSizeIfNeeded(data,submitted,sample):-1;
             if(NvdaDiagnosticLog.current(diagnosticEpoch)){
                 AudioDiagnosticState.recordPeriod(diagnosticEpoch,audioTrack,totalWritten,nonZero,(System.nanoTime()-startNs)/1000,
                     sampleRate,channels,lastUnderrunCount,actualTrackFrames);
+                if(sample)AudioDiagnosticState.recordQueue(diagnosticEpoch,audioTrack,pending,sampleRate,actualTrackFrames);
             }
             position += data.position();
             data.rewind();
         }
     }
 
-    private void adaptBufferSizeIfNeeded() {
+    private int adaptBufferSizeIfNeeded(ByteBuffer data,long submitted,boolean sample) {
+        int pending=-1;
         try {
-            int underrunCount = audioTrack.getUnderrunCount();
-            lastUnderrunCount = underrunCount;
-            if (adaptiveBufferController != null && adaptiveBufferController.update(underrunCount))
-                applyTrackBufferSize(adaptiveBufferController.getCurrentFrames());
+            lastUnderrunCount=audioTrack.getUnderrunCount();
+            AdaptiveBufferController controller=adaptiveBufferController;
+            boolean resize=controller!=null&&controller.update(lastUnderrunCount);
+            boolean tune=controller!=null&&!resize&&controller.wantsQueueSample();
+            if(sample||tune) {
+                try {pending=pendingFrames(submitted,audioTrack.getPlaybackHeadPosition(),bufferCapacity);}
+                catch(RuntimeException ignored) {pending=-1;}
+            }
+            if(resize||(tune&&controller.tryLowerLimit(pending,data,dataType)))
+                applyTrackBufferSize(controller.getCurrentFrames());
         } catch (RuntimeException error) {
             if (adaptiveBufferController != null) adaptiveBufferController.resizeFailed();
             if(NvdaDiagnosticLog.isEnabled())AudioDiagnosticState.recordWriteError("underrun:"+error.getClass().getSimpleName());
         }
+        return pending;
     }
 
     private void applyTrackBufferSize(int targetFrames) {

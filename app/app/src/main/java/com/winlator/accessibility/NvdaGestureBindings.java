@@ -78,6 +78,14 @@ public final class NvdaGestureBindings {
     }
     // Only a plain movement key can be committed before lift. A mapped turn
     // must still get the whole stroke, even if its first leg looks straight.
+    String liveMovement(int fingers,String direction,NvdaGesturePreferences settings,boolean direct) {
+        if(settings.speed==NvdaGesturePreferences.STANDARD)return null;
+        boolean game=settings.speed==NvdaGesturePreferences.GAME;
+        // A tap can start the normal NVDA round trip while the finger is moving.
+        // A held key needs a synchronous press/release on the selected window.
+        if(game&&settings.slide&&!direct)return null;
+        return movementKey(fingers,direction,game);
+    }
     String movementKey(String direction,boolean game) {
         return movementKey(1,direction,game);
     }

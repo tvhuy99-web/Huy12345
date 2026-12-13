@@ -776,6 +776,12 @@ public final class NvdaController implements AutoCloseable {
             }
             return;
         }
+        // A reply can arrive after a menu or another window has taken focus.
+        // Never deliver a pending touch key to the replacement window.
+        final com.winlator.xserver.Window origin=down>=0&&activity!=null
+            ?activity.getXServer().windowManager.getFocusedWindow():null;
+        final java.util.function.BooleanSupplier stillFocused=origin==null?null:
+            ()->activity.hasWindowFocus()&&origin==activity.getXServer().windowManager.getFocusedWindow();
         commandReply("shortcut",shortcut.canonical(),reply->{
             if(reply!=null&&"busy".equals(reply.optString("effect"))) {NvdaDiagnosticLog.record("shortcut.busy","not executed; previous file operation pending");callback.busy();return;}
             if(reply==null||!reply.optBoolean("ok",false)) {callback.done(false);return;}
@@ -795,13 +801,13 @@ public final class NvdaController implements AutoCloseable {
                     if(deliveredNs!=0)NvdaDiagnosticLog.record("key.timing","id="+id+"; dispatchMs="+((deliveredNs-deliveryStartedNs)/1000000)
                         +"; totalToDeliveryMs="+((deliveredNs-shortcutStartedNs)/1000000));
                     callback.done(true);
-                    if(speechTicket==speechEpoch)feedback.request(id);
+                    if(speechTicket==speechEpoch)feedback.request(id,reply.optBoolean("observeGame",false));
                 }
             },()->{
                 if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("key.delivery.failed","id="+id);
-                requestFocusRecovery(session,epoch);
+                if(stillFocused==null||stillFocused.getAsBoolean())requestFocusRecovery(session,epoch);
                 callback.done(false);
-            },null,pressed,id);
+            },stillFocused,pressed,id);
             if(!queued) {
                 if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("key.delivery.rejected","id="+id);
                 callback.done(false);
@@ -1039,6 +1045,7 @@ public final class NvdaController implements AutoCloseable {
     @Override public void close() {
         if(closed)return;
         closed=true;
+        channel.close();
         if(activity!=null)NvdaDiagnosticLog.shared().setEnabled(false);
         if(activity!=null)activity.getXServer().windowManager.setBeforeFocusChange(null);
         if(diagnosticTask!=null)diagnosticTask.cancel(false);

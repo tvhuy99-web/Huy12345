@@ -20,6 +20,23 @@ public class NvdaCommandChannelTest {
         NvdaPackage.write(new File(dir,"winlator-status.json"),new JSONObject().put("heartbeat",heartbeat)
             .put("state","ready").put("session",SESSION).put("commandProtocol",protocol).toString());return dir;
     }
+    @Test public void signalsDoNotLeakAcrossChannelsOrRequests() throws Exception {
+        NvdaCommandChannel.ReplySignal keys=new NvdaCommandChannel.ReplySignal();
+        NvdaCommandChannel.ReplySignal control=new NvdaCommandChannel.ReplySignal();
+        keys.publish();keys.prepare();
+        assertFalse(keys.await(true));
+        keys.publish();keys.publish();
+        assertFalse(control.await(true));
+        assertTrue(keys.await(true));
+        assertFalse(keys.await(true));
+    }
+    @Test public void closedChannelDoesNotCreateACommand() throws Exception {
+        File dir=config(System.currentTimeMillis()/1000,1);
+        NvdaCommandChannel channel=new NvdaCommandChannel(dir);
+        channel.close();
+        assertFalse(channel.send("enter",""));
+        assertFalse(new File(dir,"winlator-command.json").exists());
+    }
     @Test public void doesNotSendToOldOrUnresponsiveNvdaProcess() throws Exception {
         File dir=config(System.currentTimeMillis()/1000-60,1);
         assertFalse(new NvdaCommandChannel(dir).send("enter",""));

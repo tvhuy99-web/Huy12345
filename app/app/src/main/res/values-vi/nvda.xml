@@ -57,7 +57,7 @@
     <string name="nvda_vietnamese_characters">Chữ tiếng Việt</string>
     <string name="nvda_symbols">Dấu và ký hiệu</string>
     <string name="nvda_keyboard_help">Vuốt trái phải chọn ký tự, lên xuống đổi nhóm. Chạm hai lần để nhập. Vuốt trái ba ngón để đóng.</string>
-    <string name="nvda_touch_help">Một ngón vuốt là bốn mũi tên; chạm hai lần là Enter. Hai ngón lên là Tab, xuống là Shift Tab, trái là Ctrl, phải là Windows; chạm hai lần đọc cửa sổ. Ba ngón chạm mở menu; chạm hai lần đọc lại câu gần nhất; trái là Escape, phải là phím cách, lên mở F1 đến F12, xuống mở bảng số. Bốn ngón lên là Windows D, xuống sao chép câu gần nhất, trái phải chuyển cửa sổ. Nút Quay lại luôn mở menu. Có thể đổi các phép gán trong mục Cử chỉ của môi trường. Trong NVDA trợ năng, Cài đặt, chọn tốc độ cảm ứng. Khi chơi game, bật gửi phím trực tiếp ở cửa sổ game. Vuốt sớm hỗ trợ một hoặc hai ngón cùng hướng khi gán phím di chuyển. Đặt đủ các ngón trước khi di chuyển. Hướng có gán vuốt hai đoạn vẫn chờ nhấc tay.</string>
+    <string name="nvda_touch_help">Một ngón vuốt là bốn mũi tên; chạm hai lần là Enter. Hai ngón lên là Tab, xuống là Shift Tab, trái là Ctrl, phải là Windows; chạm hai lần đọc cửa sổ. Ba ngón chạm mở menu; chạm hai lần đọc lại câu gần nhất; trái là Escape, phải là phím cách, lên mở F1 đến F12, xuống mở bảng số. Bốn ngón lên là Windows D, xuống sao chép câu gần nhất, trái phải chuyển cửa sổ. Nút Quay lại luôn mở menu. Có thể đổi các phép gán trong mục Cử chỉ của môi trường. Trong NVDA trợ năng, Cài đặt, chọn tốc độ cảm ứng. Khi chơi game, chỉ cần bật gửi phím trực tiếp nếu muốn bỏ qua NVDA hoặc vuốt giữ liên tục. Vuốt sớm hỗ trợ một hoặc hai ngón cùng hướng khi gán phím di chuyển. Đặt đủ các ngón trước khi di chuyển. Hướng có gán vuốt hai đoạn vẫn chờ nhấc tay.</string>
     <string name="nvda_android_initializing">Đang chuẩn bị giọng đọc tiếng Việt của Android.</string>
     <string name="nvda_android_missing">Chưa có giọng Android. Dùng giọng dự phòng.</string>
     <string name="nvda_android_failed">Lỗi giọng đọc Android.</string>
@@ -159,9 +159,9 @@
     <string name="nvda_swipe_distance_tiny">Rất ngắn, 24 dp</string>
     <string name="nvda_speed_standard">Tốc độ cảm ứng. Tiêu chuẩn, %1$d dp. Nhấc tay để gửi phím.</string>
     <string name="nvda_speed_fast">Tốc độ cảm ứng. Nhanh, %1$d dp. Vuốt một hoặc hai ngón cùng hướng để gửi sớm phím mũi tên đã gán.</string>
-    <string name="nvda_speed_game">Tốc độ cảm ứng. Chơi game, %1$d dp. Bật gửi phím trực tiếp trong cửa sổ game để vuốt sớm bằng một hoặc hai ngón đã gán mũi tên hoặc W A S D.</string>
+    <string name="nvda_speed_game">Tốc độ cảm ứng. Chơi game, %1$d dp. Vuốt sớm bằng một hoặc hai ngón đã gán mũi tên hoặc W A S D. Tắt gửi trực tiếp để giữ phản hồi menu qua NVDA.</string>
     <string name="nvda_slide_hold">Vuốt giữ liên tục khi chơi game. Cần gửi phím trực tiếp. Đổi hướng để đổi phím, nhấc tay để dừng</string>
-    <string name="nvda_smart_double">Chạm đúp thông minh. Thực hiện ngay khi chưa gán chạm ba lần</string>
+    <string name="nvda_smart_double">Chạm đúp thông minh. Bật để thực hiện ngay nếu chưa gán chạm ba lần. Khi tắt, chờ thêm 250 mili giây</string>
     <string name="nvda_touch_timing_empty">Độ trễ cảm ứng. Chưa có lần gửi phím nào tới máy chủ X trong phiên này.</string>
     <string name="nvda_touch_timing">Lần gửi phím gần nhất. Từ lúc bắt đầu lần chạm cuối đến khi gửi phím tới X là %1$d mili giây. Từ sự kiện cảm ứng cuối là %2$d mili giây. Chưa tính thời gian game xử lý.</string>
 </resources>

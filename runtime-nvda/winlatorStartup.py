@@ -885,7 +885,7 @@ def native_edit_text(hwnd, action=None):
     return (text or 'Dòng trống') + ('. Ô nhập liệu.' if action is None else '')
 
 
-def game_list_sample(identity, budget_ms=150):
+def game_list_sample(identity, budget_ms=150, previous=None):
     """Read the real game list/speech surface, without moving focus or reading edit values.
     This is a bounded, Win32-only observation; safe to call on the key mailbox thread.
     None means no trustworthy sample, not an empty list.
@@ -937,6 +937,17 @@ def game_list_sample(identity, budget_ms=150):
         item = (index, recover_legacy_text(value.value).strip())
     if time.monotonic() >= deadline:
         return None
+    # Only a post-delivery observation can take this shortcut. A usable
+    # changed row always wins over labels; still validate title and focus.
+    if previous is not None and item is not None and item != previous['item']:
+        title = ctypes.create_unicode_buffer(512)
+        USER32.GetWindowTextW(root, title, len(title))
+        row_sample = dict(identity=identity, count=count, item=item, labels={},
+                          title=recover_legacy_text(title.value).strip())
+        if game_content_change(previous, row_sample):
+            if native_focus_identity() != identity or time.monotonic() >= deadline:
+                return None
+            return row_sample
     snapshot = native_window_snapshot(labels_only=True, deadline=deadline)
     if snapshot.get('limited'):
         return None
@@ -1507,6 +1518,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._requestLock = threading.RLock()
         self._diagnosticLock = threading.RLock()
         self._writeLock = threading.RLock()
+        self._keyReplyLock = threading.RLock()
         self._diagnosticWriteLock = threading.RLock()
         self._diagnosticStop = threading.Event()
         self._keyStop = threading.Event()
@@ -2204,6 +2216,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                             + '; selected=' + str(sample['item'][0] if sample['item'] else -1)
                             + '; labels=' + str(len(sample['labels'])))
 
+        return sample is not None
+
     def _control_message(self, text):
         self._controlSpeech += 1
         try:
@@ -2212,9 +2226,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._controlSpeech -= 1
 
     def _reply(self, request, ok, effect='handled', text=None):
-        if effect == 'external':
-            self._remember_external_key(request)
+        game = effect == 'external' and self._remember_external_key(request)
         reply = dict(version=1, session=self._session, id=request.get('id',''), ok=bool(ok), effect=effect)
+        if game:
+            reply['observeGame'] = True
         if self._diagnosticEnabled:
             accepted = request.get('_acceptedAt')
             elapsed = round((time.monotonic()-accepted)*1000) if accepted is not None else None
@@ -2262,7 +2277,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _write(self, name, value):
         path = os.path.join(self._config, name)
-        lock = self._diagnosticWriteLock if name == 'winlator-diagnostics.json' else self._writeLock
+        if name == 'winlator-key-reply.json':
+            lock = self._keyReplyLock
+        else:
+            lock = self._diagnosticWriteLock if name == 'winlator-diagnostics.json' else self._writeLock
         with lock:
             try:
                 # Use the compact encoder and one write even for a full journal.
@@ -2303,6 +2321,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if getattr(self, '_gameObservation', None) is not token:
             return
         self._gameObservation = None
+        if token[0].pop('_wakePending', None) is token and self._diagnosticEnabled:
+            self._trace('feedback.event', 'trigger=' + token[0]['id'] + '; attempt=' + str(token[2]))
         self._game_list_feedback(*token)
 
     def _game_event(self, obj):
@@ -2310,18 +2330,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if token is None:
             return
         key, serial, attempt, saw_reset = token
-        if not self._game_observation_current(key, serial):
-            self._gameObservation = None
-            return
+        # Filter unrelated notifications before crossing into Wine. The runner
+        # validates the active key, serial, native focus and protected state.
         try:
             handle = int(getattr(obj, 'windowHandle', 0) or 0)
         except Exception:
             return
-        if handle not in (key['focus'][0], key['focus'][2]):
+        if not handle or (handle not in (key['focus'][0], key['focus'][2])
+                          and handle not in key['gameSample']['labels']):
             return
         now = time.monotonic()
         if now-key.get('_eventWakeAt', 0) < .03 or key.get('_eventWakes', 0) >= 8:
             return
+        if key.get('_wakePending') is token:
+            return
+        key['_wakePending'] = token
         key['_eventWakeAt'] = now
         key['_eventWakes'] = key.get('_eventWakes', 0)+1
         wx.CallAfter(self._run_game_observation, token)
@@ -2346,34 +2369,54 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         nextHandler()
         self._game_event(obj)
 
+    def _game_natural(self, key):
+        if (self._lastNaturalSpeech <= key['started'] or self._naturalSpeechFocus != key['focus']
+                or self._lastSpeech != self._lastNaturalSpeech):
+            return False
+        natural = self._speechText.strip(' .。').casefold()
+        title = key['gameSample']['title'].strip(' .。').casefold()
+        if title and natural.startswith(title):
+            natural = natural[len(title):].strip(' .。')
+        if not natural or natural in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
+            return False
+        if self._diagnosticEnabled:
+            self._trace('feedback.suppressed', 'trigger=' + key['id'] + '; reason=game-natural-content')
+        return True
+
+    def _say_game_change(self, key, serial, attempt, text, delayed=False):
+        if delayed:
+            if not self._game_observation_current(key, serial) or self._protected_focus() or self._game_natural(key):
+                return
+        self._bridgeSpeech += 1
+        try:
+            ui.message(text)
+        finally:
+            self._bridgeSpeech -= 1
+        if self._diagnosticEnabled:
+            self._trace('feedback.observed', 'trigger=' + key['id'] + '; source=game-content-change; attempt=' + str(attempt)
+                        + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000))
+                        + '; eventWakes=' + str(key.get('_eventWakes', 0)) + '; labelGrace=' + str(delayed))
+
     def _game_list_feedback(self, key, serial, attempt=0, saw_reset=False):
         trigger = key['id']
         if not self._game_observation_current(key, serial):
             if self._diagnosticEnabled:
                 self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed')
             return
-        if self._protected_focus():
+        if self._protected_focus() or self._game_natural(key):
             return
-        max_attempts = 50
-        poll_ms = 50
+        # Keep the first 600 ms responsive, then back off. Total scheduled
+        # delay stays 2.5 seconds. Accessibility events may wake a timer early.
+        max_attempts = 27
+        poll_ms = 50 if attempt < 12 else 100 if attempt < 19 else 150
         try:
-            sample = game_list_sample(key['focus'])
-            if not self._game_observation_current(key, serial):
+            sample = game_list_sample(key['focus'], previous=key['gameSample'])
+            if not self._game_observation_current(key, serial) or self._game_natural(key):
                 return
-            if (self._lastNaturalSpeech > key['started'] and self._naturalSpeechFocus == key['focus']
-                    and self._lastSpeech == self._lastNaturalSpeech):
-                natural = self._speechText.strip(' .。').casefold()
-                title = (sample['title'] if sample else key['gameSample']['title']).strip(' .。').casefold()
-                if title and natural.startswith(title):
-                    natural = natural[len(title):].strip(' .。')
-                if natural and natural not in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
-                    if self._diagnosticEnabled:
-                        self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-natural-content')
-                    return
             if sample is None:
                 key.pop('_singleItemStableSince', None)
                 if attempt < max_attempts:
-                    self._schedule_game_observation(key, serial, attempt + 1, True, poll_ms)
+                    self._schedule_game_observation(key, serial, attempt + 1, saw_reset, poll_ms)
                     if attempt == 0:
                         if self._diagnosticEnabled:
                             self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-sample-updating')
@@ -2385,21 +2428,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if not text and saw_reset and not key.get('_singleItemRepeated') and sample['item'] is not None:
                 text = game_content_change(dict(key['gameSample'], item=None), sample)
             if text:
-                self._bridgeSpeech += 1
-                try:
-                    ui.message(text)
-                finally:
-                    self._bridgeSpeech -= 1
-                if self._diagnosticEnabled:
-                    self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt)
-                                + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
+                # A changed Static can also be announced by NVDA's nameChange
+                # handler shortly afterwards. Give that event the first chance.
+                # A changed selected row does not pay this delay.
+                from_row = sample['item'] is not None and sample['item'][1] == text
+                if not from_row:
+                    wx.CallLater(60, self._say_game_change, key, serial, attempt, text, True)
+                else:
+                    self._say_game_change(key, serial, attempt, text)
             else:
                 before = key['gameSample']
-                # Keep the first 200 ms responsive. Empty, unchanged lists
-                # retain 2.5 s of fallback coverage and still wake on events.
                 if before['count'] == sample['count'] == 0 and not saw_reset:
-                    max_attempts = 21
-                    poll_ms = 50 if attempt < 4 else 100 if attempt < 9 else 150
+                    max_attempts = 17
+                    poll_ms = 50 if attempt < 2 else 100 if attempt < 8 else 200
                 repeatable = (key['shortcut'].lower() in ('up', 'down', 'left', 'right')
                               and sample['count'] == 1 and sample['item'] is not None
                               and sample['item'][0] == 0 and sample == before
@@ -2436,7 +2477,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         except Exception as error:
             self._trace_error('feedback.error', error, trigger=trigger)
 
-    def _external_feedback(self, trigger, serial, require_key=False):
+    def _external_feedback(self, trigger, serial, require_key=False, arm_game=False):
         if self._closed:
             return
         if serial != self._feedbackSerial:
@@ -2464,7 +2505,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         natural_start = key['started'] if key else started
         try:
             if key and key.get('gameSample') is not None:
-                self._game_list_feedback(key, serial)
+                if arm_game:
+                    # Listen immediately. Defer only the fallback snapshot; never
+                    # accumulate a second fixed delay on a slow delivery.
+                    age_ms = int((time.monotonic()-key['started'])*1000)
+                    self._schedule_game_observation(key, serial, 0, False, max(1,min(75,120-age_ms)))
+                else:
+                    self._game_list_feedback(key, serial)
                 return
             edit_action = shortcut_action(key['shortcut']) if key else None
             if key and edit_action is None:
@@ -3417,13 +3464,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             trigger = request.get('text', '')
             if not re.fullmatch(r'[a-f0-9-]{0,64}', trigger):
                 trigger = '[redacted]'
+            with self._requestLock:
+                latest = self._externalKeys[-1] if self._externalKeys else None
+                stale = trigger and (not latest or latest['id'] != trigger or trigger in self._observedExternalKeys
+                                     or (latest.get('keyChannel') and self._latestKeyId != trigger))
+                game = latest and latest['id'] == trigger and latest.get('gameSample') is not None
+            if stale:
+                # A late request must not invalidate the active game's timer.
+                self._reply(request, True, 'superseded')
+                return
             self._feedbackSerial += 1
             serial = self._feedbackSerial
             self._reply(request, True, 'scheduled')
-            with self._requestLock:
-                latest = self._externalKeys[-1] if self._externalKeys else None
-                game = latest and latest['id'] == trigger and latest.get('gameSample') is not None
-            wx.CallLater(30 if game else 85, self._external_feedback, trigger, serial, True)
+            if game:
+                # Only the Android post-delivery message arms observation.
+                self._external_feedback(trigger, serial, True, arm_game=True)
+            else:
+                wx.CallLater(85, self._external_feedback, trigger, serial, True)
             return
         if action == 'window':
             snapshot = native_window_snapshot()
@@ -3584,19 +3641,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._reply(request, True)
 
     def _read_request(self, name):
+        # Each mailbox has one reader. Don't hold the shared routing lock
+        # across Wine file I/O or JSON decoding on the other mailbox.
+        path = os.path.join(self._config, name)
+        # Most ticks are idle. Avoid opening a missing file through Wine.
+        if not os.path.isfile(path):
+            return None
+        with open(path, 'rb') as stream:
+            data = stream.read(4097)
+        os.remove(path)
+        if len(data) > 4096:
+            raise ValueError('Oversized touch command')
+        request = json.loads(data)
+        if not isinstance(request, dict):
+            raise ValueError('Command must be an object')
+        request = {key: value for key, value in request.items() if not key.startswith('_')}
+        request['_keyChannel'] = name == 'winlator-key-command.json'
         with self._requestLock:
-            path = os.path.join(self._config, name)
-            with open(path, 'rb') as stream:
-                data = stream.read(4097)
-            os.remove(path)
-            if len(data) > 4096:
-                raise ValueError('Oversized touch command')
-            request = json.loads(data)
-            if not isinstance(request, dict):
-                raise ValueError('Command must be an object')
-            # Internal timing and routing fields belong to this process.
-            request = {key: value for key, value in request.items() if not key.startswith('_')}
-            request['_keyChannel'] = name == 'winlator-key-command.json'
             if request['_keyChannel'] and request.get('session') == self._session and isinstance(request.get('id'), str):
                 self._latestKeyId = request['id']
             age = time.time()-request.get('created', 0)
@@ -3695,24 +3756,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 self._diagnosticPolicyAck = (False, '')
                     last = time.monotonic()
                 request = self._read_request('winlator-key-command.json')
-                request['_keyChannel'] = True
-                if request.get('action') != 'shortcut':
-                    raise ValueError('Key mailbox only accepts shortcuts')
-                action = shortcut_action(request.get('text', ''))
-                if action == 'close_window':
-                    identity = native_focus_identity()
-                    request['_closeTarget'] = identity[:2]
-                if action not in ('close_window', 'desktop', 'start_menu', 'win_run', 'alt_tab', 'alt_shift_tab') and self._foreign_foreground():
-                    self._reply(request, True, 'external')
-                elif self._wfmPending:
-                    self._reply(request, False, 'busy')
-                else:
-                    with self._requestLock:
-                        if self._pendingGuiKey:
-                            self._pendingGuiKey['_guiState'] = 'superseded'
-                        request['_guiState'] = 'queued'
-                        self._pendingGuiKey = request
-                    wx.CallAfter(self._execute_key_on_gui, request)
+                if request is not None:
+                    request['_keyChannel'] = True
+                    if request.get('action') != 'shortcut':
+                        raise ValueError('Key mailbox only accepts shortcuts')
+                    action = shortcut_action(request.get('text', ''))
+                    if action == 'close_window':
+                        identity = native_focus_identity()
+                        request['_closeTarget'] = identity[:2]
+                    if action not in ('close_window', 'desktop', 'start_menu', 'win_run', 'alt_tab', 'alt_shift_tab') and self._foreign_foreground():
+                        self._reply(request, True, 'external')
+                    elif self._wfmPending:
+                        self._reply(request, False, 'busy')
+                    else:
+                        with self._requestLock:
+                            if self._pendingGuiKey:
+                                self._pendingGuiKey['_guiState'] = 'superseded'
+                            request['_guiState'] = 'queued'
+                            self._pendingGuiKey = request
+                        wx.CallAfter(self._execute_key_on_gui, request)
             except FileNotFoundError:
                 pass
             except Exception as error:
@@ -3751,7 +3813,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         request = None
         try:
             request = self._read_request('winlator-command.json')
-            if request.get('action') == 'diagnostic_policy':
+            if request is None:
+                pass
+            elif request.get('action') == 'diagnostic_policy':
                 self._wake_diagnostics()
                 self._reply(request, True)
             else:

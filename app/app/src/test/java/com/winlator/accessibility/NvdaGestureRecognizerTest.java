@@ -757,6 +757,20 @@ public class NvdaGestureRecognizerTest {
         event(0,MotionEvent.ACTION_DOWN,new int[]{7},0,100);
         event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,8},0,100,60,100);
     }
+    @Test public void gameTapsRetainNvdaWithoutOptingIntoDirectKeys() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("2:up","key:W");
+        NvdaGesturePreferences game=new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,false,false);
+        NvdaGesturePreferences slide=new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,true,false);
+        assertEquals("left",b.liveMovement(1,"left",game,false));
+        assertEquals("w",b.liveMovement(2,"up",game,false));
+        assertNull(b.liveMovement(2,"up",slide,false));
+        assertEquals("w",b.liveMovement(2,"up",slide,true));
+        assertNull(b.liveMovement(1,"left",NvdaGesturePreferences.defaults(),false));
+        b.set("2:up_left","enter");
+        assertNull(b.liveMovement(2,"up",game,false));
+        assertNull(b.liveMovement(2,"up",game,true));
+    }
     @Test public void pairMovementCanCommitOnceBeforeFirstLift() {
         NvdaGestureBindings b=new NvdaGestureBindings("");
         b.set("2:up","key:W");enableLive(false,b);pairDown();

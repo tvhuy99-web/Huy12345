@@ -14,6 +14,85 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {28, 35})
 public class ALSAAdaptiveBufferTest {
+    @Test public void queueEstimateHandlesUnsignedHeadWrapAndStaleReads() {
+        assertEquals(3844,ALSAClient.pendingFrames(48000,44156,11532));
+        assertEquals(256,ALSAClient.pendingFrames(0x100000080L,0xffffff80,512));
+        assertEquals(0,ALSAClient.pendingFrames(0x80000000L,Integer.MIN_VALUE,512));
+        assertEquals(-1,ALSAClient.pendingFrames(110,111,512));
+        assertEquals(-1,ALSAClient.pendingFrames(5200,0,512));
+    }
+
+    private static boolean probe(ALSAClient.AdaptiveBufferController controller,int queued,java.nio.ByteBuffer pcm) {
+        for(int i=0;i<8;i++)assertFalse(controller.update(0));
+        return controller.tryLowerLimit(queued,pcm,ALSAClient.DataType.S16LE);
+    }
+
+    @Test public void oversizedQueueRequiresStableFullAndSilentPeriodsAndRecoversOnFirstUnderrun() {
+        ALSAClient.AdaptiveBufferController c=new ALSAClient.AdaptiveBufferController(11532,17298,256);
+        c.enableQueueTuning(48000,768);
+        java.nio.ByteBuffer pcm=java.nio.ByteBuffer.allocateDirect(3072);
+        for(int i=0;i<4;i++)assertFalse(probe(c,1200,pcm));
+        assertFalse(probe(c,11000,pcm));
+        pcm.put(2999,(byte)1);
+        assertFalse(probe(c,11000,pcm));
+        pcm.put(2999,(byte)0);
+        assertTrue(probe(c,11000,pcm));
+        assertEquals(10572,c.getCurrentFrames());
+        c.syncAppliedFrames(10572);
+        assertTrue(c.update(1));
+        assertEquals(11532,c.getCurrentFrames());
+        c.syncAppliedFrames(11532);
+        for(int i=0;i<100;i++)assertFalse(c.update(1));
+        assertFalse(c.wantsQueueSample());
+    }
+
+    @Test public void tuningRespectsPlatformClampAndLeavesNormalTracksAlone() {
+        java.nio.ByteBuffer pcm=java.nio.ByteBuffer.allocate(256);
+        for(int floor:new int[]{3844,11532}) {
+            ALSAClient.AdaptiveBufferController c=new ALSAClient.AdaptiveBufferController(floor,17298,256);
+            c.enableQueueTuning(48000,768);
+            for(int i=0;i<4;i++)assertFalse(probe(c,floor,pcm));
+            assertEquals(floor==11532,probe(c,floor,pcm));
+            c.syncAppliedFrames(floor);
+            for(int i=0;i<10;i++)assertFalse(probe(c,floor,pcm));
+        }
+        assertFalse(ALSAClient.silentPeriod(pcm,ALSAClient.DataType.U8));
+        for(int i=0;i<pcm.limit();i++)pcm.put(i,(byte)128);
+        assertTrue(ALSAClient.silentPeriod(pcm,ALSAClient.DataType.U8));
+    }
+
+    @Test public void steadyQueueNeverDropsBelowConservativeFloor() {
+        ALSAClient.AdaptiveBufferController c=new ALSAClient.AdaptiveBufferController(11532,17298,256);
+        c.enableQueueTuning(48000,768);
+        java.nio.ByteBuffer pcm=java.nio.ByteBuffer.allocate(128);
+        for(int i=0;i<120;i++) {
+            if(probe(c,c.getCurrentFrames(),pcm))c.syncAppliedFrames(c.getCurrentFrames());
+            assertTrue(c.getAppliedFrames()>=3840);
+        }
+        assertEquals(3840,c.getAppliedFrames());
+        assertTrue(c.update(1));
+        assertEquals(11532,c.getCurrentFrames());
+    }
+
+    @Test public void queueSamplesAreSessionScopedAndDoNotTreatBadHeadAsSilence() {
+        com.winlator.accessibility.NvdaDiagnosticLog log=com.winlator.accessibility.NvdaDiagnosticLog.shared();
+        log.resetSession(true);AudioDiagnosticState.reset();
+        String epoch=log.epoch();
+        try {
+            AudioDiagnosticState.recordPlaybackTelemetry(epoch,this,48000,2,0,11532);
+            AudioDiagnosticState.recordQueue(epoch,this,960,48000,11532);
+            AudioDiagnosticState.recordQueue(epoch,this,-1,48000,11532);
+            AudioDiagnosticState.recordQueue(epoch,this,1920,48000,11532);
+            assertTrue(AudioDiagnosticState.formatSummary().contains("queueSamples=2; queueMeanUs=30000; queuePeakUs=40000; queueUnavailable=1"));
+            log.setEnabled(false);AudioDiagnosticState.reset();
+            AudioDiagnosticState.recordQueue(epoch,this,960,48000,11532);
+            log.setEnabled(true);
+            AudioDiagnosticState.recordQueue(epoch,this,960,48000,11532);
+            assertFalse(AudioDiagnosticState.formatSummary().contains("queueSamples="));
+            assertFalse(AudioDiagnosticState.formatSummary().contains("queueUnavailable="));
+        } finally {log.setEnabled(false);AudioDiagnosticState.reset();}
+    }
+
     @Test public void activeDriverIsVisibleWhenDiagnosticsStartMidSession() {
         com.winlator.accessibility.NvdaDiagnosticLog log=com.winlator.accessibility.NvdaDiagnosticLog.shared();
         log.resetSession(true);AudioDiagnosticState.reset();

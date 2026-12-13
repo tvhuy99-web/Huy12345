@@ -2,11 +2,52 @@ package com.winlator.accessibility;
 
 import org.json.JSONObject;
 import java.io.*;
+import android.os.FileObserver;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
-public final class NvdaCommandChannel {
+public final class NvdaCommandChannel implements AutoCloseable {
+    // One waiter per mailbox. An event is only a wakeup: the JSON session
+    // and request id remain authoritative even when a delayed event arrives.
+    static final class ReplySignal {
+        private final Semaphore signal=new Semaphore(0);
+        private volatile boolean seen;
+        void prepare(){signal.drainPermits();}
+        void publish(){seen=true;if(signal.availablePermits()==0)signal.release();}
+        boolean await(boolean fast) throws InterruptedException {
+            return signal.tryAcquire(seen?(fast?8:12):(fast?2:5),TimeUnit.MILLISECONDS);
+        }
+    }
+    private final ReplySignal keys=new ReplySignal(),control=new ReplySignal();
+    private FileObserver observer;
+    private volatile boolean closed;
+
+    @SuppressWarnings("deprecation") // String constructor supports Android 8 and 9.
+    private synchronized void watchReplies() {
+        if(observer!=null||closed)return;
+        try {
+            observer=new FileObserver(config.getAbsolutePath(),FileObserver.MOVED_TO|FileObserver.CLOSE_WRITE) {
+                @Override public void onEvent(int event,String name) {
+                    if("winlator-key-reply.json".equals(name))keys.publish();
+                    else if("winlator-reply.json".equals(name))control.publish();
+                }
+            };
+            observer.startWatching();
+        } catch(RuntimeException|LinkageError unavailable) {
+            observer=null; // The bounded poll still works without inotify.
+        }
+    }
+    @Override public synchronized void close() {
+        closed=true;
+        keys.publish();control.publish();
+        if(observer!=null) {
+            try {observer.stopWatching();}catch(RuntimeException|LinkageError ignored) {}
+            observer=null;
+        }
+    }
     private final File config;
     private final Object controlLock=new Object(),keyLock=new Object();
     public NvdaCommandChannel(File config) {this.config=config;}
@@ -36,7 +77,7 @@ public final class NvdaCommandChannel {
         long began=System.nanoTime(),until=began+Math.max(0,recoveryWaitMs)*1000000L;
         JSONObject state=null;boolean fast=false;
         do {
-            if(!current.getAsBoolean()||Thread.currentThread().isInterrupted())return null;
+            if(closed||!current.getAsBoolean()||Thread.currentThread().isInterrupted())return null;
             try {
                 JSONObject main=read(new File(config,"winlator-status.json"));
                 fast="shortcut".equals(action)&&main.optInt("keyProtocol")==1;
@@ -49,7 +90,7 @@ public final class NvdaCommandChannel {
         }while(true);
         if(!fresh(state)) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.unavailable","id="+id+"; "+action+"; recoveryWaitMs="+((System.nanoTime()-began)/1000000));return null;}
         synchronized(fast?keyLock:controlLock) {
-            if(!current.getAsBoolean())return null;
+            if(closed||!current.getAsBoolean())return null;
             return transact(action,text,state,fast,current,began,id,queuedNs);
         }
     }
@@ -65,6 +106,10 @@ public final class NvdaCommandChannel {
     private JSONObject transact(String action,String text,JSONObject state,boolean fast,BooleanSupplier current,long began,String id,long queuedNs) throws Exception {
         String session=state.getString("session");
         if(text==null||text.length()>512)return null;
+        watchReplies();
+        if(closed)return null;
+        ReplySignal signal=fast?keys:control;
+        signal.prepare();
         long now=System.currentTimeMillis();
         String prefix=fast?"winlator-key":"winlator";
         File target=new File(config,prefix+"-command.json"),temporary=new File(config,prefix+"-command.tmp"),replyFile=new File(config,prefix+"-reply.json");
@@ -74,12 +119,12 @@ public final class NvdaCommandChannel {
         try(OutputStream out=new FileOutputStream(temporary)) {out.write(command.toString().getBytes(StandardCharsets.UTF_8));}
         if(!temporary.renameTo(target)) {temporary.delete();throw new IOException("Cannot publish NVDA command");}
 
-        boolean acknowledged=false;
+        boolean acknowledged=false,woken=false;
         long sent=System.nanoTime(),deadline=sent+("external_feedback".equals(action)?5000000000L:3000000000L);
         String diagnosticEpoch=queuedNs!=0?NvdaDiagnosticLog.activeEpoch():null;
         try {
             while(System.nanoTime()<deadline) {
-                if(!current.getAsBoolean()||Thread.currentThread().isInterrupted()) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancelled","id="+id+"; lifecycle changed");return null;}
+                if(closed||!current.getAsBoolean()||Thread.currentThread().isInterrupted()) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancelled","id="+id+"; lifecycle changed");return null;}
                 // A missing acknowledgement is normal. Avoid allocating an exception on every poll.
                 if(replyFile.isFile())try {
                     JSONObject reply=read(replyFile);
@@ -93,13 +138,13 @@ public final class NvdaCommandChannel {
                             NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"command.timing","id="+id+"; action="+action
                                 +("external_feedback".equals(action)&&text.matches("[a-f0-9-]{1,64}")?"; trigger="+text:"")
                                 +"; queueToSendMs="+queueToSendMs+"; replyMs="+((acknowledgedNs-sent)/1000000)
-                                +"; totalToReplyMs="+((acknowledgedNs-queuedNs)/1000000)
+                                +"; wake="+(woken?"event":"poll")+"; totalToReplyMs="+((acknowledgedNs-queuedNs)/1000000)
                                 +"; effect="+reply.optString("effect")+"; ok="+reply.optBoolean("ok"));
                         }
                         replyFile.delete();return reply;
                     }
                 }catch(IOException|org.json.JSONException ignored) { }
-                Thread.sleep(fast&&System.nanoTime()-sent<80000000L?2:5);
+                woken=signal.await(fast&&System.nanoTime()-sent<80000000L);
             }
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.timeout","id="+id+"; action="+action+"; elapsedMs="+((System.nanoTime()-sent)/1000000));return null;
         }finally {
@@ -108,7 +153,7 @@ public final class NvdaCommandChannel {
                     if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancel.marker","id="+id);
                 }catch(IOException e) {NvdaDiagnosticLog.error("command.cancel.marker.failed",e);}
             }
-            try {if(id.equals(read(target).optString("id")))target.delete();}catch(IOException|org.json.JSONException ignored) { }
+            try {if(target.isFile()&&id.equals(read(target).optString("id")))target.delete();}catch(IOException|org.json.JSONException ignored) { }
         }
     }
     private static JSONObject read(File file) throws Exception {

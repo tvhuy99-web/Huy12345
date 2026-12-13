@@ -31,7 +31,7 @@ public final class AudioDiagnosticState {
     private static final class Stream {
         final int id=++streamCount;
         int count,suppressed;
-        long loggedNs;
+        long loggedNs,queueLoggedNs;
         Stream(int initial){count=initial;}
     }
 
@@ -45,10 +45,12 @@ public final class AudioDiagnosticState {
     private static final AtomicLong resizeOk = new AtomicLong(), resizeFailed = new AtomicLong();
     private static volatile int lastResizeTarget;
     private static long periodTotalUs,periodPeakUs,periodsOver20ms;
+    private static long queueSamples,queueUnavailable,queueTotalUs,queuePeakUs;
 
     private AudioDiagnosticState() {}
     public static synchronized void reset(){
         periodTotalUs=periodPeakUs=periodsOver20ms=0;
+        queueSamples=queueUnavailable=queueTotalUs=queuePeakUs=0;
         driver="unknown";driverConfig="";directSound="unknown";alsaServerStarted=pulseAudioStarted=false;
         pulseAudioPid=pulseAudioPerformanceMode=-1;lastPrepare=lastWriteError="none";
         lastSampleRate=lastChannels=lastUnderrunCount=lastBufferFrames=lastResizeTarget=streamCount=lastStream=0;
@@ -164,6 +166,19 @@ public final class AudioDiagnosticState {
         stream.suppressed=0;
     }
 
+    static synchronized void recordQueue(String epoch,Object track,int pending,int rate,int limit) {
+        if(!NvdaDiagnosticLog.current(epoch))return;
+        Stream stream=streams.get(track);
+        if(stream==null||pending<0||rate<=0){queueUnavailable++;return;}
+        long us=pending*1000000L/rate;
+        queueSamples++;queueTotalUs+=us;queuePeakUs=Math.max(queuePeakUs,us);
+        long now=System.nanoTime();
+        if(stream.queueLoggedNs!=0&&now-stream.queueLoggedNs<2000000000L)return;
+        stream.queueLoggedNs=now;
+        NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"audio.alsa.queue","stream="+stream.id
+            +"; pendingFrames="+pending+"; pendingUs="+us+"; limitFrames="+limit+"; rate="+rate);
+    }
+
     public static void recordBufferResize(boolean ok,int target,int actual) {
         if(!NvdaDiagnosticLog.isEnabled())return;
         if(ok)resizeOk.incrementAndGet();else resizeFailed.incrementAndGet();
@@ -216,6 +231,9 @@ public final class AudioDiagnosticState {
           .append(",nonZero=").append(nonZeroWrites.get()).append(')');
         if(writeCalls.get()>0)sb.append("; periodMeanUs=").append(periodTotalUs/writeCalls.get())
           .append("; periodPeakUs=").append(periodPeakUs).append("; periodsAtLeast20ms=").append(periodsOver20ms);
+        if(queueSamples>0)sb.append("; queueSamples=").append(queueSamples)
+            .append("; queueMeanUs=").append(queueTotalUs/queueSamples).append("; queuePeakUs=").append(queuePeakUs);
+        if(queueUnavailable>0)sb.append("; queueUnavailable=").append(queueUnavailable);
         if (lastSampleRate > 0) {
             sb.append("; streamsSeen=").append(streamCount).append("; underrunsSinceEnable=").append(underrunsSinceEnable)
               .append("; lastStreamId=").append(lastStream).append("; stream=").append(lastSampleRate).append("Hz/")

@@ -402,16 +402,18 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     // X Shift, Control, Mod1 (Alt) and Mod4 (Windows). Lock keys are harmless.
     private static final int CHORD_MODIFIERS=1|4|8|64;
     private boolean movement(int fingers,String direction,boolean hold,boolean turn) {
-        boolean game=touchSettings.speed==NvdaGesturePreferences.GAME;
         if(mode!=Mode.NORMAL||holdMode||pendingComboRemaining!=0||modifiers.isHeld()||nvda.hasHeldKeys()
                 ||activity.getXServer().keyboard.getModifiersMask().isSet(CHORD_MODIFIERS)
-                ||activity.getXServer().windowManager.getFocusedWindow()==null||(game&&!nvda.directGameKeys()))return false;
-        String key=bindings.movementKey(fingers,direction,game);
+                ||activity.getXServer().windowManager.getFocusedWindow()==null)return false;
+        boolean direct=nvda.directGameKeys();
+        String key=bindings.liveMovement(fingers,direction,touchSettings,direct);
         if(key==null)return false;
         if(hold&&!nvda.slide(key,turn,gestures.downMs(),gestures.eventMs()))return false;
         if(!turn) {
             beginGesture(fingers,direction);
-            // Use the validated plain key directly. Do not resolve the profile again on MOVE.
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.early",
+                "fingers="+fingers+"; direct="+direct+"; hold="+hold+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
+            // Keep the selected route and normal menu speech even before lift.
             if(!hold)sendShortcut(NvdaShortcut.parse(key),false);
         }
         return true;

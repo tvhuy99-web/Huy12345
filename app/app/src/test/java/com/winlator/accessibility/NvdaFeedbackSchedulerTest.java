@@ -12,6 +12,18 @@ import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28) @LooperMode(LooperMode.Mode.PAUSED)
 public class NvdaFeedbackSchedulerTest {
+    @Test public void confirmedGameDeliveryArmsLatestObservationOnNextUiTurn() {
+        List<String> ids=new ArrayList<>();
+        NvdaFeedbackScheduler queue=new NvdaFeedbackScheduler(new Handler(Looper.getMainLooper()),(id,done)->{ids.add(id);done.run();});
+        queue.request("older",true);queue.request("game",true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("game"),ids);
+        queue.request("menu");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        assertEquals(List.of("game"),ids);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25));
+        assertEquals(List.of("game","menu"),ids);
+    }
     @Test public void consecutiveKeysCoalesceIntoTheMostRecentObservation() {
         List<String> ids=new ArrayList<>();NvdaFeedbackScheduler queue=new NvdaFeedbackScheduler(new Handler(Looper.getMainLooper()),(id,done)->{ids.add(id);done.run();});
         queue.request("first");queue.request("second");queue.request("last");

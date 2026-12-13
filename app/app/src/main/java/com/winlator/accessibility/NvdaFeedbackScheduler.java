@@ -9,11 +9,14 @@ public final class NvdaFeedbackScheduler {
     private long serial;
     private final Runnable start=this::start;
     public NvdaFeedbackScheduler(Handler handler,Reader reader) {this.handler=handler;this.reader=reader;}
-    public void request(String triggerId) {
+    public void request(String triggerId) {request(triggerId,false);}
+    public void request(String triggerId,boolean game) {
         if(triggerId==null||triggerId.isEmpty()||triggerId.equals(latest)||triggerId.equals(inFlight))return;
         if(latest!=null&&NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("feedback.superseded","trigger="+latest+"; replacement="+triggerId+"; stage=waiting");
         latest=triggerId;handler.removeCallbacks(start);
-        if(inFlight==null)handler.postDelayed(start,20);
+        // Arm game events as soon as X has delivered the key. Coalesce within
+        // this UI turn, without delaying every movement by another 20 ms.
+        if(inFlight==null)handler.postDelayed(start,game?0:20);
     }
     private void start() {
         if(inFlight!=null||latest==null)return;
