@@ -106,7 +106,7 @@ public final class MachineProbe implements AutoCloseable {
         if(result!=null)result.delete();if(temp!=null)temp.delete();
         result=null;temp=null;
         Consumer<String> callback=completion;completion=null;
-        NvdaDiagnosticLog.record("machine.probe",text);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("machine.probe",text);
         updateDialog(text);
         if(callback!=null)callback.accept(text);
     }

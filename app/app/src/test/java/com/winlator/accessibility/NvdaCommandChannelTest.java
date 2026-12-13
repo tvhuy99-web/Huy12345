@@ -51,7 +51,7 @@ public class NvdaCommandChannelTest {
         File dir=config(System.currentTimeMillis()/1000,1);
         NvdaCommandChannel channel=new NvdaCommandChannel(dir);
         String id=java.util.UUID.randomUUID().toString();
-        NvdaDiagnosticLog.shared().clear();
+        NvdaDiagnosticLog.shared().resetSession(true);
         ExecutorService executor=Executors.newSingleThreadExecutor();
         try {
             Future<JSONObject> result=executor.submit(()->channel.exchange("text","PRIVATE_TIMING_INPUT",()->true,0,id,System.nanoTime()));
@@ -60,6 +60,7 @@ public class NvdaCommandChannelTest {
             acknowledge(dir,"winlator-reply.json",request);
             assertEquals(id,result.get(3,TimeUnit.SECONDS).getString("id"));
             String log=NvdaDiagnosticLog.shared().snapshot("");
+            NvdaDiagnosticLog.shared().setEnabled(false);
             assertTrue(log.contains("[command.timing] id="+id+"; action=text; queueToSendMs="));
             assertFalse(log.contains("PRIVATE_TIMING_INPUT"));
         } finally {executor.shutdownNow();}

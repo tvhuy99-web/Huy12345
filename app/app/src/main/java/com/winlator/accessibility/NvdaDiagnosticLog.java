@@ -22,8 +22,8 @@ public final class NvdaDiagnosticLog {
         return secondText+(ms<10?".00":ms<100?".0":".")+ms+"Z";
     }
     private int characters;private long sequence,removed;
-    private volatile boolean enabled=true;
-    private volatile String epoch=newEpoch();
+    private volatile boolean enabled;
+    private volatile String epoch="";
     public static final String PREF_ENABLED="tool_diagnostics_enabled";
     private static String newEpoch(){return UUID.randomUUID().toString().replace("-", "");}
     public static boolean isEnabled(){return INSTANCE.enabled;}
@@ -31,17 +31,23 @@ public final class NvdaDiagnosticLog {
     public boolean enabled(){return enabled;}
     public String epoch(){return epoch;}
     public synchronized void setEnabled(boolean value){
-        if(enabled!=value){enabled=value;epoch=newEpoch();speechQueued.clear();}
+        if(enabled!=value)resetSession(value);
     }
-    public synchronized void resetSession(boolean value){clear();enabled=value;}
-    public synchronized void rotateEpoch(){epoch=newEpoch();speechQueued.clear();}
-    synchronized boolean appendIfCurrent(String expected,String category,String details){
+    public synchronized void resetSession(boolean value){enabled=false;clear();enabled=value;}
+    public static boolean current(String expected) {
+        return expected!=null && INSTANCE.enabled && expected.equals(INSTANCE.epoch);
+    }
+    public static String activeEpoch(){return INSTANCE.enabled?INSTANCE.epoch:null;}
+    public synchronized boolean appendIfCurrent(String expected,String category,String details){
         if(!enabled||!epoch.equals(expected))return false;
         append(category,details);return true;
     }
     private final LinkedHashMap<String,Long> speechQueued = new LinkedHashMap<>();
     public NvdaDiagnosticLog() {clock.setTimeZone(TimeZone.getTimeZone("UTC"));}
-    public static void record(String category,String details) {if(isEnabled())INSTANCE.append(category,details);}
+    public static void record(String category,String details) {
+        String expected=activeEpoch();
+        if(expected!=null)INSTANCE.appendIfCurrent(expected,category,details);
+    }
     public static NvdaDiagnosticLog shared() {return INSTANCE;}
     public synchronized void append(String category,String details) {
         if(!enabled)return;
@@ -51,7 +57,7 @@ public final class NvdaDiagnosticLog {
         for(int at=0;at<value.length()||at==0;) {
             int end=Math.min(value.length(),at+4000);
             if(end<value.length()&&Character.isHighSurrogate(value.charAt(end-1)))end--;
-            String entry=timestamp()+" #"+(++sequence)+" ["+kind+"] "+value.substring(at,end)+"\n";
+            String entry=timestamp()+" monoUs="+System.nanoTime()/1000+" #"+(++sequence)+" ["+kind+"] "+value.substring(at,end)+"\n";
             entries.addLast(entry);characters+=entry.length();
             while(characters>MAX_CHARACTERS) {characters-=entries.removeFirst().length();removed++;}
             at=end;if(at==value.length())break;
@@ -108,7 +114,8 @@ public final class NvdaDiagnosticLog {
         }catch(Exception e) {return "[tổ hợp không hợp lệ]";}
     }
     public static void error(String category,Throwable error) {
-        if(!isEnabled())return;
+        String expected=activeEpoch();
+        if(expected==null)return;
         StringBuilder details=new StringBuilder(error.getClass().getSimpleName());
 
         int count=0;
@@ -118,6 +125,6 @@ public final class NvdaDiagnosticLog {
                 .append(':').append(frame.getLineNumber());
             if(++count==8)break;
         }
-        record(category,details.toString());
+        INSTANCE.appendIfCurrent(expected,category,details.toString());
     }
 }

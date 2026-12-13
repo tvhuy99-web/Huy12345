@@ -195,6 +195,7 @@ class StartupIntegrationTests(unittest.TestCase):
         obj = ns['TestPlugin']()
         obj._closed = False
         obj._requestLock = threading.RLock()
+        obj._diagnosticEnabled = True
         obj._diagnosticLock = threading.RLock()
         obj._diagnosticEvents = deque()
         obj._traces = []

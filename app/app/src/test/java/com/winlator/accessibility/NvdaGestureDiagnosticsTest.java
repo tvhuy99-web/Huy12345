@@ -10,6 +10,17 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28)
 public class NvdaGestureDiagnosticsTest {
+    @org.junit.Before public void enableDiagnostics(){NvdaDiagnosticLog.shared().resetSession(true);}
+    @org.junit.After public void endDiagnostics(){NvdaDiagnosticLog.shared().resetSession(false);}
+    @Test public void disabledCannotRecreateReportOrCopy() throws Exception {
+        Context context=RuntimeEnvironment.getApplication();
+        java.io.File report=NvdaGestureDiagnostics.writeReport(context,"enabled");
+        NvdaDiagnosticLog.shared().setEnabled(false);
+        NvdaGestureDiagnostics.deleteReport(context);
+        assertFalse(NvdaGestureDiagnostics.copy(context,"disabled"));
+        assertFalse(NvdaGestureDiagnostics.share(context,"disabled"));
+        assertFalse(report.exists());
+    }
     @Test public void explicitCopyPutsDeviceMetadataAndExactGestureDetailsOnAndroidClipboard() {
         Context context=RuntimeEnvironment.getApplication();
         ClipboardManager clipboard=(ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);

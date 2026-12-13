@@ -241,7 +241,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
     @Override
     public void onKeyPress(byte keycode, int keysym) {
         Window focusedWindow = xServer.windowManager.getFocusedWindow();
-        com.winlator.accessibility.NvdaDiagnosticLog.record("x.press","focused="+(focusedWindow==null?"none":focusedWindow.id));
+        if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.press","focused="+(focusedWindow==null?"none":focusedWindow.id));
         if (focusedWindow == null) return;
         updatePointWindow();
 
@@ -249,22 +249,22 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         Window child = null;
         if (focusedWindow.isAncestorOf(pointWindow)) {
             eventWindow = pointWindow.getAncestorWithEventId(Event.KEY_PRESS, focusedWindow);
-            com.winlator.accessibility.NvdaDiagnosticLog.record("x.target","phase=press; ancestorTarget="+(eventWindow==null?"none":eventWindow.id)+"; pointerWindow="+pointWindow.id);
+            if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.target","phase=press; ancestorTarget="+(eventWindow==null?"none":eventWindow.id)+"; pointerWindow="+pointWindow.id);
             child = eventWindow != null && eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
         }
         if (eventWindow == null) {
             if (!focusedWindow.hasEventListenerFor(Event.KEY_PRESS)) {
-                com.winlator.accessibility.NvdaDiagnosticLog.record("x.dropped","phase=press; focused window has no listener");return;
+                if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.dropped","phase=press; focused window has no listener");return;
             }
             eventWindow = focusedWindow;
         }
 
         if (!eventWindow.attributes.isEnabled()) {com.winlator.accessibility.NvdaDiagnosticLog.record("x.dropped","phase=press; target disabled; id="+eventWindow.id);return;}
-        com.winlator.accessibility.NvdaDiagnosticLog.record("x.dispatch","phase=press; target="+eventWindow.id+"; focused="+focusedWindow.id);
+        if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.dispatch","phase=press; target="+eventWindow.id+"; focused="+focusedWindow.id);
 
         Bitmask keyButMask = getKeyButMask();
         keyButMask.unset(255);keyButMask.set(xServer.keyboard.eventModifierBits(keycode,true));
-        com.winlator.accessibility.NvdaDiagnosticLog.record("x.modifiers","phase=press; bits="+keyButMask.getBits());
+        if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.modifiers","phase=press; bits="+keyButMask.getBits());
         short x = xServer.pointer.getX();
         short y = xServer.pointer.getY();
 
@@ -288,7 +288,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
     @Override
     public void onKeyRelease(byte keycode) {
         Window focusedWindow = xServer.windowManager.getFocusedWindow();
-        com.winlator.accessibility.NvdaDiagnosticLog.record("x.release","focused="+(focusedWindow==null?"none":focusedWindow.id));
+        if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.release","focused="+(focusedWindow==null?"none":focusedWindow.id));
         if (focusedWindow == null) return;
         updatePointWindow();
 
@@ -296,22 +296,22 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         Window child = null;
         if (focusedWindow.isAncestorOf(pointWindow)) {
             eventWindow = pointWindow.getAncestorWithEventId(Event.KEY_RELEASE, focusedWindow);
-            com.winlator.accessibility.NvdaDiagnosticLog.record("x.target","phase=release; ancestorTarget="+(eventWindow==null?"none":eventWindow.id)+"; pointerWindow="+pointWindow.id);
+            if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.target","phase=release; ancestorTarget="+(eventWindow==null?"none":eventWindow.id)+"; pointerWindow="+pointWindow.id);
             child = eventWindow != null && eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
         }
         if (eventWindow == null) {
             if (!focusedWindow.hasEventListenerFor(Event.KEY_RELEASE)) {
-                com.winlator.accessibility.NvdaDiagnosticLog.record("x.dropped","phase=release; focused window has no listener");return;
+                if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.dropped","phase=release; focused window has no listener");return;
             }
             eventWindow = focusedWindow;
         }
 
         if (!eventWindow.attributes.isEnabled()) {com.winlator.accessibility.NvdaDiagnosticLog.record("x.dropped","phase=release; target disabled; id="+eventWindow.id);return;}
-        com.winlator.accessibility.NvdaDiagnosticLog.record("x.dispatch","phase=release; target="+eventWindow.id+"; focused="+focusedWindow.id);
+        if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.dispatch","phase=release; target="+eventWindow.id+"; focused="+focusedWindow.id);
 
         Bitmask keyButMask = getKeyButMask();
         keyButMask.unset(255);keyButMask.set(xServer.keyboard.eventModifierBits(keycode,false));
-        com.winlator.accessibility.NvdaDiagnosticLog.record("x.modifiers","phase=release; bits="+keyButMask.getBits());
+        if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled())com.winlator.accessibility.NvdaDiagnosticLog.record("x.modifiers","phase=release; bits="+keyButMask.getBits());
         short x = xServer.pointer.getX();
         short y = xServer.pointer.getY();
 

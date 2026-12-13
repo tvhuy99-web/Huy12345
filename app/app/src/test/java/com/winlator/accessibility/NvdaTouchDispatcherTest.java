@@ -16,6 +16,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28) @LooperMode(LooperMode.Mode.PAUSED)
 public class NvdaTouchDispatcherTest {
+    @org.junit.Before public void enableDiagnostics(){NvdaDiagnosticLog.shared().resetSession(true);}
+    @org.junit.After public void endDiagnostics(){NvdaDiagnosticLog.shared().resetSession(false);}
     private final List<String> gestures=new ArrayList<>();
     private final List<Boolean> locks=new ArrayList<>();
     private final NvdaGestureRecognizer recognizer=new NvdaGestureRecognizer(new Handler(Looper.getMainLooper()),1,(count,kind)->gestures.add(count+":"+kind));

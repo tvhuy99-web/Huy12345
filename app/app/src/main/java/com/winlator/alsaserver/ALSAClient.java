@@ -1,5 +1,7 @@
 package com.winlator.alsaserver;
 
+import com.winlator.accessibility.NvdaDiagnosticLog;
+
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -271,9 +273,10 @@ public class ALSAClient {
         release();
 
         if (!isValidBufferSize()) {
+            if(!NvdaDiagnosticLog.isEnabled())return;
             String details = "invalid params; rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; frameBytes=" + frameBytes;
             AudioDiagnosticState.recordPrepareResult(false, details);
-            com.winlator.accessibility.NvdaDiagnosticLog.record("audio.alsa.error", details);
+            NvdaDiagnosticLog.record("audio.alsa.error", details);
             return;
         }
 
@@ -326,9 +329,10 @@ public class ALSAClient {
         }
 
         if (audioTrack == null) {
+            if(!NvdaDiagnosticLog.isEnabled())return;
             String details = "prepare failed; rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes;
             AudioDiagnosticState.recordPrepareResult(false, details);
-            com.winlator.accessibility.NvdaDiagnosticLog.record("audio.alsa.error", details);
+            NvdaDiagnosticLog.record("audio.alsa.error", details);
             return;
         }
 
@@ -350,10 +354,10 @@ public class ALSAClient {
 
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
+        if(!NvdaDiagnosticLog.isEnabled())return;
         AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, actualTrackFrames);
         String details = "rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes + "; trackFrames=" + actualTrackFrames + "; floorFrames=" + minTargetFrames + "; capFrames=" + bufferCapacity + "; perf=" + usedPerformanceMode + "; usage=" + usedUsage + "; playState=" + audioTrack.getPlayState();
         AudioDiagnosticState.recordPrepareResult(true, details);
-        com.winlator.accessibility.NvdaDiagnosticLog.record("audio.alsa.prepare", details);
     }
 
     private AudioTrack buildAudioTrack(AudioAttributes attributes, AudioFormat format, int bufferSizeInBytes, int performanceMode) {
@@ -375,7 +379,7 @@ public class ALSAClient {
             if (track != null) {
                 try { track.release(); } catch (Exception ignored) {}
             }
-            com.winlator.accessibility.NvdaDiagnosticLog.record(
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record(
                 "audio.alsa.retry",
                 "perf=" + performanceMode + "; bufBytes=" + bufferSizeInBytes + "; err=" + e.getClass().getSimpleName()
             );
@@ -430,7 +434,7 @@ public class ALSAClient {
         if (audioTrack != null) {
             if (data.limit()==0) return;
             if (data.limit()%frameBytes!=0) {
-                AudioDiagnosticState.recordWriteError("incomplete PCM frame");
+                if(NvdaDiagnosticLog.isEnabled())AudioDiagnosticState.recordWriteError("incomplete PCM frame");
                 return;
             }
             normalizePcm(data,dataType);
@@ -439,11 +443,13 @@ public class ALSAClient {
                     audioTrack.play();
                 }
                 catch (Exception e) {
-                    AudioDiagnosticState.recordWriteError("play:" + e.getClass().getSimpleName());
+                    if(NvdaDiagnosticLog.isEnabled())AudioDiagnosticState.recordWriteError("play:" + e.getClass().getSimpleName());
                 }
             }
 
-            boolean nonZero = com.winlator.accessibility.NvdaDiagnosticLog.isEnabled() && hasNonZeroSample(data);
+            String diagnosticEpoch=NvdaDiagnosticLog.activeEpoch();
+            boolean nonZero = diagnosticEpoch!=null && hasNonZeroSample(data);
+            long startNs=diagnosticEpoch!=null?System.nanoTime():0;
             int totalWritten = 0;
             int bytesWritten;
             data.position(0);
@@ -452,14 +458,14 @@ public class ALSAClient {
                 try {
                     bytesWritten = audioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING);
                     if (bytesWritten <= 0) {
-                        if (bytesWritten < 0) AudioDiagnosticState.recordWriteError("write:" + bytesWritten);
+                        if (bytesWritten < 0 && NvdaDiagnosticLog.isEnabled())AudioDiagnosticState.recordWriteError("write:" + bytesWritten);
                         break;
                     }
                     totalWritten += bytesWritten;
 
                 }
                 catch (Exception e) {
-                    AudioDiagnosticState.recordWriteError("exc:" + e.getClass().getSimpleName());
+                    if(NvdaDiagnosticLog.isEnabled())AudioDiagnosticState.recordWriteError("exc:" + e.getClass().getSimpleName());
                     break;
                 }
             }
@@ -467,9 +473,10 @@ public class ALSAClient {
 
             // Evaluate once per guest period, independent of partial Android writes.
             if (totalWritten>0) adaptBufferSizeIfNeeded();
-            AudioDiagnosticState.recordWrite(totalWritten, nonZero);
-            int reportedFrames = actualTrackFrames;
-            AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, reportedFrames);
+            if(NvdaDiagnosticLog.current(diagnosticEpoch)){
+                AudioDiagnosticState.recordPeriod(diagnosticEpoch,totalWritten,nonZero,(System.nanoTime()-startNs)/1000,
+                    sampleRate,channels,lastUnderrunCount,actualTrackFrames);
+            }
             position += data.position();
             data.rewind();
         }
@@ -483,7 +490,7 @@ public class ALSAClient {
                 applyTrackBufferSize(adaptiveBufferController.getCurrentFrames());
         } catch (RuntimeException error) {
             if (adaptiveBufferController != null) adaptiveBufferController.resizeFailed();
-            AudioDiagnosticState.recordWriteError("underrun:"+error.getClass().getSimpleName());
+            if(NvdaDiagnosticLog.isEnabled())AudioDiagnosticState.recordWriteError("underrun:"+error.getClass().getSimpleName());
         }
     }
 
@@ -493,7 +500,7 @@ public class ALSAClient {
             appliedFrames=audioTrack.setBufferSizeInFrames(targetFrames);
         } catch(RuntimeException error) {
             appliedFrames=-1;
-            AudioDiagnosticState.recordWriteError("resize:"+error.getClass().getSimpleName());
+            if(NvdaDiagnosticLog.isEnabled())AudioDiagnosticState.recordWriteError("resize:"+error.getClass().getSimpleName());
         }
         if(appliedFrames>0) {
             actualTrackFrames=appliedFrames;

@@ -14,6 +14,25 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {28, 35})
 public class ALSAAdaptiveBufferTest {
+    @Test public void ignoresLateAudioAfterOffAndAfterReenable(){
+        com.winlator.accessibility.NvdaDiagnosticLog log=com.winlator.accessibility.NvdaDiagnosticLog.shared();
+        log.resetSession(true);
+        AudioDiagnosticState.reset();
+        String epoch=log.epoch();
+        try {
+            AudioDiagnosticState.recordPeriod(epoch,512,true,22000,48000,2,1,128);
+            assertTrue(AudioDiagnosticState.formatSummary().contains("periodPeakUs=22000"));
+            log.setEnabled(false);
+            AudioDiagnosticState.reset();
+            AudioDiagnosticState.recordPeriod(epoch,512,true,40000,48000,2,1,128);
+            log.setEnabled(true);
+            AudioDiagnosticState.recordPeriod(epoch,512,true,40000,48000,2,1,128);
+            assertFalse(AudioDiagnosticState.formatSummary().contains("periodPeakUs"));
+        } finally {
+            log.setEnabled(false);
+            AudioDiagnosticState.reset();
+        }
+    }
 
     @Test
     public void singleTransientUnderrunDoesNotInflateBuffer() {
@@ -126,7 +145,9 @@ public class ALSAAdaptiveBufferTest {
 
     @Test
     public void recordsLightweightPlaybackTelemetry() {
+        com.winlator.accessibility.NvdaDiagnosticLog.shared().resetSession(true);
         AudioDiagnosticState.recordPlaybackTelemetry(48000, 2, 3, 1024);
+        com.winlator.accessibility.NvdaDiagnosticLog.shared().setEnabled(false);
         assertEquals(48000, AudioDiagnosticState.getLastSampleRate());
         assertEquals(2, AudioDiagnosticState.getLastChannels());
         assertEquals(3, AudioDiagnosticState.getLastUnderrunCount());

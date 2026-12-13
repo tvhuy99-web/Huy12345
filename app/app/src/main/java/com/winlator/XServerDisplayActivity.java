@@ -1,5 +1,8 @@
 package com.winlator;
 
+import com.winlator.accessibility.NvdaDiagnosticLog;
+import com.winlator.accessibility.NvdaGestureDiagnostics;
+
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.ClipData;
@@ -190,6 +193,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         rootFS = RootFS.find(this);
 
         if (!isGenerateWineprefix()) {
+            beginToolSession();
             ContainerManager containerManager = new ContainerManager(this);
             container = containerManager.getContainerById(getIntent().getIntExtra("container_id", 0));
             containerManager.activateContainer(container);
@@ -253,9 +257,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             int[] limitedSize = graphicsPerformanceMode.limitSize(screenInfo.width, screenInfo.height);
             screenInfo = new ScreenInfo(limitedSize[0], limitedSize[1]);
-            if(com.winlator.accessibility.NvdaDiagnosticLog.isEnabled()) {
-                com.winlator.accessibility.NvdaDiagnosticLog.record("graphics.mode", "mode="+graphicsPerformanceMode.id+"; desktop="+screenInfo);
-                com.winlator.accessibility.NvdaDiagnosticLog.record("runtime.graphics", "driver="+graphicsDriver+"; dxwrapper="+dxwrapper);
+            if(NvdaDiagnosticLog.isEnabled()) {
+                NvdaDiagnosticLog.record("graphics.mode", "mode="+graphicsPerformanceMode.id+"; desktop="+screenInfo);
+                NvdaDiagnosticLog.record("runtime.graphics", "driver="+graphicsDriver+"; dxwrapper="+dxwrapper);
             }
 
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
@@ -278,6 +282,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onMapWindow(Window window) {
+                if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("x.window.map",
+                    "id="+window.id+"; renderable="+window.isRenderable()+"; desktop="+window.isDesktopWindow());
                 if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
                     xServerView.getRenderer().setCursorVisible(true);
                     preloaderDialog.closeOnUiThread();
@@ -300,19 +306,37 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onUnmapWindow(Window window) {
+                if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("x.window.unmap","id="+window.id);
                 changeFrameRatingVisibility(window, false);
             }
         });
 
         setupUI();
 
+        final String traceEpoch=NvdaDiagnosticLog.activeEpoch();
         Executors.newSingleThreadExecutor().execute(() -> {
-            if (!isGenerateWineprefix()) {
-                setupWineSystemFiles();
-                if (!graphicsPerformanceMode.isMaximum()) extractGraphicsDriverFiles();
-                changeWineAudioDriver();
+            long stageStart=NvdaDiagnosticLog.current(traceEpoch)?System.nanoTime():0;
+            String stage="wine.files";
+            try {
+                if (!isGenerateWineprefix()) {
+                    setupWineSystemFiles();
+                    stageStart=finishDiagnosticStage(traceEpoch,stage,stageStart);
+                    if (!graphicsPerformanceMode.isMaximum()) {
+                        stage="graphics.files";
+                        extractGraphicsDriverFiles();
+                        stageStart=finishDiagnosticStage(traceEpoch,stage,stageStart);
+                    }
+                    stage="audio.driver";
+                    changeWineAudioDriver();
+                    stageStart=finishDiagnosticStage(traceEpoch,stage,stageStart);
+                }
+                stage="environment.setup";
+                setupXEnvironment();
+                finishDiagnosticStage(traceEpoch,stage,stageStart);
+            } catch(RuntimeException failure) {
+                if(NvdaDiagnosticLog.current(traceEpoch))NvdaDiagnosticLog.error("startup.failed."+stage,failure);
+                throw failure;
             }
-            setupXEnvironment();
         });
     }
 
@@ -357,7 +381,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        com.winlator.accessibility.NvdaDiagnosticLog.record("android.window.focus","focused="+hasFocus);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("android.window.focus","focused="+hasFocus);
         if (!hasFocus) {
             if (nvdaTouch != null) nvdaTouch.cancelTouchInput();
             releaseAllInputSourcesSafely();
@@ -427,7 +451,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (guestAccessibilityManager != null && guestExplorationListener != null)
             guestAccessibilityManager.removeTouchExplorationStateChangeListener(guestExplorationListener);
         winHandler.stop();
-        if (environment != null) environment.stopEnvironmentComponents();
+        try {
+            if (environment != null) environment.stopEnvironmentComponents();
+        } finally {
+            endToolSession();
+        }
         ForegroundService.stopSession(this);
         super.onDestroy();
     }
@@ -528,12 +556,40 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return preferences;
     }
 
+    private static long finishDiagnosticStage(String epoch,String stage,long started) {
+        if(!NvdaDiagnosticLog.current(epoch))return 0;
+        long now=System.nanoTime();
+        NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"startup.stage","stage="+stage+"; elapsedUs="+((now-started)/1000));
+        return now;
+    }
+    private boolean toolSession;
+    private void beginToolSession() {
+        toolSession=true;
+        com.winlator.alsaserver.AudioDiagnosticState.reset();
+        NvdaDiagnosticLog.shared().resetSession(preferences.getBoolean(NvdaDiagnosticLog.PREF_ENABLED,false));
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("environment.start",
+            "shortcut="+getIntent().hasExtra("shortcut_path")+"; direct="+getIntent().hasExtra("exec_path"));
+    }
+
+    private void endToolSession() {
+        if(!toolSession)return;
+        toolSession=false;
+        NvdaDiagnosticLog.shared().setEnabled(false);
+        com.winlator.alsaserver.AudioDiagnosticState.reset();
+        NvdaGestureDiagnostics.deleteReport(this);
+        if(nvdaController!=null)nvdaController.purgeDiagnostics();
+    }
+
     private void exit() {
         if (nvdaTouch != null) nvdaTouch.close();
         if (nvdaController != null) nvdaController.close();
         if (guestAccessibility != null) guestAccessibility.close();
         winHandler.stop();
-        if (environment != null) environment.stopEnvironmentComponents();
+        try {
+            if (environment != null) environment.stopEnvironmentComponents();
+        } finally {
+            endToolSession();
+        }
 
         Intent intent = getIntent();
         if (intent.hasExtra("exec_path")) {
@@ -661,7 +717,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
         environment.addComponent(new NetworkInfoUpdateComponent());
 
-        com.winlator.alsaserver.AudioDiagnosticState.recordConfig(audioDriver, audioDriverConfig != null ? audioDriverConfig.toString() : "", wincomponents);
+        if(NvdaDiagnosticLog.isEnabled())com.winlator.alsaserver.AudioDiagnosticState.recordConfig(audioDriver, audioDriverConfig != null ? audioDriverConfig.toString() : "", wincomponents);
         if (audioDriver.equals(AudioDrivers.ALSA)) {
             envVars.put("ANDROID_ALSA_SERVER", rootPath+UnixSocketConfig.ALSA_SERVER_PATH);
             envVars.put("ANDROID_ASERVER_USE_SHM", ALSAClient.USE_SHARED_MEMORY ? "true" : "false");
@@ -824,7 +880,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
             else frameRating.reset();
         }
-        com.winlator.accessibility.NvdaDiagnosticLog.record("graphics.display", "hidden="+skipGraphicsRendering);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("graphics.display", "hidden="+skipGraphicsRendering);
         return getString(skipGraphicsRendering ? R.string.graphics_display_hidden : R.string.graphics_display_visible);
     }
     public boolean isGuestTouchExplorationEnabled() {

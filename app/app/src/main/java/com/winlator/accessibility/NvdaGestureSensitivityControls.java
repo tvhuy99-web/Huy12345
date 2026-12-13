@@ -61,7 +61,7 @@ final class NvdaGestureSensitivityControls {
         parent.addView(risky,new LinearLayout.LayoutParams(-1,-2));
         risky.setOnCheckedChangeListener((view,checked)->{
             preferences.edit().putBoolean(NvdaGesturePreferences.RISKY_RECOVERY,checked).apply();
-            NvdaDiagnosticLog.record("gesture.recovery.setting","allowRisky="+checked);
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recovery.setting","allowRisky="+checked);
         });
         Button reset=new Button(context);
         reset.setText(R.string.nvda_swipe_reset);
@@ -100,7 +100,7 @@ final class NvdaGestureSensitivityControls {
                 preferences.edit().putInt(key,distance?NvdaGesturePreferences.DISTANCE_ORDER[selected]:selected).apply();
                 if(distance)speed.setText(speedLabel(context,NvdaGesturePreferences.read(preferences)));
                 updateLabel(context,label,view,format,choices,selected);
-                NvdaDiagnosticLog.record("gesture.tuning",NvdaGesturePreferences.read(preferences).diagnostics());
+                if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.tuning",NvdaGesturePreferences.read(preferences).diagnostics());
             }
             @Override public void onStartTrackingTouch(SeekBar view) { }
             @Override public void onStopTrackingTouch(SeekBar view) { }

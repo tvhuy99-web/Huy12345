@@ -23,9 +23,9 @@ print('PASS: all runtime-nvda Python sources compile', flush=True)
 
 source = ast.parse(Path(__file__).with_name('winlatorStartup.py').read_text())
 plugin = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'GlobalPlugin')
-names = {'_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
+names = {'_write', '_diagnostic_loop', '_wake_diagnostics', '_read_diagnostic_policy', '_diagnostic_summary', '_trace_context', '_refresh_diagnostic_policy', '_enable_fault_log', '_close_fault_log', '_trace', '_flush_diagnostics', '_spoke', '_reply', '_key_loop', '_execute_key_on_gui', '_foreign_foreground', '_check_pending_key', '_key_cancelled', '_clean_key_cancellations', '_wfm_start', '_wfm_poll', '_close_window', '_close_poll', '_close_confirmation_poll', '_close_dialog_feedback', '_restore_launcher_if_orphaned', '_shell_feedback', 'chooseNVDAObjectOverlayClasses', '_trace_error', '_remember_external_key', '_external_feedback', '_game_observation_current', '_game_list_feedback', '_schedule_game_observation', '_run_game_observation', '_game_event', 'event_valueChange', 'event_gainFocus', '_window_feedback', '_announce_feedback', '_observe_launches', '_finish_launch_watch', '_observe_foreground_busy', '_clear_busy_watch'}
 methods = [node for node in plugin.body if isinstance(node, ast.FunctionDef) and node.name in names]
-namespace = dict(game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
+namespace = dict(threading=threading, game_list_sample=lambda identity, **kwargs:None, time=time, deque=deque, ctypes=ctypes, wintypes=wintypes, os=os, re=re, traceback=traceback, json=json, native_focus_identity=lambda:(77,123,88), shortcut_action=lambda text: 'close_window' if text=='alt+f4' else text)
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {'control_family', 'native_window_text', 'recover_legacy_text', 'dialog_brief', 'focus_native_control', 'native_edit_text', 'native_tab_targets', 'active_editable_prompt', 'send_targeted_edit', 'game_content_change', 'game_list_sample', 'window_class', 'foreground_is_orphaned', 'shell_feedback_text', 'shell_action', 'observed_process_activity', 'window_is_responsive', '_progress_milestone', '_busy_progress_milestone'}]
 exec(compile(ast.fix_missing_locations(ast.Module(body=[node for node in source.body if isinstance(node, ast.ClassDef) and node.name == 'IoCounters']+helpers+[ast.ClassDef(name='Trace', bases=[], keywords=[], body=methods, decorator_list=[])], type_ignores=[])), '<production diagnostics>', 'exec'), namespace)
 
@@ -54,6 +54,83 @@ class DiagnosticTests(unittest.TestCase):
         obj.saved = []
         obj._write = lambda name, data: obj.saved.append((name, data))
         return obj
+
+    def test_off_exits_worker_and_requires_explicit_wake(self):
+        obj = self.subject()
+        obj._diagnosticThread = None
+        obj._diagnosticStop = threading.Event()
+        obj._enable_fault_log = lambda: None
+        obj._diagnostic_summary = lambda: obj._trace('sample', 'active')
+        obj._diagnosticWriteLock = threading.RLock()
+        del obj._write
+        def wait_for(predicate):
+            deadline = time.monotonic()+3
+            while not predicate():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.01)
+        with tempfile.TemporaryDirectory() as path:
+            obj._config = path
+            policy = Path(path)/'winlator-diagnostic-control.txt'
+            journal = Path(path)/'winlator-diagnostics.json'
+            try:
+                for digit in ('b','d'):
+                    policy.write_text('on '+digit*32)
+                    self.assertIsNone(obj._diagnosticThread)
+                    self.assertFalse(journal.exists())
+                    obj._wake_diagnostics()
+                    wait_for(journal.exists)
+                    self.assertEqual(json.loads(journal.read_text())['epoch'],digit*32)
+                    policy.write_text('off '+'e'*32)
+                    wait_for(lambda: obj._diagnosticThread is None)
+                    self.assertFalse(obj._diagnosticEnabled)
+                    self.assertFalse(journal.exists())
+                    self.assertFalse(obj._diagnosticEvents)
+                    self.assertFalse(obj._write(journal.name,dict(epoch=digit*32)))
+                    self.assertFalse(journal.exists())
+                    self.assertFalse(Path(str(journal)+'.tmp').exists())
+            finally:
+                obj._diagnosticStop.set()
+                worker = obj._diagnosticThread
+                if worker is not None: worker.join(2)
+
+    def test_disabled_game_exit_no_json_no_exit_code_query_no_false_log_notice(self):
+        obj=self.subject()
+        obj._diagnosticEnabled=False
+        spoken=[]
+        obj._control_message=spoken.append
+        watch=dict(pid=12,name='Game.exe',root=77,started=time.monotonic()-7,
+                   processes={12:dict(handle=12,pid=12,created=100)},signature=None,warned=False,seenWindow=False)
+        obj._launchWatch['exit']=watch
+        with patch.dict(namespace, KERNEL32=types.SimpleNamespace(WaitForSingleObject=lambda *args:0,CloseHandle=lambda h:None),
+                        USER32=types.SimpleNamespace(GetForegroundWindow=lambda:77),
+                        process_snapshot=lambda:[],process_windows=lambda pids:[],
+                        json=types.SimpleNamespace(dumps=lambda *args,**kwargs:self.fail('OFF created JSON'))):
+            obj._observe_launches()
+        self.assertIn('đã thoát',spoken[0])
+        self.assertNotIn('nhật ký',spoken[0])
+        self.assertIsNone(watch['signature'])
+        self.assertFalse(obj._diagnosticEvents)
+        self.assertFalse(obj._launchWatch)
+
+    def test_game_exit_after_five_minutes_keeps_code_but_not_private_caption(self):
+        obj=self.subject()
+        states=[258,0]
+        kernel=types.SimpleNamespace(WaitForSingleObject=lambda *args:states.pop(0),
+            CloseHandle=lambda h:None,GetExitCodeProcess=lambda h,p:setattr(p._obj,'value',0xc0000005) or True)
+        obj._launchWatch['long']=dict(pid=12,name='Game.exe',root=77,started=time.monotonic()-601,
+            processes={12:dict(handle=12,pid=12,created=100)},signature=None,warned=False,seenWindow=False)
+        with patch.dict(namespace,KERNEL32=kernel,USER32=types.SimpleNamespace(GetForegroundWindow=lambda:88),
+                        process_snapshot=lambda:[],observed_process_activity=lambda h:(200,1,512),
+                        process_windows=lambda pids:[dict(pid=12,hwnd=88,visible=True,title='PRIVATE')] if pids else []):
+            obj._observe_launches()
+            self.assertIn('long',obj._launchWatch)
+            obj._observe_launches()
+        events=list(obj._diagnosticEvents)
+        self.assertNotIn('PRIVATE',str(events))
+        self.assertTrue(any(e['kind']=='process.activity' for e in events))
+        exit_event=[e for e in events if e['kind']=='process.observation'][-1]
+        self.assertEqual(json.loads(exit_event['details'])['processes'][0]['exitCode'],0xc0000005)
+        self.assertFalse(obj._launchWatch)
 
     def test_summary_is_disabled_without_touching_sources_and_records_bounded_snapshot(self):
         obj=self.subject()

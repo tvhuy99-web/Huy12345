@@ -136,7 +136,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 schedulePlaybackTimeout(id);
                 return true;
             }
-            timing.discard(id);
+            if(NvdaDiagnosticLog.isEnabled())timing.discard(id);
             return false;
         }
     },160);
@@ -286,7 +286,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         String langTag = preferences.getString(PREF_LANGUAGE, "vi-VN");
         primaryLocale = (langTag == null || langTag.isEmpty()) ? new Locale("vi", "VN") : Locale.forLanguageTag(langTag);
         String targetLang = primaryLocale.getLanguage();
-        NvdaDiagnosticLog.record("tts.voice","Choosing voices; engine="+activeEngine+"; lang="+primaryLocale.toLanguageTag());
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("tts.voice","Choosing voices; engine="+activeEngine+"; lang="+primaryLocale.toLanguageTag());
         ready=false;voices.clear();voice=null;
         int language=tts.setLanguage(primaryLocale);
         Voice preferred=tts.getVoice();Set<Voice> available=tts.getVoices();
@@ -302,7 +302,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             .thenComparing(Voice::isNetworkConnectionRequired)
             .thenComparing(v->!v.equals(preferred)).thenComparing(Comparator.comparingInt(Voice::getQuality).reversed())
             .thenComparingInt(Voice::getLatency).thenComparing(Voice::getName));
-        NvdaDiagnosticLog.record("tts.voices","selectedLanguage="+primaryLocale.toLanguageTag()+"; available="+voices.size());
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("tts.voices","selectedLanguage="+primaryLocale.toLanguageTag()+"; available="+voices.size());
         for(Voice candidate:voices) {
             if(tts.setVoice(candidate)==TextToSpeech.SUCCESS) {
                 voice=candidate;publishGameVoices(available);ready=true;failed=false;return;
@@ -329,7 +329,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     public int adjustVolume(int delta) {
         int next = Math.max(0, Math.min(100, getSavedVolume() + delta));
         preferences.edit().putInt(PREF_VOLUME, next).putBoolean(PREF_CUSTOM_PARAMS, true).apply();
-        NvdaDiagnosticLog.record("tts.volume.adjusted", "volume=" + next);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("tts.volume.adjusted", "volume=" + next);
         return next;
     }
     public List<TextToSpeech.EngineInfo> getEngines() {
@@ -353,7 +353,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             .putInt(PREF_VOLUME, cleanVolume)
             .putBoolean(PREF_CUSTOM_PARAMS, true)
             .apply();
-        NvdaDiagnosticLog.record("tts.settings.saved", "engine="+cleanEngine+"; lang="+cleanLang+"; voice="+cleanVoice+"; rate="+cleanRate+"; pitch="+cleanPitch+"; volume="+cleanVolume);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("tts.settings.saved", "engine="+cleanEngine+"; lang="+cleanLang+"; voice="+cleanVoice+"; rate="+cleanRate+"; pitch="+cleanPitch+"; volume="+cleanVolume);
         main.post(() -> {
             if (closed) return;
             String currentPkg = activeEngine.isEmpty() && tts != null && tts.getDefaultEngine() != null ? tts.getDefaultEngine() : activeEngine;
@@ -396,7 +396,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     int currentVoiceIndex() {return voices.indexOf(voice);}
     public void setActive(boolean value) {
-        active=value;NvdaDiagnosticLog.record("tts.lifecycle",value?"resuming":"suspended intentionally");
+        active=value;if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("tts.lifecycle",value?"resuming":"suspended intentionally");
         if(!value) {speech.reset();playback.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;}
         changed.run();
     }
@@ -497,7 +497,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private final Semaphore pcmSlot=new Semaphore(1);
 
     // Synchronous PCM requests run on a separate connection and never queue on the live TTS.
-    private void renderPcm(Peer client,JSONObject request) throws Exception {
+    private void renderPcm(Peer client,JSONObject request,String epoch,long received) throws Exception {
         String text=request.optString("text","");
         if(text.length()>16000)throw new IOException("PCM text too long");
         String requested=request.optString("voice","");
@@ -530,13 +530,20 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             int pitch=request.optInt("pitch",-1);
             pitch=pitch<0?getSavedPitch():Math.min(100,pitch);
             renderer.setPitch((float)Math.pow(2,(pitch-50)/50.0));
+            long prepared=NvdaDiagnosticLog.current(epoch)?System.nanoTime():0;
             PcmCapture capture=new PcmCapture();
             renderer.setOnUtteranceProgressListener(capture);
             temp=File.createTempFile("game-voice-", ".wav",context.getCacheDir());
             if (renderer.synthesizeToFile(text,new Bundle(),temp,"pcm")!=TextToSpeech.SUCCESS ||
                     !capture.done.get(10,TimeUnit.SECONDS) || !active || closed)
                 throw new IOException("PCM synthesis failed");
+            long rendered=NvdaDiagnosticLog.current(epoch)?System.nanoTime():0;
             capture.writeToPeer(client.output);
+            if(NvdaDiagnosticLog.current(epoch))NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"tts.pcm",
+                "api="+client.apiSource+"; bits="+client.apiBits+"; characters="+text.length()
+                +"; prepareUs="+((prepared-received)/1000)+"; synthesisUs="+((rendered-prepared)/1000)
+                +"; sendUs="+((System.nanoTime()-rendered)/1000)+"; rate="+capture.rate
+                +"; channels="+capture.channels+"; pcmBits="+capture.bits+"; bytes="+capture.samples.size());
         } finally {
             try { if (renderer!=null) renderer.shutdown(); }
             finally { if (temp!=null) temp.delete(); pcmSlot.release(); }
@@ -592,22 +599,41 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                     return;
                 }
                 if ("direct_pcm".equals(operation) && protocol2 && ("sral".equals(client.apiSource) || "sapi".equals(client.apiSource))) {
-                    renderPcm(client,message);
+                    try {
+                        renderPcm(client,message,diagnosticEpoch,received);
+                    } catch(Exception error) {
+                        if(NvdaDiagnosticLog.current(diagnosticEpoch))NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,
+                            "tts.pcm.failed","api="+client.apiSource+"; elapsedUs="+((System.nanoTime()-received)/1000)
+                            +"; error="+error.getClass().getSimpleName());
+                        throw error;
+                    }
                     return;
                 }
                 List<NvdaPlaybackCoordinator.Part> parts="direct_speak".equals(operation)?prepareLine(message):null;
-                FutureTask<JSONObject> task=new FutureTask<>(()->gameOperation(client,message,parts));
+                final boolean trace=NvdaDiagnosticLog.current(diagnosticEpoch)&&!"direct_status".equals(operation);
+                final long[] stages=trace?new long[]{System.nanoTime(),0,0}:null;
+                FutureTask<JSONObject> task=new FutureTask<>(()->{
+                    if(stages!=null&&NvdaDiagnosticLog.current(diagnosticEpoch))stages[1]=System.nanoTime();
+                    try {return gameOperation(client,message,parts);}
+                    finally {if(stages!=null&&NvdaDiagnosticLog.current(diagnosticEpoch))stages[2]=System.nanoTime();}
+                });
                 if(!main.post(task))throw new IOException("Speech host unavailable");
                 JSONObject reply;
                 try {reply=task.get(200,TimeUnit.MILLISECONDS);}
-                catch(TimeoutException e) {task.cancel(false);throw e;}
+                catch(TimeoutException e) {
+                    task.cancel(false);
+                    if(NvdaDiagnosticLog.current(diagnosticEpoch))NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,
+                        "tts.timeout","api="+client.apiSource+"; deadlineMs=200; elapsedUs="+((System.nanoTime()-received)/1000));
+                    throw e;
+                }
                 if(protocol2)client.send(reply);
                 if(diagnosticEpoch!=null&&NvdaDiagnosticLog.isEnabled()&&diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch())) {
                     if("direct_speak".equals(operation)||"direct_cancel".equals(operation)||"direct_release".equals(operation)) {
                         NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"tts.timing","api="+client.apiSource+
                             "; bits="+client.apiBits+"; operation="+operation+
                             "; seq="+reply.optLong("seq")+"; characters="+("direct_speak".equals(operation)?message.optString("text","").length():0)+
-                            "; receiveToReplyUs="+((System.nanoTime()-received)/1000)+
+                            "; prepareUs="+((stages[0]-received)/1000)+"; mainQueueUs="+((stages[1]-stages[0])/1000)+
+                            "; handlingUs="+((stages[2]-stages[1])/1000)+"; receiveToReplyUs="+((System.nanoTime()-received)/1000)+
                             "; status="+reply.optString("status"));
                     } else if("direct_status".equals(operation)&&!diagnosticEpoch.equals(client.statusLoggedEpoch)) {
                         client.statusLoggedEpoch=diagnosticEpoch;

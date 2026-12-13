@@ -57,9 +57,17 @@ public final class NvdaKeySender {
     }
     boolean send(NvdaShortcut shortcut,Runnable delivered,Runnable failed,
                  java.util.function.BooleanSupplier targetValid,Runnable pressed) {
+        return send(shortcut,delivered,failed,targetValid,pressed,null);
+    }
+    boolean send(NvdaShortcut shortcut,Runnable delivered,Runnable failed,
+                 java.util.function.BooleanSupplier targetValid,Runnable pressed,String commandId) {
         List<NvdaShortcut> steps=shortcut.steps;
         if(waiting.size()+steps.size()>16) {NvdaDiagnosticLog.record("keys.rejected","Queue full");return false;}
-        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("keys.queued",NvdaDiagnosticLog.shortcut(shortcut.canonical()));
+        final String trace=NvdaDiagnosticLog.activeEpoch();
+        final long queued=trace!=null?System.nanoTime():0;
+        if(trace!=null)NvdaDiagnosticLog.record("keys.queued","batch="+queued
+            +"; command="+(commandId==null?"direct":commandId)+"; depth="+waiting.size()
+            +"; steps="+steps.size()+"; shortcut="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
         // A failed step invalidates the rest of this sequence, never a later request.
         final class Sequence implements Runnable {
             boolean aborted;
@@ -74,20 +82,28 @@ public final class NvdaKeySender {
         for(int i=0;i<steps.size();i++) {
             final NvdaShortcut step=steps.get(i);
             final boolean isLast=(i==steps.size()-1);
+            final int stepNumber=i+1;
             waiting.add(()->{
                 if(sequence!=null&&sequence.aborted) {busy=false;next();return;}
                 if(targetValid!=null&&!targetValid.getAsBoolean()) {
                     busy=false;onFailure.run();next();return;
                 }
                 int request=generation;
+                final long began=NvdaDiagnosticLog.current(trace)?System.nanoTime():0;
                 try {
                     for(String modifier:step.modifiers)press(key(modifier));
                     int before=owned.size();
                     for(String k:step.keys)press(key(k));
                     if(pressed!=null&&owned.size()>before)pressed.run();
+                    final long down=began!=0&&NvdaDiagnosticLog.current(trace)?System.nanoTime():0;
                     release=()->{
+                        long up=down!=0&&NvdaDiagnosticLog.current(trace)?System.nanoTime():0;
                         boolean released=releaseOwned();busy=false;release=null;
-                        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record(released?"keys.delivered":"keys.failed",NvdaDiagnosticLog.shortcut(step.canonical()));
+                        if(up!=0&&NvdaDiagnosticLog.current(trace))NvdaDiagnosticLog.shared().appendIfCurrent(trace,"keys.step",
+                            "batch="+queued+"; step="+stepNumber+"; queueUs="+((began-queued)/1000)
+                            +"; pressUs="+((down-began)/1000)+"; holdUs="+((up-down)/1000)
+                            +"; releaseUs="+((System.nanoTime()-up)/1000)+"; released="+released);
+                        if(NvdaDiagnosticLog.current(trace))NvdaDiagnosticLog.record(released?"keys.delivered":"keys.failed",NvdaDiagnosticLog.shortcut(step.canonical()));
                         if(request==generation) {
                             if(!released)onFailure.run();
                             else if(isLast)delivered.run();
@@ -189,7 +205,7 @@ public final class NvdaKeySender {
             default:return NvdaDiagnosticLog.shortcut(key.name().substring(4));
         }
     }
-    public void cancel() {NvdaDiagnosticLog.record("keys.cancel","Release owned keys; queued="+waiting.size()+"; held="+persistentHeld.size());generation++;endSlide();waiting.clear();if(release!=null)handler.removeCallbacks(release);release=null;releaseOwned();releaseHeldKeys();busy=false;}
+    public void cancel() {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("keys.cancel","Release owned keys; queued="+waiting.size()+"; held="+persistentHeld.size());generation++;endSlide();waiting.clear();if(release!=null)handler.removeCallbacks(release);release=null;releaseOwned();releaseHeldKeys();busy=false;}
     public static XKeycode key(String key) {
         String name;
         switch(key) {

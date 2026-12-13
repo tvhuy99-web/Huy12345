@@ -17,6 +17,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28) @LooperMode(LooperMode.Mode.PAUSED)
 public class NvdaGestureRecognizerTest {
+    @org.junit.Before public void enableDiagnostics(){NvdaDiagnosticLog.shared().resetSession(true);}
+    @org.junit.After public void endDiagnostics(){NvdaDiagnosticLog.shared().resetSession(false);}
     private final List<String> commands=new ArrayList<>();
     private final NvdaGestureRecognizer detector=new NvdaGestureRecognizer(new Handler(Looper.getMainLooper()),1,
         (count,kind)->commands.add(count+":"+kind));

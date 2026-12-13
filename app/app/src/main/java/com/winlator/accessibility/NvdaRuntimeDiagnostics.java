@@ -18,8 +18,22 @@ public final class NvdaRuntimeDiagnostics {
         String current=log.epoch();
         writePolicy(config,current,log.enabled());
         cleanObsolete(config,current);
-        if(!log.enabled())new File(config,"winlator-diagnostics.json").delete();
+        if(!log.enabled()){
+            new File(config,"winlator-diagnostics.json").delete();
+            new File(config,"winlator-diagnostics.json.tmp").delete();
+        }
         else log.appendIfCurrent(current,"diagnostic.policy","published=true; enabled=true; epoch="+current);
+    }
+    // Only delete files owned by this bridge. Never touch Wine, Box64, user files or the key mailbox.
+    public synchronized void purge(File config) {
+        session=epoch="";
+        last=launcherOffset=faultOffset=0;
+        if(!config.isDirectory())return;
+        new File(config,CONTROL).delete();
+        new File(config,CONTROL+".tmp").delete();
+        new File(config,"winlator-diagnostics.json").delete();
+        new File(config,"winlator-diagnostics.json.tmp").delete();
+        cleanObsolete(config,"");
     }
     public synchronized void revoke(File config) throws IOException {
         if(config.isDirectory())writePolicy(config,log.epoch(),false);
@@ -38,7 +52,7 @@ public final class NvdaRuntimeDiagnostics {
     }
     private static void cleanObsolete(File config,String current) {
         File[] obsolete=config.listFiles((dir,name)->(
-            name.matches("winlator-(launcher|fault)-[a-f0-9]{32}\\.log")&&!name.endsWith(current+".log"))
+            name.matches("winlator-(launcher|fault)-[a-f0-9]{32}\\.log")&&(current.isEmpty()||!name.endsWith(current+".log")))
             ||name.equals("winlator-nvda-fault.log"));
         if(obsolete!=null)for(File file:obsolete)file.delete();
         new File(config.getParentFile(),"winlator-nvda-launcher.log").delete();
@@ -50,7 +64,13 @@ public final class NvdaRuntimeDiagnostics {
             boolean ok=age>=-5&&age<=15&&session.equals(state.optString("session"))
                 &&expected.equals(state.optString("diagnosticEpoch"))&&state.has("diagnosticEnabled")
                 &&state.getBoolean("diagnosticEnabled")==enabled;
-            if(ok)cleanObsolete(config,expected);
+            if(ok){
+                cleanObsolete(config,expected);
+                if(!enabled){
+                    new File(config,"winlator-diagnostics.json").delete();
+                    new File(config,"winlator-diagnostics.json.tmp").delete();
+                }
+            }
             return ok;
         }catch(Exception ignored){return false;}
     }
@@ -106,7 +126,7 @@ public final class NvdaRuntimeDiagnostics {
             JSONObject event=events.getJSONObject(i);long id=event.getLong("seq");
             if(id<=last)continue;
             if(id>last+1)log.appendIfCurrent(current,"nvda.gap","Bản ghi NVDA không nhận kịp: "+(id-last-1));
-            if(!log.appendIfCurrent(current,"nvda."+event.getString("kind"),"nvda#"+id+"; producerTimeMs="+Math.round(event.optDouble("time",0)*1000)+"; part="+event.optInt("part",1)+"/"+event.optInt("parts",1)+"; "+event.getString("details")))return;
+            if(!log.appendIfCurrent(current,"nvda."+event.getString("kind"),"nvda#"+id+"; producerTimeMs="+Math.round(event.optDouble("time",0)*1000)+"; producerMonoUs="+event.optLong("monoUs",-1)+"; part="+event.optInt("part",1)+"/"+event.optInt("parts",1)+"; "+event.getString("details")))return;
             last=id;
         }
     }

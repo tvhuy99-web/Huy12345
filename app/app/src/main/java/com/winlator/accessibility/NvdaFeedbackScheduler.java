@@ -11,14 +11,14 @@ public final class NvdaFeedbackScheduler {
     public NvdaFeedbackScheduler(Handler handler,Reader reader) {this.handler=handler;this.reader=reader;}
     public void request(String triggerId) {
         if(triggerId==null||triggerId.isEmpty()||triggerId.equals(latest)||triggerId.equals(inFlight))return;
-        if(latest!=null)NvdaDiagnosticLog.record("feedback.superseded","trigger="+latest+"; replacement="+triggerId+"; stage=waiting");
+        if(latest!=null&&NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("feedback.superseded","trigger="+latest+"; replacement="+triggerId+"; stage=waiting");
         latest=triggerId;handler.removeCallbacks(start);
         if(inFlight==null)handler.postDelayed(start,20);
     }
     private void start() {
         if(inFlight!=null||latest==null)return;
         String id=latest;latest=null;inFlight=id;long ticket=++serial;
-        NvdaDiagnosticLog.record("feedback.request","trigger="+id+"; read-only observation");
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("feedback.request","trigger="+id+"; read-only observation");
         try {
             reader.read(id,()->handler.post(()->complete(ticket,id)));
         } catch(RuntimeException error) {
@@ -37,8 +37,8 @@ public final class NvdaFeedbackScheduler {
     }
     public void cancel() {
         serial++;
-        if(latest!=null)NvdaDiagnosticLog.record("feedback.cancelled","trigger="+latest+"; stage=waiting");
-        if(inFlight!=null)NvdaDiagnosticLog.record("feedback.cancelled","trigger="+inFlight+"; stage=in-flight");
+        if(latest!=null&&NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("feedback.cancelled","trigger="+latest+"; stage=waiting");
+        if(inFlight!=null&&NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("feedback.cancelled","trigger="+inFlight+"; stage=in-flight");
         latest=null;inFlight=null;handler.removeCallbacks(start);
     }
 }

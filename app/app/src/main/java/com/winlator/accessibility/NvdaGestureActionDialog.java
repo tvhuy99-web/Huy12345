@@ -126,18 +126,19 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         }
         display(dialog,false,automatic);input.requestFocus();
         if(automatic) {
-            NvdaDiagnosticLog.record("ui.edit.shown","showing="+dialog.isShowing()+"; password="+password);
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.edit.shown","showing="+dialog.isShowing()+"; password="+password);
             input.postDelayed(()->{
                 if(!dialog.isShowing())return;
                 input.requestFocus();
                 AccessibilitySupport.focusDialog(input);
                 android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
                 boolean requested=ime!=null&&ime.showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-                NvdaDiagnosticLog.record("ui.edit.keyboard.request","requested="+requested+"; inputFocus="+input.hasFocus()+"; windowFocus="+input.hasWindowFocus());
-                input.postDelayed(()->{
-                    if(!dialog.isShowing()||android.os.Build.VERSION.SDK_INT<30)return;
+                if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.edit.keyboard.request","requested="+requested+"; inputFocus="+input.hasFocus()+"; windowFocus="+input.hasWindowFocus());
+                String diagnosticEpoch=NvdaDiagnosticLog.activeEpoch();
+                if(diagnosticEpoch!=null)input.postDelayed(()->{
+                    if(!NvdaDiagnosticLog.current(diagnosticEpoch)||!dialog.isShowing()||android.os.Build.VERSION.SDK_INT<30)return;
                     android.view.WindowInsets insets=input.getRootWindowInsets();
-                    NvdaDiagnosticLog.record("ui.edit.keyboard.visibility",insets==null?"unknown":"visible="+insets.isVisible(android.view.WindowInsets.Type.ime()));
+                    if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.edit.keyboard.visibility",insets==null?"unknown":"visible="+insets.isVisible(android.view.WindowInsets.Type.ime()));
                 },400);
             },150);
         }

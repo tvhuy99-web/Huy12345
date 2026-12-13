@@ -25,7 +25,7 @@ public final class NvdaTouchDispatcher {
             if(action==MotionEvent.ACTION_DOWN)lastLoggedMove=0;
             if(action!=MotionEvent.ACTION_MOVE||lastLoggedMove==0||event.getEventTime()-lastLoggedMove>=100) {
                 if(action==MotionEvent.ACTION_MOVE)lastLoggedMove=event.getEventTime();
-                NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
+                NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; dispatchLagMs="+(android.os.SystemClock.uptimeMillis()-event.getEventTime())+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
             }
         }
         if(action==MotionEvent.ACTION_DOWN) {

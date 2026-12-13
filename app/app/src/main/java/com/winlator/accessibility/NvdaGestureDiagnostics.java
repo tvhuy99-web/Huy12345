@@ -13,11 +13,12 @@ public final class NvdaGestureDiagnostics {
         new File(new File(context.getFilesDir(),"diagnostics"),"nhat-ky-winlator.txt").delete();
     }
     static String report(Context context,String details) throws Exception {
+        if(!NvdaDiagnosticLog.isEnabled())throw new IOException("Diagnostics disabled");
         PackageInfo info=context.getPackageManager().getPackageInfo(context.getPackageName(),0);
         String header="Nhật ký công cụ Winlator "+info.versionName+" ("+info.versionCode+")"
             +"\nThiết bị: "+Build.MANUFACTURER+" "+Build.MODEL
             +"; Android "+Build.VERSION.RELEASE+"; API "+Build.VERSION.SDK_INT
-            +"\nGhi từ lần mở ứng dụng này; thời gian UTC. Nội dung gõ trực tiếp và ô mật khẩu được che."
+            +"\nPhiên môi trường hiện tại. Thời gian UTC. monoUs và producerMonoUs là đồng hồ riêng của Android và NVDA, không trừ trực tiếp hai số này. Nội dung gõ trực tiếp và ô mật khẩu được che."
             +"\nGhi nhật ký tại thời điểm xuất: "+(NvdaDiagnosticLog.isEnabled()?"bật":"tắt")
             +"\nCPU tính theo một lõi; số đo không khả dụng không phải số 0. Callback TTS không phải âm thanh tại loa."
             +"\n"+com.winlator.alsaserver.AudioDiagnosticState.formatSummary()+"\n"+details;
@@ -40,6 +41,7 @@ public final class NvdaGestureDiagnostics {
         catch(Exception e) {NvdaDiagnosticLog.error("diagnostic.share.failed",e);return false;}
     }
     static File writeReport(Context context,String value) throws IOException {
+        if(!NvdaDiagnosticLog.isEnabled())throw new IOException("Diagnostics disabled");
         if(value.length()>NvdaDiagnosticLog.MAX_CHARACTERS)throw new IOException("Diagnostic limit exceeded");
         File directory=new File(context.getFilesDir(),"diagnostics");
         if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("Cannot create diagnostic folder");

@@ -44,6 +44,11 @@ def exercise_diagnostic_switch(config, logs):
     assert not journal.exists(), 'Journal was recreated while logging was disabled'
     assert not (config/('winlator-fault-'+'b'*32+'.log')).exists()
     publish('on '+'c'*32)
+    state = json.loads((config/'winlator-key-status.json').read_text())
+    temporary = config/'winlator-command.tmp'
+    temporary.write_text(json.dumps(dict(version=1, session=state['session'], id='c'*32,
+                                         created=time.time(), action='diagnostic_policy', text='')))
+    os.replace(temporary, config/'winlator-command.json')
     wait_for(lambda:json.loads(journal.read_text())['epoch']=='c'*32 and json.loads((config/'winlator-key-status.json').read_text())['diagnosticEpoch']=='c'*32 and json.loads((config/'winlator-key-status.json').read_text())['diagnosticEnabled'])
     print('PASS: disabling diagnostics stops guest journal writes while key heartbeat stays live; enabling starts a fresh epoch',flush=True)
 

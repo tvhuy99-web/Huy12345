@@ -313,11 +313,7 @@ def process_windows(pids):
         pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if pid.value not in pids:
             return True
-        title = ctypes.create_unicode_buffer(256); kind = ctypes.create_unicode_buffer(128)
-        USER32.GetWindowTextW(hwnd, title, len(title)); USER32.GetClassNameW(hwnd, kind, len(kind))
-        rows.append(dict(pid=pid.value, hwnd=int(hwnd), title=title.value, kind=kind.value,
-                         visible=bool(USER32.IsWindowVisible(hwnd)), enabled=bool(USER32.IsWindowEnabled(hwnd)),
-                         foreground=hwnd == USER32.GetForegroundWindow()))
+        rows.append(dict(pid=pid.value, hwnd=int(hwnd), visible=bool(USER32.IsWindowVisible(hwnd))))
         return len(rows) < 64
     with _ENUM_LOCK:
         USER32.EnumWindows(visit, 0)
@@ -753,7 +749,7 @@ def dialog_brief(text, previous_registration_failure=False):
         return 'Không hoàn tất được việc đăng ký thư viện .NET: môi trường chưa triển khai chức năng này. Có thể đọc đầy đủ thông báo trong phần Đọc màn hình.'
     if len(text) > 300 and re.search(r'(?:\r?\n| )\s*at [A-Za-z_][\w.]+\s*\(', text):
         first = text.splitlines()[0][:240]
-        return first + '. Có chi tiết kỹ thuật trong nhật ký và mục Đọc đầy đủ thông báo.'
+        return first + '. Có chi tiết kỹ thuật trong mục Đọc đầy đủ thông báo.'
     return recover_legacy_text(text)
 
 def native_window_snapshot():
@@ -1552,8 +1548,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._commandTimer = None
         self._feedbackTimer = None
         pre_speech.register(self._spoke)
-        self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
-        self._diagnosticThread.start()
+        self._diagnosticThread = None
+        self._refresh_diagnostic_policy()
+        if self._diagnosticEnabled:
+            self._wake_diagnostics()
         self._nativeHookReceiver = None
         self._nativeHookTimer = None
         self._nativeHookPending = None
@@ -1568,7 +1566,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 pass
             self._faultFile = None
 
-    def _refresh_diagnostic_policy(self):
+    def _read_diagnostic_policy(self):
         enabled = False
         epoch = ''
         try:
@@ -1578,6 +1576,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 enabled, epoch = policy[0] == 'on', policy[1]
         except (OSError, UnicodeError):
             pass
+        return enabled, epoch
+
+    def _refresh_diagnostic_policy(self):
+        enabled, epoch = self._read_diagnostic_policy()
         with self._diagnosticLock:
             if enabled == self._diagnosticEnabled and epoch == self._diagnosticEpoch:
                 return
@@ -1591,6 +1593,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._diagnosticCpu = None
             self._diagnosticProvider = None
             self._diagnosticWindowSummary = None
+            for watch in list(getattr(self, '_launchWatch', {}).values()):
+                watch['signature'] = None
+                watch.pop('diagnosticActivity', None)
             self._diagnosticEpoch = epoch
             try:
                 os.remove(os.path.join(self._config, 'winlator-diagnostics.json'))
@@ -1654,7 +1659,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     clsList[:] = [c for c in clsList if 'UIA' not in getattr(c, '__name__', '')]
                     if WinlatorNativeControl not in clsList:
                         clsList.insert(0, WinlatorNativeControl)
-                    self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
+                    if self._diagnosticEnabled:
+                        self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
                     return
             unknown = obj.role == controlTypes.Role.UNKNOWN or any(cls.__dict__.get('role') == controlTypes.Role.UNKNOWN for cls in clsList)
             if unknown and getattr(obj, 'IAccessibleChildID', 0) == 0:
@@ -1662,7 +1668,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 sq = getattr(self, '_safeQuery', None)
                 if sq is not None:
                     qres = sq.execute(native_role, hwnd)
-                    if getattr(self, '_diagnosticEnabled', True):
+                    if getattr(self, '_diagnosticEnabled', False):
                         self._trace('safequery.result', 'operation=native_role; status=%s; elapsedMs=%.2f' % (qres.status, getattr(qres, 'elapsed', 0)*1000))
                     if qres.timed_out:
                         if guard is not None and is_uia:
@@ -1676,22 +1682,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     role = native_role(hwnd)
                 if role:
                     clsList.insert(0, WinlatorNativeControl)
-                    self._trace('role.repair', 'api=' + type(obj).__name__ + '; hwnd=' + str(int(hwnd or 0)) + '; role=' + role + '; replacing=' + ','.join(cls.__name__ for cls in clsList[1:]))
+                    if self._diagnosticEnabled:
+                        self._trace('role.repair', 'api=' + type(obj).__name__ + '; hwnd=' + str(int(hwnd or 0)) + '; role=' + role + '; replacing=' + ','.join(cls.__name__ for cls in clsList[1:]))
         except Exception as error:
-            self._trace('role.error', type(error).__name__)
+            if self._diagnosticEnabled:
+                self._trace('role.error', type(error).__name__)
 
     def _trace(self, kind, details):
-        if not getattr(self, '_diagnosticEnabled', True):
+        if not getattr(self, '_diagnosticEnabled', False):
             return
         value = str(details)
         with self._diagnosticLock:
-            if not getattr(self, '_diagnosticEnabled', True):
+            if not getattr(self, '_diagnosticEnabled', False):
                 return
             for start in range(0, max(1, len(value)), 4000):
                 part = value[start:start+4000]
                 self._diagnosticSequence += 1
                 event = dict(seq=self._diagnosticSequence, kind=kind, details=part,
-                             part=start//4000+1, parts=max(1, (len(value)+3999)//4000), time=round(time.time(), 3))
+                             part=start//4000+1, parts=max(1, (len(value)+3999)//4000), time=round(time.time(), 3), monoUs=int(time.monotonic()*1000000))
                 self._diagnosticEvents.append(event)
                 self._diagnosticCharacters += len(part) + 180
                 while self._diagnosticCharacters > 32000:
@@ -1713,7 +1721,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return True
 
     def _trace_context(self, reason, obj=None, windows=False):
-        if not getattr(self, '_diagnosticEnabled', True):
+        if not getattr(self, '_diagnosticEnabled', False):
             return
         try:
             hwnd = USER32.GetForegroundWindow()
@@ -1792,9 +1800,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._trace_context('NVDA gainFocus', obj)
 
     def _flush_diagnostics(self, force=False):
+        if not getattr(self, '_diagnosticEnabled', False):
+            return
         with self._diagnosticLock:
             now = time.monotonic()
-            if not getattr(self, '_diagnosticEnabled', True) or not self._diagnosticDirty or (not force and now-self._diagnosticFlush < .2):
+            if self._closed or not self._diagnosticEnabled or not self._diagnosticDirty or (not force and now-self._diagnosticFlush < .2):
                 return
             frame = dict(version=1, session=self._session, epoch=getattr(self, '_diagnosticEpoch', ''), events=list(self._diagnosticEvents))
             self._diagnosticDirty = False
@@ -1850,19 +1860,32 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 for category, value in rows:
                     self._trace(category, json.dumps(value, ensure_ascii=False, sort_keys=True))
 
+    def _wake_diagnostics(self):
+        # A single owner reads policy and writes the journal. OFF has no timer or worker.
+        with self._diagnosticLock:
+            if self._closed or self._diagnosticThread is not None:
+                return
+            self._diagnosticThread = threading.Thread(target=self._diagnostic_loop, name='WinlatorDiagnostics', daemon=True)
+            self._diagnosticThread.start()
+
     def _diagnostic_loop(self):
-        while not self._diagnosticStop.is_set():
-            try:
-                self._refresh_diagnostic_policy()
-                if self._diagnosticEnabled:
-                    try:
-                        self._diagnostic_summary()
-                    except Exception as error:
-                        self._trace('diagnostic.summary.error', type(error).__name__)
+        try:
+            while not self._diagnosticStop.is_set():
+                with self._diagnosticLock:
+                    self._refresh_diagnostic_policy()
+                    if not self._diagnosticEnabled or self._closed:
+                        self._diagnosticThread = None
+                        return
+                try:
+                    self._diagnostic_summary()
                     self._flush_diagnostics()
-            except Exception:
-                pass
-            self._diagnosticStop.wait(.2 if self._diagnosticEnabled else .5)
+                except Exception as error:
+                    self._trace('diagnostic.summary.error', type(error).__name__)
+                self._diagnosticStop.wait(.2)
+        finally:
+            with self._diagnosticLock:
+                if self._diagnosticThread is threading.current_thread():
+                    self._diagnosticThread = None
 
     def _spoke(self, speechSequence, **kwargs):
         protected = self._protected_focus()
@@ -1892,12 +1915,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if isinstance(part, str):
                     recovered = recover_legacy_text(part)
                     if recovered != part:
-                        if getattr(self, '_diagnosticEnabled', True):
+                        if getattr(self, '_diagnosticEnabled', False):
                             self._trace('encoding.repair', json.dumps(dict(raw=part, spoken=recovered, source='reversible-display-repair'), ensure_ascii=False))
                         speechSequence[index] = recovered
         if any(isinstance(part, str) and part.strip() for part in speechSequence):
-            if getattr(self, '_diagnosticEnabled', True):
-                self._trace('speech', '[protected or unknown focus: speech hidden]' if protected else ' '.join(part for part in speechSequence if isinstance(part, str)))
+            if getattr(self, '_diagnosticEnabled', False):
+                self._trace('speech', '[protected or unknown focus: speech hidden]' if protected else
+                            ' '.join(part for part in speechSequence if isinstance(part, str)))
             self._lastSpeech = time.monotonic()
             if not self._controlSpeech and not self._bridgeSpeech:
                 self._lastNaturalSpeech = self._lastSpeech
@@ -1950,7 +1974,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._diagnosticSummaryAt = 0
                 self._nativeHookTimer = wx.CallLater(50, self._poll_native_hooks)
             except Exception as error:
-                self._trace('native.hook.error', type(error).__name__)
+                if self._diagnosticEnabled:
+                    self._trace('native.hook.error', type(error).__name__)
 
     def _poll_native_hooks(self):
         if self._closed or self._nativeHookReceiver is None:
@@ -1966,7 +1991,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(actual_pid))
                 if actual_pid.value != pid or USER32.GetAncestor(hwnd, 2) != root:
                     continue
-                self._trace('native.hook.received', f'kind={typ}; pid={ep}; hwnd={hwnd}; seq={seq}; protected={bool(flags & 2)}')
+                if self._diagnosticEnabled:
+                    self._trace('native.hook.received', f'kind={typ}; pid={ep}; hwnd={hwnd}; seq={seq}; protected={bool(flags & 2)}')
                 if typ == 2 or flags & 2:
                     self._nativeHookPending = None
                     continue
@@ -1984,11 +2010,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                             self._bridgeSpeech += 1
                             try:
                                 ui.message(text)
-                                self._trace('native.hook.fallback', f'kind={typ}; seq={seq}')
+                                if self._diagnosticEnabled:
+                                    self._trace('native.hook.fallback', f'kind={typ}; seq={seq}')
                             finally:
                                 self._bridgeSpeech -= 1
         except Exception as error:
-            self._trace('native.hook.error', type(error).__name__)
+            if self._diagnosticEnabled:
+                self._trace('native.hook.error', type(error).__name__)
         finally:
             if not self._closed:
                 self._nativeHookTimer = wx.CallLater(50, self._poll_native_hooks)
@@ -2060,7 +2088,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._launcherRecoveryAt = now
             launched = _launch_winlator_exe(r'C:\winlator-nvda\launcher\winlator-launcher.exe')
             self._launcherLaunchPending = bool(launched)
-            self._trace('launcher.recovery', 'state=' + ('launch-requested' if launched else 'launch-failed'))
+            if self._diagnosticEnabled:
+                self._trace('launcher.recovery', 'state=' + ('launch-requested' if launched else 'launch-failed'))
             if announce and launched:
                 self._announce_feedback('Đang mở Màn hình chính.')
             return False
@@ -2085,7 +2114,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return False
         self._launcherRecoveryAttempts = 0
         self._launcherLaunchPending = False
-        self._trace('launcher.recovery', 'state=restored; hwnd=' + str(int(launcher)))
+        if self._diagnosticEnabled:
+            self._trace('launcher.recovery', 'state=restored; hwnd=' + str(int(launcher)))
         if announce:
             item = native_focus_text()
             self._announce_feedback('Màn hình chính. ' + item if item else 'Màn hình chính.')
@@ -2121,7 +2151,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._bridgeSpeech -= 1
 
     def _trace_error(self, kind, error, **context):
-        if not getattr(self, '_diagnosticEnabled', True):
+        if not getattr(self, '_diagnosticEnabled', False):
             return
         context.update(type=type(error).__name__, errno=getattr(error, 'errno', None),
                        winerror=getattr(error, 'winerror', None),
@@ -2129,7 +2159,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                for row in traceback.extract_tb(error.__traceback__)[-8:]])
         if hasattr(error, 'controlQuery'):
             context['controlQuery'] = error.controlQuery
-        if getattr(self, '_diagnosticEnabled', True):
+        if getattr(self, '_diagnosticEnabled', False):
             self._trace(kind, json.dumps(context, ensure_ascii=False))
 
     def _remember_external_key(self, request):
@@ -2145,9 +2175,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                           shortcut=request.get('text', ''), focus=focus, gameSample=sample,
                                           keyChannel=bool(request.get('_keyChannel'))))
         if sample is not None:
-            self._trace('feedback.baseline', 'trigger=' + request['id'] + '; count=' + str(sample['count'])
-                        + '; selected=' + str(sample['item'][0] if sample['item'] else -1)
-                        + '; labels=' + str(len(sample['labels'])))
+            if self._diagnosticEnabled:
+                self._trace('feedback.baseline', 'trigger=' + request['id'] + '; count=' + str(sample['count'])
+                            + '; selected=' + str(sample['item'][0] if sample['item'] else -1)
+                            + '; labels=' + str(len(sample['labels'])))
 
     def _control_message(self, text):
         self._controlSpeech += 1
@@ -2159,21 +2190,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def _reply(self, request, ok, effect='handled', text=None):
         if effect == 'external':
             self._remember_external_key(request)
-        elapsed = round((time.monotonic()-request.get('_acceptedAt', time.monotonic()))*1000)
-        reply = dict(version=1, session=self._session, id=request.get('id',''), ok=bool(ok), effect=effect,
-                     processingMs=elapsed)
+        reply = dict(version=1, session=self._session, id=request.get('id',''), ok=bool(ok), effect=effect)
+        if self._diagnosticEnabled:
+            accepted = request.get('_acceptedAt')
+            elapsed = round((time.monotonic()-accepted)*1000) if accepted is not None else None
         if text is not None:
             reply['text'] = text[:2048]
         if request.get('_keyChannel') and self._latestKeyId not in (None, request.get('id')):
-            self._trace('reply.stale', 'id=' + request.get('id','') + '; not overwriting the newer key acknowledgement')
+            if self._diagnosticEnabled:
+                self._trace('reply.stale', 'id=' + request.get('id','') + '; not overwriting the newer key acknowledgement')
         else:
             self._write('winlator-key-reply.json' if request.get('_keyChannel') else 'winlator-reply.json', reply)
-        self._trace('reply', 'id=' + request.get('id','') + '; ok=' + str(bool(ok)) + '; effect=' + effect + '; processingMs=' + str(elapsed))
-        phase = 'route acknowledgement; X outcome logged separately' if effect == 'external' else 'after ' + request.get('action','')
-        if request.get('_keyChannel'):
-            self._trace('context', phase + '; id=' + request.get('id', ''))
-        else:
-            self._trace_context(phase, windows=False)
+        if self._diagnosticEnabled:
+            self._trace('reply', 'id=' + request.get('id','') + '; ok=' + str(bool(ok)) + '; effect=' + effect + '; processingMs=' + str(elapsed))
+            phase = 'route acknowledgement; X outcome logged separately' if effect == 'external' else 'after ' + request.get('action','')
+            if request.get('_keyChannel'):
+                if self._diagnosticEnabled:
+                    self._trace('context', phase + '; id=' + request.get('id', ''))
+            else:
+                self._trace_context(phase, windows=False)
         if text is not None:
             wx.CallLater(3000, self._erase_reply, reply['id'])
 
@@ -2194,6 +2229,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             try:
                 with open(path + '.tmp', 'w', encoding='utf-8') as stream:
                     json.dump(value, stream, ensure_ascii=False)
+                if name == 'winlator-diagnostics.json':
+                    # A revoke can race JSON encoding or shutdown. Never publish an expired frame.
+                    if self._closed or self._read_diagnostic_policy() != (True, value['epoch']):
+                        os.remove(path + '.tmp')
+                        return False
                 os.replace(path + '.tmp', path)
                 return True
             except OSError:
@@ -2261,7 +2301,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def _game_list_feedback(self, key, serial, attempt=0, saw_reset=False):
         trigger = key['id']
         if not self._game_observation_current(key, serial):
-            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed')
+            if self._diagnosticEnabled:
+                self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=game-context-changed')
             return
         if self._protected_focus():
             return
@@ -2278,16 +2319,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if title and natural.startswith(title):
                     natural = natural[len(title):].strip(' .。')
                 if natural and natural not in ('list', 'list box', 'danh sách', 'danh sách. chưa chọn mục nào'):
-                    self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-natural-content')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=game-natural-content')
                     return
             if sample is None:
                 key.pop('_singleItemStableSince', None)
                 if attempt < max_attempts:
                     self._schedule_game_observation(key, serial, attempt + 1, True, poll_ms)
                     if attempt == 0:
-                        self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-sample-updating')
+                        if self._diagnosticEnabled:
+                            self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-sample-updating')
                 else:
-                    self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-sample-unavailable')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-sample-unavailable')
                 return
             text = game_content_change(key['gameSample'], sample)
             if not text and saw_reset and not key.get('_singleItemRepeated') and sample['item'] is not None:
@@ -2298,8 +2342,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     ui.message(text)
                 finally:
                     self._bridgeSpeech -= 1
-                self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt)
-                            + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
+                if self._diagnosticEnabled:
+                    self._trace('feedback.observed', 'trigger=' + trigger + '; source=game-content-change; attempt=' + str(attempt)
+                                + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
             else:
                 before = key['gameSample']
                 repeatable = (key['shortcut'].lower() in ('up', 'down', 'left', 'right')
@@ -2318,19 +2363,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 ui.message(current)
                             finally:
                                 self._bridgeSpeech -= 1
-                            self._trace('feedback.observed', 'trigger=' + trigger
-                                        + '; source=game-single-selected-item; unchanged=true; attempt=' + str(attempt))
+                            if self._diagnosticEnabled:
+                                self._trace('feedback.observed', 'trigger=' + trigger
+                                            + '; source=game-single-selected-item; unchanged=true; attempt=' + str(attempt))
                 elif not repeatable:
                     key.pop('_singleItemStableSince', None)
                 if attempt < max_attempts:
                     next_reset = saw_reset or (sample['count'] == 0 and before['count'] > 0)
                     self._schedule_game_observation(key, serial, attempt + 1, next_reset, poll_ms)
                     if attempt == 0:
-                        self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
+                        if self._diagnosticEnabled:
+                            self._trace('feedback.retry', 'trigger=' + trigger + '; reason=game-content-not-changed')
                 elif key.get('_singleItemRepeated'):
-                    self._trace('feedback.complete', 'trigger=' + trigger + '; reason=single-item-read')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.complete', 'trigger=' + trigger + '; reason=single-item-read')
                 else:
-                    self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-content-unchanged')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=game-content-unchanged')
         except Exception as error:
             self._trace_error('feedback.error', error, trigger=trigger)
 
@@ -2338,21 +2387,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._closed:
             return
         if serial != self._feedbackSerial:
-            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-observation')
+            if self._diagnosticEnabled:
+                self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-observation')
             return
         started = time.monotonic()
         with self._requestLock:
             key = next((entry for entry in reversed(self._externalKeys) if entry['id'] == trigger), None)
             if require_key and trigger and not key:
-                self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=unknown-key')
+                if self._diagnosticEnabled:
+                    self._trace('feedback.unavailable', 'trigger=' + trigger + '; reason=unknown-key')
                 return
             if key:
                 if trigger in self._observedExternalKeys:
-                    self._trace('feedback.duplicate', 'trigger=' + trigger)
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.duplicate', 'trigger=' + trigger)
                     return
                 if (self._externalKeys[-1]['id'] != trigger
                         or (key.get('keyChannel') and self._latestKeyId != trigger)):
-                    self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-key')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=newer-key')
                     return
                 self._observedExternalKeys.append(trigger)
         natural_start = key['started'] if key else started
@@ -2362,11 +2415,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
             edit_action = shortcut_action(key['shortcut']) if key else None
             if key and edit_action is None:
-                self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=custom-key-natural-only')
+                if self._diagnosticEnabled:
+                    self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=custom-key-natural-only')
                 return
             snapshot = native_window_snapshot()
             if key and snapshot.get('kind') == 'WTWindow' and not snapshot['dialog']:
-                self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=game-no-safe-baseline')
+                if self._diagnosticEnabled:
+                    self._trace('feedback.passthrough', 'trigger=' + trigger + '; reason=game-no-safe-baseline')
                 return
             signature = (snapshot['hwnd'], native_window_text(snapshot)) if snapshot['dialog'] else None
             announced = False
@@ -2378,11 +2433,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if rds is not None:
                     try:
                         if USER32.GetForegroundWindow() != snapshot['hwnd'] or not USER32.IsWindow(snapshot['hwnd']):
-                            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=dialog-gone')
+                            if self._diagnosticEnabled:
+                                self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=dialog-gone')
                             return
                         dsnap = rds(snapshot['hwnd'], timeout_ms=240)
                         if USER32.GetForegroundWindow() != snapshot['hwnd'] or not USER32.IsWindow(snapshot['hwnd']):
-                            self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=dialog-gone')
+                            if self._diagnosticEnabled:
+                                self._trace('feedback.superseded', 'trigger=' + trigger + '; reason=dialog-gone')
                             return
                         messages = [text.strip() for text in dsnap.messages if text.strip()]
                         if messages and not body_available:
@@ -2395,7 +2452,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     except Exception:
                         pass
                 snapshot['bodyAvailable'] = body_available
-                if getattr(self, '_diagnosticEnabled', True):
+                if getattr(self, '_diagnosticEnabled', False):
                     self._trace('dialog', json.dumps(snapshot, ensure_ascii=False))
                 if not body_available and snapshot['hwnd'] == getattr(self, '_closeConfirmationHwnd', 0):
                     # We know this is the result of the user's close request.
@@ -2409,7 +2466,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     if len(self._registrationFailures) >= 16:
                         self._registrationFailures.clear()
                     self._registrationFailures[pid.value] = now
-                    self._trace('compatibility.failure', 'pid=' + str(pid.value) + '; facility=dotnet-register-assembly; not treated as installation success')
+                    if self._diagnosticEnabled:
+                        self._trace('compatibility.failure', 'pid=' + str(pid.value) + '; facility=dotnet-register-assembly; not treated as installation success')
                 content = dialog_brief(content, pid.value in self._registrationFailures)
                 if not body_available:
                     content = content.rstrip('. ') + '. Chưa lấy được nguyên văn nội dung thông báo.'
@@ -2422,7 +2480,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         and self._lastNaturalSpeech > natural_start
                         and self._naturalSpeechFocus == native_focus_identity()):
                     self._naturalSpeechOwner = None
-                    self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=natural-speech-for-current-focus')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=natural-speech-for-current-focus')
                     self._trace_context('natural speech after X; trigger=' + trigger)
                     return
                 self._bridgeSpeech += 1
@@ -2431,7 +2490,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 finally:
                     self._bridgeSpeech -= 1
                 if control_read:
-                    self._trace('feedback.observed', 'trigger=' + trigger + '; source=nvda-control')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.observed', 'trigger=' + trigger + '; source=nvda-control')
                     return
                 if edit_action in ('tab', 'shift_tab') and snapshot['hwnd']:
                     root_hwnd, _pid, focus_hwnd = native_focus_identity()
@@ -2455,8 +2515,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 else:
                                     step = -1 if edit_action == 'shift_tab' else 1
                                     next_target = targets[(current_idx + step) % len(targets)]
-                                focused = focus_native_control(next_target['hwnd'], root_hwnd, lambda details: self._trace('accessibility.tab_fallback.detail', json.dumps(details)))
-                                self._trace('accessibility.tab_fallback', 'action=' + edit_action + '; target=' + str(next_target['hwnd']) + '; role=' + next_target['role'] + '; focused=' + str(focused))
+                                focused = focus_native_control(next_target['hwnd'], root_hwnd, (lambda details: self._trace('accessibility.tab_fallback.detail', json.dumps(details))) if self._diagnosticEnabled else None)
+                                if self._diagnosticEnabled:
+                                    self._trace('accessibility.tab_fallback', 'action=' + edit_action + '; target=' + str(next_target['hwnd']) + '; role=' + next_target['role'] + '; focused=' + str(focused))
                                 if focused:
                                     self._unchangedFocus = None; self._unchangedCount = 0
                                     self._lastRootSnapshot = None
@@ -2464,12 +2525,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     restore = getattr(self, '_restore_launcher_if_orphaned', None)
                     if restore and restore(announce=True):
                         self._unchangedFocus = None; self._unchangedCount = 0
-                        self._trace('feedback.observed', 'trigger=' + trigger + '; reason=restored-launcher')
+                        if self._diagnosticEnabled:
+                            self._trace('feedback.observed', 'trigger=' + trigger + '; reason=restored-launcher')
                         return
                 if not snapshot['hwnd'] and not runtime_windows():
                     self._unchangedFocus = None; self._unchangedCount = 0
                     self._announce_feedback('Không còn cửa sổ nào đang mở. Dùng nút Quay lại để mở menu hoặc thoát môi trường.')
-                    self._trace('feedback.observed', 'trigger=' + trigger + '; reason=no-open-windows')
+                    if self._diagnosticEnabled:
+                        self._trace('feedback.observed', 'trigger=' + trigger + '; reason=no-open-windows')
                     return
                 text = native_focus_text(edit_action)
                 focus = api.getFocusObject()
@@ -2491,7 +2554,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 ui.message('Có ô nhập liệu trong cửa sổ. Dùng phím Tab hoặc Duyệt thành phần trong phần Đọc màn hình.')
                             else:
                                 ui.message('Chưa đọc được các thành phần bên trong cửa sổ. Dùng Duyệt thành phần trong phần Đọc màn hình.')
-                            self._trace('accessibility.unresolved', 'Repeated root-only feedback; actual UI change unknown; hasEdit=' + str(has_edit))
+                            if self._diagnosticEnabled:
+                                self._trace('accessibility.unresolved', 'Repeated root-only feedback; actual UI change unknown; hasEdit=' + str(has_edit))
                         elif self._unchangedCount < 3:
                             self._bridgeSpeech += 1
                             try: self._focus(edit_action)
@@ -2514,12 +2578,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         if should_speak:
                             self._announce_feedback(text)
                         else:
-                            self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=speech-coordinator')
+                            if self._diagnosticEnabled:
+                                self._trace('feedback.suppressed', 'trigger=' + trigger + '; reason=speech-coordinator')
                     else:
                         self._bridgeSpeech += 1
                         try: self._focus(edit_action)
                         finally: self._bridgeSpeech -= 1
-            self._trace('feedback.observed', 'trigger=' + trigger + '; elapsedMs=' + str(round((time.monotonic()-started)*1000)))
+            if self._diagnosticEnabled:
+                self._trace('feedback.observed', 'trigger=' + trigger + '; elapsedMs=' + str(round((time.monotonic()-started)*1000)))
             self._trace_context('observed after X; trigger=' + trigger, windows=True)
         except Exception as error:
             self._trace_error('feedback.error', error, trigger=trigger)
@@ -2556,8 +2622,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     speech.cancelSpeech(); ui.message(text)
             elif self._lastSpeech <= started:
                 self._focus()
-            self._trace('feedback.observed', 'trigger=' + request['id'] + '; source=native-focus; elapsedMs='
-                        + str(round((time.monotonic()-started)*1000)))
+            if self._diagnosticEnabled:
+                self._trace('feedback.observed', 'trigger=' + request['id'] + '; source=native-focus; elapsedMs='
+                            + str(round((time.monotonic()-started)*1000)))
             self._reply(request, True, effect)
         except Exception:
             self._reply(request, False)
@@ -2581,7 +2648,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         text = shell_feedback_text(action)
         if text:
             self._shellRequestId = None
-            self._trace('shell.result', 'id=' + request['id'] + '; action=' + action + '; state=observed')
+            if self._diagnosticEnabled:
+                self._trace('shell.result', 'id=' + request['id'] + '; action=' + action + '; state=observed')
             if getattr(self, '_feedbackSerial', 0) == request.get('_shellSerial'):
                 item = native_focus_text() if action in ('desktop', 'start_menu') else None
                 self._announce_feedback(text + (' ' + item if item else ''))
@@ -2590,7 +2658,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             wx.CallLater(150, self._shell_feedback, request, attempt+1)
             return
         self._shellRequestId = None
-        self._trace('shell.result', 'id=' + request['id'] + '; action=' + action + '; state=unconfirmed')
+        if self._diagnosticEnabled:
+            self._trace('shell.result', 'id=' + request['id'] + '; action=' + action + '; state=unconfirmed')
         if getattr(self, '_feedbackSerial', 0) == request.get('_shellSerial'):
             label = {'desktop': 'Màn hình chính', 'start_menu': 'Chương trình', 'win_run': 'hộp thoại Chạy lệnh'}[action]
             self._control_message('Chưa xác nhận được ' + label + ' đã mở. Dùng danh sách cửa sổ để kiểm tra.')
@@ -2611,7 +2680,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         deadline = (ctypes.windll.kernel32.GetTickCount()+3000) & 0xffffffff
         if not USER32.PostMessageW(root, 0x8000+0x4f, (token<<8)|WFM_ACTIONS[action], deadline):
             self._wfmPending = None; self._reply(request, False, 'rejected'); return True
-        self._trace('operation.submitted', 'id=' + request['id'] + '; token=' + str(token) + '; action=' + action)
+        if self._diagnosticEnabled:
+            self._trace('operation.submitted', 'id=' + request['id'] + '; token=' + str(token) + '; action=' + action)
         self._reply(request, True, 'pending')
         wx.CallLater(30, self._wfm_poll, pending)
         return True
@@ -2627,7 +2697,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         parts = text.value.split('|')
         if len(parts) == 3 and parts[0] == str(pending['token']) and parts[1] in ('done', 'expired'):
             self._wfmPending = None
-            self._trace('operation.completed', 'id=' + pending['request']['id'] + '; token=' + str(pending['token']) + '; state=' + parts[1] + '; effect=' + parts[2] + '; elapsedMs=' + str(round(age*1000)))
+            if self._diagnosticEnabled:
+                self._trace('operation.completed', 'id=' + pending['request']['id'] + '; token=' + str(pending['token']) + '; state=' + parts[1] + '; effect=' + parts[2] + '; elapsedMs=' + str(round(age*1000)))
             self._collect_launches(pending['root'])
             if parts[1] == 'expired':
                 ui.message('Thao tác đã hết hạn trước khi thực hiện.'); return
@@ -2644,11 +2715,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         if age > 12:
             self._wfmPending = None
-            self._trace('operation.unconfirmed', 'id=' + pending['request']['id'] + '; no completion after 12 seconds; never replayed')
+            if self._diagnosticEnabled:
+                self._trace('operation.unconfirmed', 'id=' + pending['request']['id'] + '; no completion after 12 seconds; never replayed')
             ui.message('Chưa xác nhận được kết quả thao tác. Không tự thực hiện lại.'); return
         if age > 1 and not pending['progress']:
             pending['progress'] = True
-            self._trace('operation.progress', 'id=' + pending['request']['id'] + '; state=' + (parts[1] if len(parts)==3 and parts[0]==str(pending['token']) else 'submitted'))
+            if self._diagnosticEnabled:
+                self._trace('operation.progress', 'id=' + pending['request']['id'] + '; state=' + (parts[1] if len(parts)==3 and parts[0]==str(pending['token']) else 'submitted'))
             if USER32.GetForegroundWindow() == pending['root']:
                 self._control_message('Đang xử lý thao tác. Hãy chờ.')
         wx.CallLater(50 if age < 1 else 100, self._wfm_poll, pending)
@@ -2670,7 +2743,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if key in self._launchSeen:
                 continue
             self._launchSeen.append(key)
-            if getattr(self, '_diagnosticEnabled', True):
+            if getattr(self, '_diagnosticEnabled', False):
                 self._trace('process.launch', json.dumps(dict(sequence=parts[0], state=parts[1], pid=parts[2], code=parts[3], name=parts[4]), ensure_ascii=False))
             if parts[1] == 'started' and parts[2].isdigit():
                 self._watch_launch(key, int(parts[2]), parts[4], int(root))
@@ -2681,7 +2754,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._finish_launch_watch(oldest, 'capacity')
         process = open_observed_process(pid)
         if not process:
-            if getattr(self, '_diagnosticEnabled', True):
+            if getattr(self, '_diagnosticEnabled', False):
                 self._trace('process.observation.unavailable', json.dumps(dict(pid=pid, name=name, winerror=int(KERNEL32.GetLastError()))))
             return
         now = time.monotonic()
@@ -2689,14 +2762,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                      processes={pid:process}, signature=None, warned=False, seenWindow=False,
                                      windowSeenAt=None, lastActivity=None, lastActiveAt=now,
                                      lastPercent=0, lastAnnouncedAt=0.0, stallWarned=False)
-        if getattr(self, '_diagnosticEnabled', True):
+        if getattr(self, '_diagnosticEnabled', False):
             self._trace('process.observation.started', json.dumps(dict(pid=pid, name=name, creationTime=process['created'])))
 
     def _finish_launch_watch(self, key, reason):
         watch = self._launchWatch.pop(key)
         for process in watch['processes'].values():
             KERNEL32.CloseHandle(process['handle'])
-        if getattr(self, '_diagnosticEnabled', True):
+        if getattr(self, '_diagnosticEnabled', False):
             self._trace('process.observation.finished', json.dumps(dict(pid=watch['pid'], reason=reason, sawVisibleWindow=watch['seenWindow'])))
 
     def _observe_launches(self):
@@ -2724,19 +2797,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         KERNEL32.CloseHandle(child['handle']); continue
                     child.update(name=row['name'], parent=row['parent'])
                     processes[row['pid']] = child; added = True
-                    if getattr(self, '_diagnosticEnabled', True):
+                    if getattr(self, '_diagnosticEnabled', False):
                         self._trace('process.descendant', json.dumps(dict(rootPid=watch['pid'], pid=row['pid'], parent=row['parent'], name=row['name'])))
                 if not added:
                     break
-            states = []; live = set()
+            diagnostics = self._diagnosticEpoch if self._diagnosticEnabled else None
+            states = [] if diagnostics else None
+            all_exited = True
+            live = set()
             for pid, process in processes.items():
                 signaled = KERNEL32.WaitForSingleObject(process['handle'], 0)
                 state = 'exited' if signaled == 0 else 'running' if signaled == 258 else 'unknown'
-                code = wintypes.DWORD()
-                got_code = state == 'exited' and KERNEL32.GetExitCodeProcess(process['handle'], ctypes.byref(code))
-                exit_code = code.value if got_code else None
                 if state == 'running': live.add(pid)
-                states.append(dict(pid=pid, state=state, exitCode=exit_code))
+                if state != 'exited': all_exited = False
+                if diagnostics:
+                    code = wintypes.DWORD()
+                    got_code = state == 'exited' and KERNEL32.GetExitCodeProcess(process['handle'], ctypes.byref(code))
+                    states.append(dict(pid=pid, state=state, exitCode=code.value if got_code else None))
             watch.setdefault('windowSeenAt', None)
             watch.setdefault('lastActivity', None)
             watch.setdefault('lastActiveAt', watch['started'])
@@ -2766,29 +2843,40 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             watch['seenWindow'] = watch['seenWindow'] or visible
             responsive = bool(visible_windows) and any(window_is_responsive(row['hwnd']) for row in visible_windows)
             foreground = int(USER32.GetForegroundWindow() or 0)
-            frame = dict(rootPid=watch['pid'], name=watch['name'], processes=states, windows=windows,
-                         foreground=foreground)
-            signature = json.dumps(frame, ensure_ascii=False, sort_keys=True)
-            if signature != watch['signature']:
-                watch['signature'] = signature
-                self._trace('process.observation', signature)
             age = now - watch['started']
+            if diagnostics and self._diagnosticEnabled and diagnostics == self._diagnosticEpoch:
+                # Do not cache captions, typed text or the contents of individual controls.
+                frame = dict(rootPid=watch['pid'], name=watch['name'], processes=states, foreground=foreground,
+                             responsive=responsive, windows=[dict(pid=w['pid'], hwnd=w['hwnd'],
+                             visible=w['visible']) for w in windows])
+                signature = json.dumps(frame, sort_keys=True)
+                with self._diagnosticLock:
+                    if self._diagnosticEnabled and diagnostics == self._diagnosticEpoch:
+                        if signature != watch['signature']:
+                            watch['signature'] = signature
+                            frame['elapsedMs'] = round(age*1000)
+                            self._trace('process.observation', json.dumps(frame))
+                        if activity_samples and now - watch.get('diagnosticActivity', -10) >= 5:
+                            watch['diagnosticActivity'] = now
+                            self._trace('process.activity', json.dumps(dict(rootPid=watch['pid'],
+                                sampled=len(activity_samples), elapsedMs=round(age*1000),
+                                cpu100ns=total_activity[0], ioOps=total_activity[1], ioBytes=total_activity[2])))
             on_relevant_window = (
                 foreground == watch['root']
                 or any(int(row['hwnd']) == foreground for row in visible_windows)
             )
             if age >= 5 and not watch['warned'] and not watch['seenWindow'] and not live:
                 watch['warned'] = True
-                if getattr(self, '_diagnosticEnabled', True):
+                if getattr(self, '_diagnosticEnabled', False):
                     self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=[], elapsedMs=round(age*1000))))
                 if foreground == watch['root']:
-                    self._control_message('Đã gửi yêu cầu mở ' + watch['name'] + ', nhưng chương trình đã thoát trước khi hiện cửa sổ. Chi tiết đã ghi trong nhật ký.')
+                    self._control_message('Đã gửi yêu cầu mở ' + watch['name'] + ', nhưng chương trình đã thoát trước khi hiện cửa sổ.')
             elif live and not (watch['seenWindow'] and responsive) and on_relevant_window:
                 idle_for = (now - watch['lastActiveAt']) if watch['lastActivity'] is not None else 0.0
                 if watch['lastActivity'] is not None and idle_for >= 20 and age >= 20 and not watch['stallWarned']:
                     watch['stallWarned'] = True
                     watch['lastAnnouncedAt'] = now
-                    if getattr(self, '_diagnosticEnabled', True):
+                    if getattr(self, '_diagnosticEnabled', False):
                         self._trace('process.stalled', json.dumps(dict(pid=watch['pid'], idleSec=round(idle_for, 1), percent=watch['lastPercent'])))
                     self._control_message(watch['name'] + ' không thấy tiến triển trong 20 giây, có thể đang bị treo.')
                 elif not watch['stallWarned']:
@@ -2799,17 +2887,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         pct = max(8, target)
                         watch['lastPercent'] = pct
                         watch['lastAnnouncedAt'] = now
-                        if getattr(self, '_diagnosticEnabled', True):
+                        if getattr(self, '_diagnosticEnabled', False):
                             self._trace('process.no-visible-window', json.dumps(dict(pid=watch['pid'], runningPids=sorted(live), elapsedMs=round(age*1000), percent=pct)))
                         self._control_message(watch['name'] + ' đang chạy, đang xử lý ' + str(pct) + '%, chưa hiện cửa sổ. Vui lòng chờ thêm.')
                     elif target > watch['lastPercent'] and (now - watch['lastAnnouncedAt']) >= 12:
                         watch['lastPercent'] = target
                         watch['lastAnnouncedAt'] = now
-                        if getattr(self, '_diagnosticEnabled', True):
+                        if getattr(self, '_diagnosticEnabled', False):
                             self._trace('process.progress', json.dumps(dict(pid=watch['pid'], percent=target, seenWindow=watch['seenWindow'], elapsedMs=round(age*1000))))
                         self._control_message(watch['name'] + ' vẫn đang hoạt động, đang xử lý ' + str(target) + '%.')
-            if age >= 300 or (age >= 5 and all(row['state'] == 'exited' for row in states)):
-                self._finish_launch_watch(key, 'time-budget' if age >= 300 else 'observed-processes-exited')
+            if (age >= 300 and not self._diagnosticEnabled) or (age >= 5 and all_exited):
+                self._finish_launch_watch(key, 'observed-processes-exited' if all_exited else 'time-budget')
 
     def _clear_busy_watch(self):
         watch = getattr(self, '_busyWatch', None)
@@ -2875,7 +2963,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if busy['lastActivity'] is not None and idle_for >= 20 and age >= 20 and not busy['stallWarned']:
             busy['stallWarned'] = True
             busy['lastAnnouncedAt'] = now
-            if getattr(self, '_diagnosticEnabled', True):
+            if getattr(self, '_diagnosticEnabled', False):
                 self._trace('process.busy.stalled', json.dumps(dict(pid=pid, hwnd=hwnd, idleSec=round(idle_for, 1), percent=busy['lastPercent'])))
             self._control_message(busy['name'] + ' không thấy tiến triển trong 20 giây, có thể đang bị treo.')
             return
@@ -2884,7 +2972,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             if target > busy['lastPercent'] and (now - busy['lastAnnouncedAt']) >= 12:
                 busy['lastPercent'] = target
                 busy['lastAnnouncedAt'] = now
-                if getattr(self, '_diagnosticEnabled', True):
+                if getattr(self, '_diagnosticEnabled', False):
                     self._trace('process.busy.progress', json.dumps(dict(pid=pid, hwnd=hwnd, percent=target, elapsedMs=round(age*1000))))
                 self._control_message(busy['name'] + ' vẫn đang hoạt động, đang xử lý ' + str(target) + '%.')
 
@@ -2916,7 +3004,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._reply(request, False, 'rejected'); return
         self._closeWatchId = request['id']
         self._closeConfirmationHwnd = 0
-        self._trace('window.close.requested', 'id=' + request['id'] + '; hwnd=' + str(int(hwnd)) + '; pid=' + str(pid.value))
+        if self._diagnosticEnabled:
+            self._trace('window.close.requested', 'id=' + request['id'] + '; hwnd=' + str(int(hwnd)) + '; pid=' + str(pid.value))
         self._reply(request, True, 'pending')
         wx.CallLater(100, self._close_poll, request['id'], hwnd, pid.value, 0)
 
@@ -2925,7 +3014,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         current_pid = wintypes.DWORD(); USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(current_pid))
         if not USER32.IsWindow(hwnd) or current_pid.value != pid:
-            self._trace('window.close.result', 'id=' + identifier + '; state=closed')
+            if self._diagnosticEnabled:
+                self._trace('window.close.result', 'id=' + identifier + '; state=closed')
             self._closeConfirmationHwnd = 0
             if foreground_is_orphaned(USER32.GetForegroundWindow()):
                 restore = getattr(self, '_restore_launcher_if_orphaned', None)
@@ -2950,7 +3040,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             owner = USER32.GetWindow(foreground, 4) if hasattr(USER32, 'GetWindow') else 0
             if (not USER32.IsWindowEnabled(hwnd) or owner == hwnd
                     or (fg_pid.value == pid and fg_cls.value == '#32770')):
-                self._trace('window.close.result', 'id=' + identifier + '; state=confirmation; hwnd=' + str(int(foreground or 0)))
+                if self._diagnosticEnabled:
+                    self._trace('window.close.result', 'id=' + identifier + '; state=confirmation; hwnd=' + str(int(foreground or 0)))
                 self._closeConfirmationHwnd = int(foreground)
                 self._feedbackSerial += 1
                 wx.CallLater(120, self._close_dialog_feedback, identifier, self._feedbackSerial, int(foreground), fg_pid.value)
@@ -2958,7 +3049,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
         if attempt < 19:
             wx.CallLater(100, self._close_poll, identifier, hwnd, pid, attempt+1); return
-        self._trace('window.close.result', 'id=' + identifier + '; state=unconfirmed; foreground=' + str(int(foreground or 0)))
+        if self._diagnosticEnabled:
+            self._trace('window.close.result', 'id=' + identifier + '; state=unconfirmed; foreground=' + str(int(foreground or 0)))
         self._control_message('Ứng dụng chưa đóng cửa sổ.')
 
     def _close_dialog_feedback(self, identifier, serial, dialog, dialog_pid):
@@ -2967,7 +3059,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if self._closed or getattr(self, '_closeWatchId', identifier) != identifier:
             return
         if serial != self._feedbackSerial or USER32.GetForegroundWindow() != dialog or not USER32.IsWindow(dialog):
-            self._trace('feedback.superseded', 'trigger=' + identifier + '; reason=close-dialog-gone')
+            if self._diagnosticEnabled:
+                self._trace('feedback.superseded', 'trigger=' + identifier + '; reason=close-dialog-gone')
             return
         pid = wintypes.DWORD()
         USER32.GetWindowThreadProcessId(dialog, ctypes.byref(pid))
@@ -2985,7 +3078,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         if attempt >= 480:
             self._closeConfirmationHwnd = 0
-            self._trace('window.close.result', 'id=' + identifier + '; state=confirmation-timeout')
+            if self._diagnosticEnabled:
+                self._trace('window.close.result', 'id=' + identifier + '; state=confirmation-timeout')
             return
         if not USER32.IsWindow(dialog) and USER32.IsWindowEnabled(hwnd):
             # Give the application's close handler a short grace period.
@@ -2994,7 +3088,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._confirmationGoneAt = attempt
             elif attempt - self._confirmationGoneAt >= 4:
                 self._closeConfirmationHwnd = 0
-                self._trace('window.close.result', 'id=' + identifier + '; state=window-remains-open')
+                if self._diagnosticEnabled:
+                    self._trace('window.close.result', 'id=' + identifier + '; state=window-remains-open')
                 return
         else:
             self._confirmationGoneId = None
@@ -3015,14 +3110,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             guard = getattr(self, '_uiaGuard', None)
             if sq is not None:
                 inv_res = sq.execute(native_inventory, root, timeout=.35)
-                if getattr(self, '_diagnosticEnabled', True):
+                if getattr(self, '_diagnosticEnabled', False):
                     self._trace('safequery.result', 'operation=native_inventory; status=%s; elapsedMs=%.2f' % (inv_res.status, getattr(inv_res, 'elapsed', 0)*1000))
                 inventory = inv_res.value if inv_res.ok and inv_res.value is not None else {'controls': []}
                 if not inv_res.ok:
-                    self._trace('accessibility.inventory.error', str(inv_res.status))
+                    if self._diagnosticEnabled:
+                        self._trace('accessibility.inventory.error', str(inv_res.status))
             else:
                 inventory = native_inventory(root)
-            if getattr(self, '_diagnosticEnabled', True):
+            if getattr(self, '_diagnosticEnabled', False):
                 self._trace('accessibility.inventory', json.dumps(inventory, ensure_ascii=False))
             self._objects = [dict(native=row, label=recover_legacy_text(row['text']) or getattr(controlTypes.Role, row['role'], controlTypes.Role.UNKNOWN).displayString)
                              for row in inventory['controls'] if row['visible'] and row['role'] != 'UNKNOWN']
@@ -3037,16 +3133,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     id_fn = getattr(self, '_target_identity', None)
                     proc_name, win_cls = id_fn(foreground, hwnd=int(root)) if id_fn is not None else ('', '')
                     if guard is not None and not guard.allow_uia(proc_name, win_cls):
-                        self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
+                        if self._diagnosticEnabled:
+                            self._trace('uia.isolated', f'process={proc_name}; class={win_cls}; backend=msaa_win32')
                         children = []
                     elif foreground and sq is not None:
                         qres = sq.execute(lambda fg: list(fg.children[:64]), foreground)
-                        if getattr(self, '_diagnosticEnabled', True):
+                        if getattr(self, '_diagnosticEnabled', False):
                             self._trace('safequery.result', 'operation=provider_children; status=%s; elapsedMs=%.2f' % (qres.status, getattr(qres, 'elapsed', 0)*1000))
                         if qres.timed_out:
                             if guard is not None:
                                 guard.record_failure(proc_name, win_cls, reason=qres.status)
-                            self._trace('accessibility.query.timeout', f'process={proc_name}; class={win_cls}; status={qres.status}')
+                            if self._diagnosticEnabled:
+                                self._trace('accessibility.query.timeout', f'process={proc_name}; class={win_cls}; status={qres.status}')
                             children = []
                         elif qres.ok and qres.value is not None:
                             if guard is not None:
@@ -3059,7 +3157,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     native_handles = {entry['native']['hwnd'] for entry in self._objects}
                     for obj in children[:64]:
                         if len(self._objects) >= 96 or time.monotonic()-started > .2:
-                            self._trace('accessibility.limit', 'NVDA child traversal time budget'); break
+                            self._trace('accessibility.limit', 'NVDA child traversal time budget')
+                            break
                         handle = int(getattr(obj, 'windowHandle', 0) or 0)
                         if handle in native_handles and getattr(obj, 'IAccessibleChildID', 0) == 0:
                             continue
@@ -3068,9 +3167,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                             continue
                         name = '' if obj.role == controlTypes.Role.EDITABLETEXT else (obj.name or '')
                         self._objects.append(dict(obj=obj, label=recover_legacy_text(name) or obj.role.displayString))
-                    self._trace('accessibility.provider', 'api=' + type(foreground).__name__ + '; children=' + str(len(children)) + '; usable=' + str(len(self._objects)))
+                    if self._diagnosticEnabled:
+                        self._trace('accessibility.provider', 'api=' + type(foreground).__name__ + '; children=' + str(len(children)) + '; usable=' + str(len(self._objects)))
                 except Exception as error:
-                    self._trace('accessibility.provider.error', type(error).__name__)
+                    if self._diagnosticEnabled:
+                        self._trace('accessibility.provider.error', type(error).__name__)
             browser_factory = getattr(self, '_objectBrowser', None)
             if not self._objects and browser_factory is not None:
                 try:
@@ -3080,7 +3181,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         result = sq.execute(survey, timeout=.4)
                         browsed = result.value if result.ok else None
                         if not result.ok:
-                            self._trace('accessibility.browser.error', str(result.status))
+                            if self._diagnosticEnabled:
+                                self._trace('accessibility.browser.error', str(result.status))
                     else:
                         browsed = survey()
                     if browsed is not None and (browsed.root_hwnd, browsed.pid) == identity:
@@ -3090,9 +3192,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                             label = item.role if item.protected else (item.name or item.role)
                             self._objects.append(dict(browsed=item, label=recover_legacy_text(label),
                                                       enabled='disabled' not in item.states))
-                        self._trace('accessibility.browser', 'usable=' + str(len(self._objects)))
+                        if self._diagnosticEnabled:
+                            self._trace('accessibility.browser', 'usable=' + str(len(self._objects)))
                 except Exception as error:
-                    self._trace('accessibility.browser.error', type(error).__name__)
+                    if self._diagnosticEnabled:
+                        self._trace('accessibility.browser.error', type(error).__name__)
             current_pid = wintypes.DWORD()
             current_root = USER32.GetForegroundWindow()
             USER32.GetWindowThreadProcessId(current_root, ctypes.byref(current_pid))
@@ -3115,7 +3219,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 try:
                     outcome = activate(browsed, int(root), user32=USER32,
                                        focus_fn=lambda hwnd: focus_native_control(hwnd, root))
-                    self._trace('accessibility.activate', 'source=ObjectBrowser; reason=' + outcome.reason)
+                    if self._diagnosticEnabled:
+                        self._trace('accessibility.activate', 'source=ObjectBrowser; reason=' + outcome.reason)
                     if not outcome.ok:
                         self._control_message('Thành phần không còn khả dụng.'); return 'unavailable'
                     if outcome.reason == 'focused':
@@ -3125,7 +3230,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     wx.CallLater(180, self._external_feedback, '', self._feedbackSerial)
                     return 'pending'
                 except Exception as error:
-                    self._trace('accessibility.activate.error', type(error).__name__)
+                    if self._diagnosticEnabled:
+                        self._trace('accessibility.activate.error', type(error).__name__)
                     return 'unavailable'
             row = entry.get('native')
             if row:
@@ -3133,8 +3239,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if USER32.GetAncestor(target, 2) != root or not USER32.IsWindowEnabled(target) or not USER32.IsWindowVisible(target) or native_role(target) != row['role'] or USER32.GetDlgCtrlID(target) != row['controlId']:
                     self._control_message('Thành phần không còn khả dụng.'); return 'unavailable'
                 if row['role'] in ('EDITABLETEXT', 'LIST', 'COMBOBOX', 'TREEVIEW', 'SLIDER'):
-                    focused = focus_native_control(target, root, lambda details:self._trace('accessibility.focus.detail', json.dumps(details)))
-                    self._trace('accessibility.focus', 'hwnd=' + str(target) + '; verified=' + str(focused))
+                    focused = focus_native_control(target, root, (lambda details:self._trace('accessibility.focus.detail', json.dumps(details))) if self._diagnosticEnabled else None)
+                    if self._diagnosticEnabled:
+                        self._trace('accessibility.focus', 'hwnd=' + str(target) + '; verified=' + str(focused))
                     if focused:
                         self._focus()
                     else:
@@ -3142,7 +3249,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     return 'focused'
                 if row['role'] not in ('BUTTON', 'CHECKBOX', 'RADIOBUTTON'):
                     self._control_message('Chưa có thao tác kích hoạt cho thành phần này.'); return 'unavailable'
-                focus_native_control(target, root, lambda details:self._trace('accessibility.focus.detail', json.dumps(details)))
+                focus_native_control(target, root, (lambda details:self._trace('accessibility.focus.detail', json.dumps(details))) if self._diagnosticEnabled else None)
                 if not USER32.PostMessageW(target, 0xf5, 0, 0):
                     return 'unavailable'
             else:
@@ -3153,7 +3260,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     obj.doAction()
                 except (NotImplementedError, AttributeError):
                     obj.setFocus()
-            self._trace('accessibility.activate', 'index=' + str(self._objectIndex) + '; result=requested')
+            if self._diagnosticEnabled:
+                self._trace('accessibility.activate', 'index=' + str(self._objectIndex) + '; result=requested')
             self._feedbackSerial += 1
             wx.CallLater(180, self._external_feedback, '', self._feedbackSerial)
             return 'pending'
@@ -3164,7 +3272,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._objectIndex = (self._objectIndex + (-1 if action == 'object_previous' else 1)) % count
         entry = self._objects[self._objectIndex]
         source = 'Win32' if 'native' in entry else ('ObjectBrowser' if 'browsed' in entry else 'NVDA')
-        self._trace('accessibility.browse', 'index=' + str(self._objectIndex) + '; count=' + str(count) + '; source=' + source)
+        if self._diagnosticEnabled:
+            self._trace('accessibility.browse', 'index=' + str(self._objectIndex) + '; count=' + str(count) + '; source=' + source)
         self._control_message('Thành phần ' + str(self._objectIndex+1) + ' trên ' + str(count) + '. ' + entry['label'] + ('. Không khả dụng.' if entry.get('native', {}).get('enabled', entry.get('enabled')) is False else ''))
 
         return 'reviewed'
@@ -3185,7 +3294,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             path = '' if self._wfmPending else shortcut_target()
             self._reply(request, bool(path), 'shortcut-target' if path else 'unavailable', path); return
         if action == 'edit_text':
-            ok, effect = send_targeted_edit(request.get('text', ''), lambda details: self._trace('edit.focus', json.dumps(details)))
+            ok, effect = send_targeted_edit(request.get('text', ''), (lambda details: self._trace('edit.focus', json.dumps(details))) if self._diagnosticEnabled else None)
             self._reply(request, ok, effect); return
         nav_exec = globals().get('execute_navigator_action')
         nav_actions = globals().get('NAV_AND_READING_ACTIONS') or (
@@ -3236,13 +3345,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 restore = getattr(self, '_restore_launcher_if_orphaned', None)
                 restored = bool(restore and restore(announce=False))
                 if not restored or action not in LAUNCHER_ACTIONS:
-                    self._trace('key.recovery', 'id=' + request['id'] + '; no replay to shell')
+                    if self._diagnosticEnabled:
+                        self._trace('key.recovery', 'id=' + request['id'] + '; no replay to shell')
                     self._reply(request, False, 'focus-recovering'); return
             if action is None:
                 self._reply(request,True,'external'); return
             request=dict(request,action=action)
             if action == 'close_window':
-                self._trace('shortcut.native', 'id=' + request['id'] + '; shortcut=alt+f4; route=WM_SYSCOMMAND/SC_CLOSE; no X replay')
+                if self._diagnosticEnabled:
+                    self._trace('shortcut.native', 'id=' + request['id'] + '; shortcut=alt+f4; route=WM_SYSCOMMAND/SC_CLOSE; no X replay')
                 self._close_window(request); return
         if action == 'copy_last':
             self._reply(request,bool(self._lastContent),'clipboard',self._lastContent); return
@@ -3269,7 +3380,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 speech.cancelSpeech(); ui.message((title + '. ' + console_text) if console_text else title)
                 self._reply(request, True, 'console'); return
             if snapshot['dialog'] or snapshot['kind'].lower().startswith('windowsforms10.window.'):
-                if getattr(self, '_diagnosticEnabled', True):
+                if getattr(self, '_diagnosticEnabled', False):
                     self._trace('window.read', json.dumps(snapshot, ensure_ascii=False))
                 speech.cancelSpeech(); ui.message(native_window_text(snapshot, True))
                 self._reply(request, True); return
@@ -3342,8 +3453,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if root_hwnd and focus_hwnd in (0, root_hwnd):
                     edits = [c for c in native_inventory(root_hwnd)['controls'] if c['role'] == 'EDITABLETEXT' and c['visible'] and c['enabled']]
                     if len(edits) == 1:
-                        auto_focused = focus_native_control(edits[0]['hwnd'], root_hwnd, lambda details: self._trace('accessibility.autofocus.detail', json.dumps(details)))
-                        self._trace('accessibility.autofocus', 'reason=text-on-root; target=' + str(edits[0]['hwnd']) + '; focused=' + str(auto_focused))
+                        auto_focused = focus_native_control(edits[0]['hwnd'], root_hwnd, (lambda details: self._trace('accessibility.autofocus.detail', json.dumps(details))) if self._diagnosticEnabled else None)
+                        if self._diagnosticEnabled:
+                            self._trace('accessibility.autofocus', 'reason=text-on-root; target=' + str(edits[0]['hwnd']) + '; focused=' + str(auto_focused))
                 if payload:
                     send_text(payload)
                 if action == 'text_enter':
@@ -3439,8 +3551,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._reply(request, False, 'expired_or_invalid')
                 raise ValueError('Invalid or expired touch command')
             self._seen.append(request['id'])
-            request['_acceptedAt'] = time.monotonic()
-            self._log_request(request, age)
+            if self._diagnosticEnabled:
+                request['_acceptedAt'] = time.monotonic()
+                self._log_request(request, age)
             return request
 
     def _log_request(self, request, age):
@@ -3494,7 +3607,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return
             request['_guiState'] = 'cancelled' if cancelled else 'expired' if expired else 'routed'
             self._pendingGuiKey = None
-        self._trace('key.transition', 'id=' + request['id'] + '; ' + request['_guiState'])
+        if self._diagnosticEnabled:
+            self._trace('key.transition', 'id=' + request['id'] + '; ' + request['_guiState'])
         self._reply(request, not (expired or cancelled), 'cancelled' if cancelled else 'expired' if expired else 'external')
 
     def _key_loop(self):
@@ -3506,9 +3620,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if time.monotonic()-last >= 1:
                     self._clean_key_cancellations()
                     diag_enabled, diag_epoch = getattr(self, '_diagnosticPolicyAck', (False, ''))
-                    self._write('winlator-key-status.json', dict(version=1, state='ready', session=self._session,
-                        heartbeat=int(time.time()), commandProtocol=1, keyProtocol=1,
-                        diagnosticEnabled=diag_enabled, diagnosticEpoch=diag_epoch))
+                    status = dict(version=1, state='ready', session=self._session,
+                                  heartbeat=int(time.time()), commandProtocol=1, keyProtocol=1)
+                    if diag_epoch:
+                        status.update(diagnosticEnabled=diag_enabled, diagnosticEpoch=diag_epoch)
+                    if self._write('winlator-key-status.json', status) and diag_epoch and not diag_enabled:
+                        # Acknowledge OFF once. Ordinary keyboard heartbeats carry no diagnostic data.
+                        with self._diagnosticLock:
+                            if self._diagnosticPolicyAck == (False, diag_epoch):
+                                self._diagnosticPolicyAck = (False, '')
                     last = time.monotonic()
                 request = self._read_request('winlator-key-command.json')
                 request['_keyChannel'] = True
@@ -3552,7 +3672,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not -5 < time.time()-request['created'] < 3:
             self._reply(request, False, 'expired'); return
         try:
-            self._trace('context', 'before native shortcut; id=' + request['id'])
+            if self._diagnosticEnabled:
+                self._trace('context', 'before native shortcut; id=' + request['id'])
             self._execute(request)
         except Exception as error:
             self._trace_error('key.error', error, id=request['id'])
@@ -3564,8 +3685,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         request = None
         try:
             request = self._read_request('winlator-command.json')
-            self._trace_context('before ' + request.get('action',''), windows=True)
-            self._execute(request)
+            if request.get('action') == 'diagnostic_policy':
+                self._wake_diagnostics()
+                self._reply(request, True)
+            else:
+                if self._diagnosticEnabled:
+                    self._trace_context('before ' + request.get('action',''), windows=True)
+                self._execute(request)
         except FileNotFoundError:
             pass
         except Exception as error:
@@ -3602,7 +3728,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace_error('edit.prompt.error', error)
             edit_prompt = None
         if edit_prompt != getattr(self, '_lastEditPrompt', None):
-            if getattr(self, '_diagnosticEnabled', True):
+            if getattr(self, '_diagnosticEnabled', False):
                 self._trace('edit.prompt', json.dumps(edit_prompt))
             self._lastEditPrompt = edit_prompt
         state = {'version': 1, 'pid': os.getpid(), 'heartbeat': int(time.time()), 'state': 'ready',
@@ -3623,7 +3749,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._clear_busy_watch()
         self._keyStop.set()
         self._diagnosticStop.set()
-        self._diagnosticThread.join(timeout=1)
+        diagnostics = self._diagnosticThread
+        if diagnostics is not None:
+            diagnostics.join(timeout=1)
         if hasattr(self, "_keyThread"):
             self._keyThread.join(timeout=1)
         self._touchMenu.close()

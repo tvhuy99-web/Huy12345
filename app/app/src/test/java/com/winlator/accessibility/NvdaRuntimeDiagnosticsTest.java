@@ -9,6 +9,25 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28)
 public class NvdaRuntimeDiagnosticsTest {
+    @Test public void exitPurgesOnlyBridgeArtifactsAndKeepsOriginalLogsAndMailbox() throws Exception {
+        java.io.File base=java.nio.file.Files.createTempDirectory("diag-purge").toFile();
+        java.io.File config=new java.io.File(base,"config");
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();
+        log.setEnabled(true);
+        NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        reader.publish(config);
+        String[] owned={"winlator-diagnostics.json","winlator-diagnostics.json.tmp",
+            "winlator-launcher-"+log.epoch()+".log","winlator-fault-"+log.epoch()+".log"};
+        String[] unrelated={"wine.log","box64-123.txt","winlator-key-status.json","save.dat"};
+        for(String name:owned)assertTrue(new java.io.File(config,name).createNewFile());
+        for(String name:unrelated)assertTrue(new java.io.File(config,name).createNewFile());
+        log.setEnabled(false);
+        reader.purge(config);
+        reader.purge(config);
+        for(String name:owned)assertFalse(new java.io.File(config,name).exists());
+        for(String name:unrelated)assertTrue(new java.io.File(config,name).exists());
+        assertFalse(new java.io.File(config,NvdaRuntimeDiagnostics.CONTROL).exists());
+    }
     private static final String SESSION="1234567890abcdef1234567890abcdef";
     private JSONObject document(String session,long... ids) throws Exception {
         JSONArray events=new JSONArray();
@@ -16,7 +35,7 @@ public class NvdaRuntimeDiagnosticsTest {
         return new JSONObject().put("version",1).put("session",session).put("events",events);
     }
     @Test public void launcherAndFaultAreImportedOnlyForCurrentEnabledEpoch() throws Exception {
-        NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();log.setEnabled(true);NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
         java.io.File base=java.nio.file.Files.createTempDirectory("diag-test").toFile();
         java.io.File config=new java.io.File(base,"config");
         reader.publish(config);
@@ -36,7 +55,7 @@ public class NvdaRuntimeDiagnosticsTest {
         assertFalse(log.snapshot("").contains("STALE_EVENT"));
     }
     @Test public void requiresCurrentHeartbeatAcknowledgementAndRevokesOnClose() throws Exception {
-        NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();log.setEnabled(true);NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
         java.io.File config=java.nio.file.Files.createTempDirectory("diag-ack").toFile();
         reader.publish(config);
         String old=log.epoch();
@@ -56,13 +75,13 @@ public class NvdaRuntimeDiagnosticsTest {
         assertTrue(policy.startsWith("off "));assertTrue(log.enabled());
     }
     @Test public void importsOnceAndRejectsAnotherNvdaSession() throws Exception {
-        NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();log.setEnabled(true);NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
         reader.accept(document(SESSION,1,2),SESSION);reader.accept(document(SESSION,1,2),SESSION);
         reader.accept(document("00000000000000000000000000000000",3),SESSION);
         String report=log.snapshot("");assertEquals(1,report.split("EVENT_1",-1).length-1);assertFalse(report.contains("EVENT_3"));
     }
     @Test public void reportsDroppedTelemetryAndAcceptsNewSessionFromSequenceOne() throws Exception {
-        NvdaDiagnosticLog log=new NvdaDiagnosticLog();NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();log.setEnabled(true);NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
         reader.accept(document(SESSION,1,5),SESSION);
         assertTrue(log.snapshot("").contains("không nhận kịp: 3"));
         String next="abcdef0123456789abcdef0123456789";

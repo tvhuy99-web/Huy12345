@@ -36,9 +36,11 @@ public final class AudioDiagnosticState {
     private static final AtomicLong nonZeroWrites = new AtomicLong();
     private static final AtomicLong resizeOk = new AtomicLong(), resizeFailed = new AtomicLong();
     private static volatile int lastResizeTarget;
+    private static long periodTotalUs,periodPeakUs,periodsOver20ms;
 
     private AudioDiagnosticState() {}
     public static synchronized void reset(){
+        periodTotalUs=periodPeakUs=periodsOver20ms=0;
         driver="unknown";driverConfig="";directSound="unknown";alsaServerStarted=pulseAudioStarted=false;
         pulseAudioPid=pulseAudioPerformanceMode=-1;lastPrepare=lastWriteError="none";
         lastSampleRate=lastChannels=lastUnderrunCount=lastBufferFrames=lastResizeTarget=lastLoggedUnderrunCount=suppressedUnderrunEvents=0;
@@ -100,6 +102,17 @@ public final class AudioDiagnosticState {
         else prepareFail.incrementAndGet();
         if (details != null) lastPrepare = details;
         NvdaDiagnosticLog.record("audio.alsa.prepare","ok="+ok+"; "+lastPrepare);
+    }
+
+    // Aggregate in memory. No string formatting or individual log entry for each PCM buffer.
+    static synchronized void recordPeriod(String epoch,int bytes,boolean nonZero,long elapsedUs,
+                                          int rate,int channels,int underruns,int frames) {
+        if(!NvdaDiagnosticLog.current(epoch))return;
+        periodTotalUs+=elapsedUs;
+        periodPeakUs=Math.max(periodPeakUs,elapsedUs);
+        if(elapsedUs>=20000)periodsOver20ms++;
+        recordWrite(bytes,nonZero);
+        recordPlaybackTelemetry(rate,channels,underruns,frames);
     }
 
     public static void recordWrite(int bytes, boolean hasNonZero) {
@@ -166,7 +179,7 @@ public final class AudioDiagnosticState {
         return pulseAudioPerformanceMode;
     }
 
-    public static String formatSummary() {
+    public static synchronized String formatSummary() {
         StringBuilder sb = new StringBuilder();
         sb.append("Âm thanh: driver=").append(driver)
           .append("; dsound=").append(directSound);
@@ -181,6 +194,8 @@ public final class AudioDiagnosticState {
           .append("; write=").append(writeCalls.get())
           .append("(bytes=").append(bytesWritten.get())
           .append(",nonZero=").append(nonZeroWrites.get()).append(')');
+        if(writeCalls.get()>0)sb.append("; periodMeanUs=").append(periodTotalUs/writeCalls.get())
+          .append("; periodPeakUs=").append(periodPeakUs).append("; periodsAtLeast20ms=").append(periodsOver20ms);
         if (lastSampleRate > 0) {
             sb.append("; stream=").append(lastSampleRate).append("Hz/")
               .append(lastChannels).append("ch")

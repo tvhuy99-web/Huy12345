@@ -106,7 +106,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
             // Legacy storage permissions may be denied, partially granted or
             // returned empty on newer Android versions. RootFS is app-private.
-            NvdaDiagnosticLog.record("startup.permissions.result",
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.permissions.result",
                 "returned="+grantResults.length+"; "+storagePermissionStatus());
             if (hasWindowFocus()) startSystemSetup();
         }
@@ -171,7 +171,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         java.util.ArrayList<String> missing = new java.util.ArrayList<>();
         if (!hasStoragePermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) missing.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
         if (!hasStoragePermission(Manifest.permission.READ_EXTERNAL_STORAGE)) missing.add(Manifest.permission.READ_EXTERNAL_STORAGE);
-        NvdaDiagnosticLog.record("startup.permissions", storagePermissionStatus()+"; requested="+missing.size());
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.permissions", storagePermissionStatus()+"; requested="+missing.size());
         if (missing.isEmpty()) return false;
         try {
             ActivityCompat.requestPermissions(this, missing.toArray(new String[0]), PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE);
@@ -187,7 +187,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private void startSystemSetup() {
         if (editInputControls || systemSetupStarted || isFinishing() || isDestroyed() || preferences == null) return;
         systemSetupStarted = true;
-        NvdaDiagnosticLog.record("startup.rootfs", "Checking private system files; "+storagePermissionStatus());
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.rootfs", "Checking private system files; "+storagePermissionStatus());
         try {
             installSystemFilesIfNeeded();
         }

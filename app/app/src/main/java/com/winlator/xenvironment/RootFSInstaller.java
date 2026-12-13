@@ -63,7 +63,7 @@ public abstract class RootFSInstaller {
             final File rootDir = rootFS.getRootDir();
             SettingsFragment.resetPreferenceVersions(activity);
             dialog.show(R.string.installing_system_files);
-            NvdaDiagnosticLog.record("startup.rootfs.install",
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.rootfs.install",
                 "Starting private system extraction; availableBytes="+activity.getFilesDir().getUsableSpace());
             java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor();
             try {
@@ -75,7 +75,7 @@ public abstract class RootFSInstaller {
                         // Check the bundled archive before changing the existing root directory.
                         final long contentLength = TarCompressorUtils.getBundledSystemContentLength(activity, FILENAME, rootDir);
                         if (contentLength <= 0) throw new java.io.IOException("Missing or unreadable system archive");
-                        NvdaDiagnosticLog.record("startup.rootfs.install", "Archive contentBytes="+contentLength);
+                        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.rootfs.install", "Archive contentBytes="+contentLength);
                         stage = "prepare-directory";
                         clearRootDir(rootDir);
                         stage = "extract-archive";
@@ -102,7 +102,7 @@ public abstract class RootFSInstaller {
                     }
                     catch (java.io.IOException | RuntimeException | LinkageError error) {
                         failure = RootFSFailureDetails.describe(stage, error, activity.getFilesDir().getUsableSpace());
-                        NvdaDiagnosticLog.record("startup.rootfs.failure", failure);
+                        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.rootfs.failure", failure);
                         NvdaDiagnosticLog.error("startup.rootfs.error", error);
                         android.util.Log.e("WinlatorStartup", "System extraction failed", error);
                     }

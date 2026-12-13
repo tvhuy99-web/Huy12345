@@ -108,10 +108,11 @@ public final class NvdaGestureRecognizer {
     }
     private void record(String end,String result,long time) {
         if(!session||!NvdaDiagnosticLog.isEnabled())return;
-        NvdaDiagnosticLog.record("gesture.sequence",summary(end,result,time));
+        String details=summary(end,result,time);
+        NvdaDiagnosticLog.record("gesture.sequence",details);
         if(fingers<3)return;
         if(recent.size()==8)recent.removeFirst();
-        recent.addLast(summary(end,result,time));
+        recent.addLast(details);
     }
 
     public void clearDiagnostics(){recent.clear();maximumReceivedFingers=0;joins="";moveFrames=multiMoveFrames=0;}
@@ -253,10 +254,10 @@ public final class NvdaGestureRecognizer {
     private void emitTap(int count,int number,boolean recovered) {
         String kind=number==1?"tap":number==2?"double":"triple";
         if(recovered&&(cancelledTapPolicy==null||!cancelledTapPolicy.allow(count,kind))) {
-            NvdaDiagnosticLog.record("gesture.recovery.blocked","fingers="+count+"; kind="+kind);
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recovery.blocked","fingers="+count+"; kind="+kind);
             return;
         }
-        if(recovered)NvdaDiagnosticLog.record("gesture.recovered","fingers="+count+"; kind="+kind);
+        if(recovered&&NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recovered","fingers="+count+"; kind="+kind);
         listener.onGesture(count,kind);
     }
 
@@ -296,16 +297,16 @@ public final class NvdaGestureRecognizer {
         else if(fingers<3||fingers>4||fingers!=traces.size()||!matchesActive(event))reason="pointer-mismatch";
         else if(elapsed<0||elapsed>700)reason="duration";
         else if(sessionOwner==null||!sessionOwner.equals(tapContext.get()))reason="context-changed";
-        if(reason!=null) {NvdaDiagnosticLog.record("gesture.recovery.rejected","reason="+reason+"; flags="+event.getFlags());return false;}
+        if(reason!=null) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recovery.rejected","reason="+reason+"; flags="+event.getFlags());return false;}
 
         float threshold=Math.min(32*density,distance*.6f);
         for(int i=0;i<event.getPointerCount();i++) {
             Trace trace=traces.get(event.getPointerId(i));
-            if(trace==null||trace.maximumMovement>threshold) {NvdaDiagnosticLog.record("gesture.recovery.rejected","reason=movement; flags="+event.getFlags());return false;}
+            if(trace==null||trace.maximumMovement>threshold) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recovery.rejected","reason=movement; flags="+event.getFlags());return false;}
             for(int h=0;h<=event.getHistorySize();h++) {
                 float x=h<event.getHistorySize()?event.getHistoricalX(i,h):event.getX(i);
                 float y=h<event.getHistorySize()?event.getHistoricalY(i,h):event.getY(i);
-                if(Math.hypot(x-trace.startX,y-trace.startY)>threshold) {NvdaDiagnosticLog.record("gesture.recovery.rejected","reason=cancel-movement; flags="+event.getFlags());return false;}
+                if(Math.hypot(x-trace.startX,y-trace.startY)>threshold) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recovery.rejected","reason=cancel-movement; flags="+event.getFlags());return false;}
             }
         }
         return true;

@@ -15,7 +15,7 @@ public final class NvdaCommandChannel {
     }
     public JSONObject exchange(String action,String text) throws Exception {return exchange(action,text,()->true,0);}
     public JSONObject exchange(String action,String text,BooleanSupplier current,long recoveryWaitMs) throws Exception {
-        return exchange(action,text,current,recoveryWaitMs,UUID.randomUUID().toString(),System.nanoTime());
+        return exchange(action,text,current,recoveryWaitMs,UUID.randomUUID().toString(),NvdaDiagnosticLog.isEnabled()?System.nanoTime():0);
     }
     public JSONObject exchange(String action,String text,BooleanSupplier current,long recoveryWaitMs,String id,long queuedNs) throws Exception {
         long began=System.nanoTime(),until=began+Math.max(0,recoveryWaitMs)*1000000L;
@@ -32,7 +32,7 @@ public final class NvdaCommandChannel {
             if(System.nanoTime()>=until)break;
             Thread.sleep(40);
         }while(true);
-        if(!fresh(state)) {NvdaDiagnosticLog.record("command.unavailable","id="+id+"; "+action+"; recoveryWaitMs="+((System.nanoTime()-began)/1000000));return null;}
+        if(!fresh(state)) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.unavailable","id="+id+"; "+action+"; recoveryWaitMs="+((System.nanoTime()-began)/1000000));return null;}
         synchronized(fast?keyLock:controlLock) {
             if(!current.getAsBoolean())return null;
             return transact(action,text,state,fast,current,began,id,queuedNs);
@@ -53,7 +53,7 @@ public final class NvdaCommandChannel {
         long now=System.currentTimeMillis();
         String prefix=fast?"winlator-key":"winlator";
         File target=new File(config,prefix+"-command.json"),temporary=new File(config,prefix+"-command.tmp"),replyFile=new File(config,prefix+"-reply.json");
-        NvdaDiagnosticLog.record("command.send","id="+id+"; channel="+(fast?"keys":"control")+"; waitMs="+((System.nanoTime()-began)/1000000)+"; "+NvdaDiagnosticLog.action(action,text));
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.send","id="+id+"; channel="+(fast?"keys":"control")+"; waitMs="+((System.nanoTime()-began)/1000000)+"; "+NvdaDiagnosticLog.action(action,text));
         JSONObject command=new JSONObject().put("version",1).put("session",session).put("id",id)
             .put("created",now/1000.0).put("action",action).put("text",text);
         try(OutputStream out=new FileOutputStream(temporary)) {out.write(command.toString().getBytes(StandardCharsets.UTF_8));}
@@ -61,32 +61,35 @@ public final class NvdaCommandChannel {
 
         boolean acknowledged=false;
         long sent=System.nanoTime(),deadline=sent+("external_feedback".equals(action)?5000000000L:3000000000L);
-        long queueToSendMs=(sent-queuedNs)/1000000;
+        String diagnosticEpoch=queuedNs!=0?NvdaDiagnosticLog.activeEpoch():null;
         try {
             while(System.nanoTime()<deadline) {
-                if(!current.getAsBoolean()||Thread.currentThread().isInterrupted()) {NvdaDiagnosticLog.record("command.cancelled","id="+id+"; lifecycle changed");return null;}
+                if(!current.getAsBoolean()||Thread.currentThread().isInterrupted()) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancelled","id="+id+"; lifecycle changed");return null;}
                 try {
                     JSONObject reply=read(replyFile);
                     if(id.equals(reply.optString("id"))&&session.equals(reply.optString("session"))) {
                         acknowledged=true;
-                        long acknowledgedNs=System.nanoTime();
-                        NvdaDiagnosticLog.record("command.reply","id="+id+"; elapsedMs="+((acknowledgedNs-sent)/1000000)
-                            +"; ok="+reply.optBoolean("ok")+"; effect="+reply.optString("effect"));
-                        NvdaDiagnosticLog.record("command.timing","id="+id+"; action="+action
-                            +("external_feedback".equals(action)&&text.matches("[a-f0-9-]{1,64}")?"; trigger="+text:"")
-                            +"; queueToSendMs="+queueToSendMs+"; replyMs="+((acknowledgedNs-sent)/1000000)
-                            +"; totalToReplyMs="+((acknowledgedNs-queuedNs)/1000000)
-                            +"; effect="+reply.optString("effect")+"; ok="+reply.optBoolean("ok"));
+                        if(NvdaDiagnosticLog.current(diagnosticEpoch)) {
+                            long queueToSendMs=(sent-queuedNs)/1000000;
+                            long acknowledgedNs=System.nanoTime();
+                            NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"command.reply","id="+id+"; elapsedMs="+((acknowledgedNs-sent)/1000000)
+                                +"; ok="+reply.optBoolean("ok")+"; effect="+reply.optString("effect"));
+                            NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"command.timing","id="+id+"; action="+action
+                                +("external_feedback".equals(action)&&text.matches("[a-f0-9-]{1,64}")?"; trigger="+text:"")
+                                +"; queueToSendMs="+queueToSendMs+"; replyMs="+((acknowledgedNs-sent)/1000000)
+                                +"; totalToReplyMs="+((acknowledgedNs-queuedNs)/1000000)
+                                +"; effect="+reply.optString("effect")+"; ok="+reply.optBoolean("ok"));
+                        }
                         replyFile.delete();return reply;
                     }
                 }catch(IOException|org.json.JSONException ignored) { }
                 Thread.sleep(5);
             }
-            NvdaDiagnosticLog.record("command.timeout","id="+id+"; action="+action+"; elapsedMs="+((System.nanoTime()-sent)/1000000));return null;
+            if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.timeout","id="+id+"; action="+action+"; elapsedMs="+((System.nanoTime()-sent)/1000000));return null;
         }finally {
             if(fast&&!acknowledged) {
                 try(OutputStream ignored=new FileOutputStream(new File(config,"winlator-key-cancel-"+id))) {
-                    NvdaDiagnosticLog.record("command.cancel.marker","id="+id);
+                    if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancel.marker","id="+id);
                 }catch(IOException e) {NvdaDiagnosticLog.error("command.cancel.marker.failed",e);}
             }
             try {if(id.equals(read(target).optString("id")))target.delete();}catch(IOException|org.json.JSONException ignored) { }

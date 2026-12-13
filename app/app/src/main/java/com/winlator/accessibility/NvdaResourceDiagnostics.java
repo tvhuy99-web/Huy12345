@@ -20,11 +20,35 @@ final class NvdaResourceDiagnostics {
     private final String epoch;
     private long lastWall=-1,lastAppCpu=-1;
     private ProcStat previousGuest,previousPulse;
+    private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile long pendingSince;
+    private final Runnable mainProbe=()->{
+        long sent=pendingSince;
+        pendingSince=0;
+        if(sent!=0&&current())recordDispatch(sent);
+    };
+    private void recordDispatch(long sent){
+        NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"resource.main",
+            "dispatchUs="+((System.nanoTime()-sent)/1000));
+    }
+    synchronized void stop(){main.removeCallbacks(mainProbe);pendingSince=0;}
+    private synchronized void probeMain(){
+        if(!current())return;
+        long sent=pendingSince;
+        if(sent==0){
+            pendingSince=System.nanoTime();
+            if(!main.post(mainProbe))pendingSince=0;
+        } else {
+            NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"resource.main.pending",
+                "waitingMs="+((System.nanoTime()-sent)/1000000));
+        }
+    }
     NvdaResourceDiagnostics(Context context,String epoch){this.context=context.getApplicationContext();this.epoch=epoch;}
     private boolean current(){return NvdaDiagnosticLog.isEnabled()&&epoch.equals(NvdaDiagnosticLog.currentEpoch());}
     void sample(){
         if(!current())return;
         try {
+            probeMain();
             long now=SystemClock.elapsedRealtime(),cpu=Process.getElapsedCpuTime();
             long delta=lastWall<0?0:now-lastWall;
             long pss=Debug.getPss();

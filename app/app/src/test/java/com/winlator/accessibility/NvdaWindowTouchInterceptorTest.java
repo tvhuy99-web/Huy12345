@@ -13,6 +13,8 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=28)
 public class NvdaWindowTouchInterceptorTest {
+    @org.junit.Before public void enableDiagnostics(){NvdaDiagnosticLog.shared().resetSession(true);}
+    @org.junit.After public void endDiagnostics(){NvdaDiagnosticLog.shared().resetSession(false);}
     private static class Endpoint extends FrameLayout {
         final List<Boolean> received=new ArrayList<>();
         Endpoint(Context c) {super(c);}

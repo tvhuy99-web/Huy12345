@@ -81,7 +81,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         boolean next=active&&!exploration&&activity.getPreferences().getBoolean(NvdaController.TOUCH_MODE,true);
         if(next==enabled)return;
         if(next)closeManualActions();
-        NvdaDiagnosticLog.record("touch.mode","enabled="+next+"; exploration="+exploration+"; active="+active);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("touch.mode","enabled="+next+"; exploration="+exploration+"; active="+active);
         enabled=next;resetEditOverlay();touchInput.cancel();mode=Mode.NORMAL;menuStack.clear();modifiers.clear();clearHoldAndCombo(true);surface.setVisibility(next?View.VISIBLE:View.GONE);
         if(next) {surface.releasePointerCapture();announce(activity.getString(R.string.nvda_touch_started));}
         else {voiceGeneration++;pendingRescue=null;rescueVoice.stop();}
@@ -103,7 +103,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     public void openMenu() {openMenu("nút Quay lại");}
     private void openMenu(String source) {
         if(!isEnabled())return;
-        NvdaDiagnosticLog.record("touch.menu",source);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("touch.menu",source);
         if(NvdaDiagnosticLog.isEnabled()) {if(menuSources.size()==4)menuSources.removeFirst();menuSources.addLast(source);}
         gestures.cancel();modifiers.interruptSequence();mode=Mode.MENU;menuStack.clear();selection=0;
         surface.invalidate();announce("Menu điều khiển. "+item());
@@ -228,7 +228,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             android.widget.Toast.makeText(activity,R.string.nvda_gesture_profile_changed,android.widget.Toast.LENGTH_SHORT).show();return;
         }
         nvda.discardSpeechFeedback();
-        NvdaDiagnosticLog.record("assigned.execute","source=manual; gesture="+id);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("assigned.execute","source=manual; gesture="+id);
         performManual(action,presentation);
     }
     public void showManualActions() {NvdaDiagnosticLog.record("ui.manual","Mở Thao tác cử chỉ");closeManualActions();manualActions=new NvdaGestureActionDialog(activity,this);manualActions.show();}
@@ -239,7 +239,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         touchInput.cancel();modifiers.clear();
         editTarget=new NvdaEditPromptState.Target(root,hwnd,pid,password);
         editNumber=0;editSending=false;selection=0;mode=Mode.EDIT_CHOICE;
-        NvdaDiagnosticLog.record("ui.edit.choice","hwnd="+hwnd);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.edit.choice","hwnd="+hwnd);
         surface.invalidate();announce("Chọn phương thức nhập liệu. "+editLabel());
         return true;
     }
@@ -315,7 +315,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(autoEditor!=null&&autoEditor.isShowing())return false;
         closeAutoTextInput();
         modifiers.clear();
-        NvdaDiagnosticLog.record("ui.auto_edit","hwnd="+hwnd+"; password="+password+"; exploration=true");
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.auto_edit","hwnd="+hwnd+"; password="+password+"; exploration=true");
         autoEditor=new NvdaGestureActionDialog(activity,this);
         try {
             boolean shown=autoEditor.showTextInput(password,(value,enter,finished)->
@@ -333,7 +333,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private void closeManualActions() {closeAutoTextInput();if(manualActions!=null)manualActions.close();manualActions=null;}
     @Override public void returnToWindows() {closeManualActions();nvda.dismissForTouch();}
     @Override public void performManual(String action,NvdaGestureActionDialog.Presentation presentation) {
-        NvdaDiagnosticLog.record("ui.manual.action",action.startsWith("key:")?NvdaDiagnosticLog.shortcut(action.substring(4)):action);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.manual.action",action.startsWith("key:")?NvdaDiagnosticLog.shortcut(action.substring(4)):action);
         if(!action.startsWith("hold_"))modifiers.interruptSequence();
         switch(action) {
             case "menu":presentation.menu();return;
@@ -605,7 +605,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(NvdaGestureBindings.isEscapeAction(action)) {closeAssignedOverlay();return;}
         if("none".equals(action))return;
         if("assigned_gestures".equals(action)) {announce(assignedItem());return;}
-        NvdaDiagnosticLog.record("assigned.execute","source=gesture; gesture="+id);
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("assigned.execute","source=gesture; gesture="+id);
         currentGesture=id;
 
         if(Arrays.asList("menu","keyboard","function_keys","digit_keys","exit","create_shortcut","nvda_accessibility").contains(action))normal(true);
@@ -653,6 +653,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             +"\nNguồn mở menu: "+(menuSources.isEmpty()?"chưa mở":String.join(" -> ",menuSources))+"\n"+touchInput.diagnostics()+"\n"+windowTouch.diagnostics()+"\n"+gestures.diagnostics();
         return details;
     }
+    private void resetTouchDiagnostics() {
+        menuSources.clear();lastMultiGesture=lastMultiAction="chưa có";
+        touchInput.clearDiagnostics();windowTouch.clearDiagnostics();gestures.clearDiagnostics();
+    }
     public void exportDiagnostics() {
         android.widget.LinearLayout box=new android.widget.LinearLayout(activity);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -670,7 +674,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(activity)
             .setTitle(R.string.nvda_export_log).setView(box).create();
         java.util.function.Consumer<Boolean> controlsAvailable=available->{
-            enabled.setEnabled(available);clear.setEnabled(available);export.setEnabled(available);
+            enabled.setEnabled(available);
+            clear.setEnabled(available&&NvdaDiagnosticLog.isEnabled());
+            export.setEnabled(available&&NvdaDiagnosticLog.isEnabled());
         };
         java.util.function.Consumer<Boolean> policyResult=ok->{
             if(!dialog.isShowing())return;
@@ -678,20 +684,22 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             controlsAvailable.accept(true);
             if(!ok)android.widget.Toast.makeText(activity,R.string.tool_diagnostics_policy_failed,android.widget.Toast.LENGTH_LONG).show();
         };
+        controlsAvailable.accept(true);
         enabled.setOnCheckedChangeListener((v,checked)->{
             if(checked==NvdaDiagnosticLog.isEnabled()&&enabled.isEnabled())return;
             if(!enabled.isEnabled())return;
             controlsAvailable.accept(false);
+            resetTouchDiagnostics();
             nvda.setDiagnosticsEnabled(checked,policyResult);
         });
         clear.setOnClickListener(v->{controlsAvailable.accept(false);
-            menuSources.clear();lastMultiGesture=lastMultiAction="chưa có";
-            touchInput.clearDiagnostics();windowTouch.clearDiagnostics();gestures.clearDiagnostics();
+            resetTouchDiagnostics();
             nvda.clearDiagnostics(ok->{policyResult.accept(ok);
                 if(ok&&dialog.isShowing())android.widget.Toast.makeText(activity,R.string.tool_diagnostics_cleared,android.widget.Toast.LENGTH_SHORT).show();
             });
         });
         export.setOnClickListener(v->{
+            if(!NvdaDiagnosticLog.isEnabled())return;
             nvda.collectDiagnostics();
             String details=NvdaDiagnosticLog.isEnabled()?diagnosticDetails():"";
             if(NvdaGestureDiagnostics.share(activity,details))dialog.dismiss();
