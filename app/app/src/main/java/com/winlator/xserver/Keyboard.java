@@ -223,7 +223,8 @@ public class Keyboard {
                     synthesizedPhysicalShift = true;
                     inputPress(XKeycode.KEY_SHIFT_L,0);
                 }
-                inputPress(xKeycode, xKeycode != XKeycode.KEY_ENTER && xKeycode != XKeycode.KEY_KP_ENTER && !xKeycode.name().startsWith("KEY_KP_") ? event.getUnicodeChar() : 0);
+                boolean keypad=keyCode>=KeyEvent.KEYCODE_NUMPAD_0 && keyCode<=KeyEvent.KEYCODE_NUMPAD_ENTER;
+                inputPress(xKeycode, keypad || xKeycode==XKeycode.KEY_ENTER ? 0 : event.getUnicodeChar());
             }
             else if (action == KeyEvent.ACTION_UP) {
                 physicalPressedKeys.remove(xKeycode.id);
@@ -262,7 +263,9 @@ public class Keyboard {
     }
 
     private static XKeycode[] createKeycodeMap() {
-        XKeycode[] keycodeMap = new XKeycode[159];
+        // NUMPAD_ENTER lies beyond NUMPAD_DOT. Include the highest supported
+        // key even when an older device reports a smaller maximum.
+        XKeycode[] keycodeMap = new XKeycode[Math.max(KeyEvent.getMaxKeyCode(), KeyEvent.KEYCODE_NUMPAD_ENTER) + 1];
         keycodeMap[KeyEvent.KEYCODE_ENTER] = XKeycode.KEY_ENTER;
         keycodeMap[KeyEvent.KEYCODE_ESCAPE] = XKeycode.KEY_ESC;
         keycodeMap[KeyEvent.KEYCODE_DPAD_LEFT] = XKeycode.KEY_LEFT;

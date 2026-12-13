@@ -123,4 +123,14 @@ public class NvdaInputRepeatAndReleaseTest {
         assertFalse(keyboard.isKeyPressed(XKeycode.KEY_F1.id));
         assertEquals(0, sender.getOwnedKeyCount());
     }
+
+    @Test public void keypadEnterHasIndependentPressAndReleaseOnAllSupportedTestSdks() {
+        Keyboard keyboard=Keyboard.createKeyboard(null);
+        assertTrue(keyboard.onKeyEvent(keyEvent(20,20,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_NUMPAD_ENTER,0,0)));
+        assertTrue(keyboard.isKeyPressed(XKeycode.KEY_KP_ENTER.id));
+        assertFalse(keyboard.isKeyPressed(XKeycode.KEY_ENTER.id));
+        assertTrue(keyboard.onKeyEvent(keyEvent(20,30,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_NUMPAD_ENTER,0,0)));
+        assertFalse(keyboard.isKeyPressed(XKeycode.KEY_KP_ENTER.id));
+        assertTrue(keyboard.hasKeysym(XKeycode.KEY_KP_ENTER.id,0xff8d));
+    }
 }
