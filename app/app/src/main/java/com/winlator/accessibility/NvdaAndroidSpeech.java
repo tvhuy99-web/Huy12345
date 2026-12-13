@@ -35,8 +35,6 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     static final String PREF_VOICE = "nvda_android_voice";
     static final String PREF_RATE = "nvda_tts_rate";
     static final String PREF_PITCH = "nvda_tts_pitch";
-    static final String PREF_GAME_PRIORITY = "nvda_game_priority";
-    static final String PREF_GAME_VOLUME = "nvda_game_volume";
     static final String PREF_VOLUME = "nvda_tts_volume";
     static final String PREF_CUSTOM_PARAMS = "nvda_tts_custom_params";
 
@@ -262,12 +260,6 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     public int getSavedRate() { return Math.max(0, Math.min(100, preferences.getInt(PREF_RATE, 50))); }
     public int getSavedPitch() { return Math.max(0, Math.min(100, preferences.getInt(PREF_PITCH, 50))); }
-    boolean gamePriority() { return preferences.getBoolean(PREF_GAME_PRIORITY,true); }
-    int gameVolume() { return Math.max(0,Math.min(100,preferences.getInt(PREF_GAME_VOLUME,100))); }
-    void saveGameSettings(boolean priority,int volume) {
-        preferences.edit().putBoolean(PREF_GAME_PRIORITY,priority).putInt(PREF_GAME_VOLUME,volume).apply();
-    }
-
     public int getSavedVolume() { return Math.max(0, Math.min(100, preferences.getInt(PREF_VOLUME, 100))); }
     public int adjustVolume(int delta) {
         int next = Math.max(0, Math.min(100, getSavedVolume() + delta));
@@ -400,10 +392,9 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         }
         target.highestSeq=seq;
         int rate=Math.max(0,Math.min(100,message.optInt("rate",getSavedRate())));
-        int volume=(Math.max(0,Math.min(100,message.optInt("volume",100)))*gameVolume()+50)/100;
-        boolean priority=gamePriority() && !"uia_notification".equals(client.apiSource);
+        int volume=Math.max(0,Math.min(100,message.optInt("volume",getSavedVolume())));
         boolean accepted=playback.enqueue(target,NvdaPlaybackCoordinator.chunks(text,Math.min(4000,TextToSpeech.getMaxSpeechInputLength())),
-                rate,getSavedPitch(),volume,message.optBoolean("interrupt",false),priority?nvdaOwner:null,state->{
+                rate,getSavedPitch(),volume,message.optBoolean("interrupt",false),state->{
                     target.update(requestSeq,state);
                     if(diagnosticEpoch!=null && NvdaDiagnosticLog.isEnabled() && diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch()))
                         NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"api.speech.state",

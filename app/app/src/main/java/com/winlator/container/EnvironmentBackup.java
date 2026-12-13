@@ -28,8 +28,8 @@ public final class EnvironmentBackup {
     private static final String DESKTOP="desktop/", ICONS="icons/", EXTERNAL="external/";
     private static final String WALLPAPER="wallpaper.png";
     private static final int[] ICON_SIZES={16,24,32,48,64,128,256};
-    private static final String[] BOOL_PREFS={"nvda_auto_start","nvda_touch_mode","nvda_auto_edit_dialog","nvda_cancelled_risky_recovery","nvda_tts_custom_params","nvda_game_priority"};
-    private static final String[] INT_PREFS={"nvda_swipe_distance_level","nvda_swipe_duration_level","nvda_swipe_angle_level","nvda_tts_rate","nvda_tts_pitch","nvda_tts_volume","nvda_game_volume","nvda_key_hold_ms"};
+    private static final String[] BOOL_PREFS={"nvda_auto_start","nvda_touch_mode","nvda_auto_edit_dialog","nvda_cancelled_risky_recovery","nvda_tts_custom_params"};
+    private static final String[] INT_PREFS={"nvda_swipe_distance_level","nvda_swipe_duration_level","nvda_swipe_angle_level","nvda_tts_rate","nvda_tts_pitch","nvda_tts_volume","nvda_key_hold_ms"};
     private static final String[] STRING_PREFS={"nvda_tts_engine","nvda_tts_language","nvda_android_voice"};
     private static final String PRESETS="box64_custom_presets";
     private static final Set<String> PREFIX_STATE_EXTRA_KEYS=new HashSet<>(Arrays.asList(
@@ -193,8 +193,8 @@ public final class EnvironmentBackup {
     }
     private static JSONObject snapshotPrefs(SharedPreferences prefs) throws JSONException {
         JSONObject result=new JSONObject();
-        boolean[] boolDefaults={true,true,true,false,false,true};
-        int[] intDefaults={1,2,1,50,50,100,100,0};
+        boolean[] boolDefaults={true,true,true,false,false};
+        int[] intDefaults={1,2,1,50,50,100,0};
         String[] strDefaults={"","vi-VN",""};
         for(int i=0;i<BOOL_PREFS.length;i++)result.put(BOOL_PREFS[i],prefs.getBoolean(BOOL_PREFS[i],boolDefaults[i]));
         for(int i=0;i<INT_PREFS.length;i++)result.put(INT_PREFS[i],prefs.getInt(INT_PREFS[i],intDefaults[i]));
@@ -202,10 +202,7 @@ public final class EnvironmentBackup {
         return result;
     }
     private static void applyPrefs(SharedPreferences.Editor e,JSONObject prefs) throws JSONException {
-        for(String key:BOOL_PREFS) {
-            if(key.equals("nvda_game_priority") && !prefs.has(key))continue;
-            e.putBoolean(key,prefs.getBoolean(key));
-        }
+        for(String key:BOOL_PREFS)e.putBoolean(key,prefs.getBoolean(key));
         for(int i=0;i<INT_PREFS.length;i++) {
             if(i>=6 && !prefs.has(INT_PREFS[i]))continue; // Older settings archive.
             int value=prefs.getInt(INT_PREFS[i]);

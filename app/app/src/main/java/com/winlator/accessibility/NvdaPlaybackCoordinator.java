@@ -43,24 +43,15 @@ final class NvdaPlaybackCoordinator {
 
     boolean enqueue(Object owner, List<String> chunks, int rate, int pitch, int volume,
                     boolean interrupt, Listener listener) {
-        return enqueue(owner,chunks,rate,pitch,volume,interrupt,null,listener);
-    }
-
-    // Only an explicit game interrupt may preempt the designated narrator.
-    // Controls, ordinary cancels and unrelated game clients remain isolated.
-    boolean enqueue(Object owner, List<String> chunks, int rate, int pitch, int volume,
-                    boolean interrupt, Object narrator, Listener listener) {
         if (resetting || chunks.isEmpty()) return false;
-        boolean urgent = interrupt && narrator != null && !paused.contains(owner);
+        // An interrupt replaces only this stream's speech. Other speakers keep their place.
         if (interrupt) cancelInternal(owner, false);
-        if (urgent) cancelInternal(narrator, false);
         if (pending.size()+(current==null?0:1)>=capacity) {
             pump();
             return false;
         }
         Job job = new Job(owner,chunks,rate,pitch,volume,listener);
-        if (urgent) pending.addFirst(job);
-        else pending.addLast(job);
+        pending.addLast(job);
         listener.state(State.QUEUED);
         pump();
         return true;

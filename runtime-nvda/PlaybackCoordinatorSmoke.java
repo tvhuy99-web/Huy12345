@@ -10,11 +10,12 @@ public final class PlaybackCoordinatorSmoke {
     }
     public static void main(String[] args) {
         final List<String> spoken=new ArrayList<>();
+        final List<Integer> levels=new ArrayList<>();
         final List<String> ids=new ArrayList<>();
         final int[] stops={0};
         NvdaPlaybackCoordinator queue=new NvdaPlaybackCoordinator(new NvdaPlaybackCoordinator.Output() {
             public boolean start(String id,String text,int rate,int pitch,int volume) {
-                ids.add(id);spoken.add(text);return true;
+                ids.add(id);spoken.add(text);levels.add(volume);return true;
             }
             public void stop(){stops[0]++;}
         },4);
@@ -39,15 +40,23 @@ public final class PlaybackCoordinatorSmoke {
         require(queue.busy(game),"stale callback ignored");
         queue.finished(ids.get(2),NvdaPlaybackCoordinator.State.DONE);
         require(!queue.busy(game) && multi.contains(NvdaPlaybackCoordinator.State.DONE),"last callback completes");
-        queue.enqueue(nvda,List.of("menu"),50,50,100,false,nvdaStates::add);
+        queue.enqueue(nvda,List.of("menu"),50,50,35,false,nvdaStates::add);
         String menu=ids.get(ids.size()-1);
-        queue.enqueue(game,List.of("urgent alert","second"),50,50,100,true,nvda,gameStates::add);
-        require(!queue.busy(nvda) && stops[0]==1 && spoken.get(spoken.size()-1).equals("urgent alert"),"priority");
-        queue.finished(menu,NvdaPlaybackCoordinator.State.CANCELLED);
+        queue.enqueue(game,List.of("obsolete"),50,50,80,false,gameStates::add);
+        queue.enqueue(nvda,List.of("selection"),50,50,35,false,nvdaStates::add);
+        queue.enqueue(game,List.of("urgent alert","second"),50,50,80,true,gameStates::add);
+        require(stops[0]==0 && queue.busy(nvda) && spoken.get(spoken.size()-1).equals("menu"),
+                "game interrupt must leave active NVDA speech alone");
+        queue.finished(menu,NvdaPlaybackCoordinator.State.DONE);
+        require(spoken.get(spoken.size()-1).equals("selection") && levels.get(levels.size()-1)==35,
+                "queued NVDA speech must keep its place and volume");
+        queue.finished(ids.get(ids.size()-1),NvdaPlaybackCoordinator.State.DONE);
+        require(spoken.get(spoken.size()-1).equals("urgent alert") && levels.get(levels.size()-1)==80,
+                "replace only stale speech from this game and keep its requested volume");
         String alert=ids.get(ids.size()-1);
         queue.range(alert,7);
         queue.pause(game);
-        require(queue.busy(game) && stops[0]==2,"pause retains speech");
+        require(queue.busy(game) && stops[0]==1,"pause retains speech");
         queue.finished(alert,NvdaPlaybackCoordinator.State.DONE);
         queue.enqueue(nvda,List.of("help"),50,50,100,false,nvdaStates::add);
         require(spoken.get(spoken.size()-1).equals("help"),"paused stream must not block help");
@@ -60,9 +69,14 @@ public final class PlaybackCoordinatorSmoke {
         queue.cancel(game);
         queue.resume(game);
         require(!queue.busy(game),"cancelled audio was replayed");
+        queue.enqueue(game,List.of("old"),50,50,100,false,gameStates::add);
         queue.enqueue(nvda,List.of("menu"),50,50,100,false,nvdaStates::add);
-        queue.enqueue(game,List.of("normal"),50,50,100,true,gameStates::add);
-        require(queue.busy(nvda) && spoken.get(spoken.size()-1).equals("menu"),"priority off");
+        int before=stops[0];
+        queue.enqueue(game,List.of("replacement"),50,50,100,true,gameStates::add);
+        require(stops[0]==before+1 && spoken.get(spoken.size()-1).equals("menu"),
+                "a game may stop its own active line without jumping ahead of NVDA");
+        queue.finished(ids.get(ids.size()-1),NvdaPlaybackCoordinator.State.DONE);
+        require(spoken.get(spoken.size()-1).equals("replacement"),"replacement follows NVDA");
         queue.reset();
         System.out.println("PASS production coordinator: real callback states, owner cancellation, stale callback and chunks");
     }
