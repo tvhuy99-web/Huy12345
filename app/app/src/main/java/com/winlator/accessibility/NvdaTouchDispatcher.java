@@ -9,7 +9,8 @@ public final class NvdaTouchDispatcher {
     private final Consumer<Boolean> intercept;
     private boolean capturing;
     private int maximumFingers,firstLockFingers,lockCalls;
-    private long lastLoggedMove;
+    private long lastLoggedMove,recognizerNs,recognizerCpuNs,strokeStartMs;
+    private int samples;
     private String diagnosticEpoch="";
     private String lastMultiInterception="chưa có";
 
@@ -18,11 +19,13 @@ public final class NvdaTouchDispatcher {
     }
     public boolean dispatch(MotionEvent event,boolean available) {
         int action=event.getActionMasked();
-        if(NvdaDiagnosticLog.isEnabled()&&(capturing||available)) {
-            String epoch=NvdaDiagnosticLog.currentEpoch();
-            if(!epoch.equals(diagnosticEpoch)){diagnosticEpoch=epoch;lastLoggedMove=0;}
+        String epoch=NvdaDiagnosticLog.activeEpoch();
+        if(epoch!=null&&(capturing||available)) {
+            if(!epoch.equals(diagnosticEpoch)||action==MotionEvent.ACTION_DOWN){
+                diagnosticEpoch=epoch;lastLoggedMove=recognizerNs=recognizerCpuNs=0;samples=0;
+                strokeStartMs=action==MotionEvent.ACTION_DOWN?event.getEventTime():-1;
+            }
 
-            if(action==MotionEvent.ACTION_DOWN)lastLoggedMove=0;
             if(action!=MotionEvent.ACTION_MOVE||lastLoggedMove==0||event.getEventTime()-lastLoggedMove>=100) {
                 if(action==MotionEvent.ACTION_MOVE)lastLoggedMove=event.getEventTime();
                 NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"touch.raw","action="+MotionEvent.actionToString(event.getAction())+"; fingers="+event.getPointerCount()+"; eventMs="+event.getEventTime()+"; dispatchLagMs="+(android.os.SystemClock.uptimeMillis()-event.getEventTime())+"; available="+available+"; captured="+capturing+"; flags=0x"+Integer.toHexString(event.getFlags()));
@@ -51,15 +54,23 @@ public final class NvdaTouchDispatcher {
                 +"; cuối="+(action==MotionEvent.ACTION_CANCEL?"CANCEL":"UP");
             intercept.accept(false);
         }
+        long start=epoch==null?0:System.nanoTime();
+        long cpu=epoch==null?0:android.os.Debug.threadCpuTimeNanos();
         try {recognizer.onTouch(event);}
         finally {
-            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL) {
-                capturing=false;
+            if(finished)capturing=false;
+            if(NvdaDiagnosticLog.current(epoch)&&strokeStartMs>=0) {
+                recognizerCpuNs+=android.os.Debug.threadCpuTimeNanos()-cpu;
+                recognizerNs+=System.nanoTime()-start;
+                samples++;
+                if(finished)NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"touch.cost",
+                    "downMs="+strokeStartMs+"; events="+samples+"; cancelled="+(action==MotionEvent.ACTION_CANCEL)
+                    +NvdaDiagnosticLog.cost(recognizerNs,recognizerCpuNs));
             }
         }
         return true;
     }
     public void cancel() {if(capturing)NvdaDiagnosticLog.record("touch.cancel","Local cancellation");capturing=false;recognizer.cancel();intercept.accept(false);}
-    public void clearDiagnostics(){maximumFingers=firstLockFingers=lockCalls=0;lastMultiInterception="chưa có";lastLoggedMove=0;diagnosticEpoch="";}
+    public void clearDiagnostics(){maximumFingers=firstLockFingers=lockCalls=0;lastMultiInterception="chưa có";lastLoggedMove=recognizerNs=recognizerCpuNs=strokeStartMs=0;samples=0;diagnosticEpoch="";}
     public String diagnostics() {return "Khóa chuỗi nhiều ngón gần nhất: "+lastMultiInterception;}
 }

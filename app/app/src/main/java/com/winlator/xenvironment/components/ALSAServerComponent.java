@@ -9,7 +9,8 @@ import com.winlator.xconnector.XConnectorEpoll;
 import com.winlator.xenvironment.EnvironmentComponent;
 
 public class ALSAServerComponent extends EnvironmentComponent {
-    private XConnectorEpoll connector;
+    private volatile XConnectorEpoll connector;
+    public boolean isRunning(){return connector!=null;}
     private final UnixSocketConfig socketConfig;
     private final ALSAClient.Options options;
 

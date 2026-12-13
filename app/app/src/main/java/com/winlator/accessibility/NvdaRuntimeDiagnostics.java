@@ -4,11 +4,13 @@ import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.StandardCopyOption;
 
 public final class NvdaRuntimeDiagnostics {
     static final String CONTROL="winlator-diagnostic-control.txt";
     private String session="", epoch="";private long last,launcherOffset,faultOffset;
+    private BasicFileAttributes imported;
     private final NvdaDiagnosticLog log;
     public NvdaRuntimeDiagnostics() {this(NvdaDiagnosticLog.shared());}
     NvdaRuntimeDiagnostics(NvdaDiagnosticLog log) {this.log=log;}
@@ -26,7 +28,7 @@ public final class NvdaRuntimeDiagnostics {
     }
     // Only delete files owned by this bridge. Never touch Wine, Box64, user files or the key mailbox.
     public synchronized void purge(File config) {
-        session=epoch="";
+        session=epoch="";imported=null;
         last=launcherOffset=faultOffset=0;
         if(!config.isDirectory())return;
         new File(config,CONTROL).delete();
@@ -75,7 +77,7 @@ public final class NvdaRuntimeDiagnostics {
         }catch(Exception ignored){return false;}
     }
     private void beginEpoch(String current) {
-        if(!current.equals(epoch)){epoch=current;session="";last=launcherOffset=faultOffset=0;}
+        if(!current.equals(epoch)){epoch=current;session="";imported=null;last=launcherOffset=faultOffset=0;}
     }
     public synchronized void collect(File config) {
         if(!log.enabled())return;
@@ -92,9 +94,19 @@ public final class NvdaRuntimeDiagnostics {
                 if(keyAge < -5 || keyAge>15 || !status.optString("session").equals(keys.optString("session")))return;
             }
             if(!"ready".equals(status.optString("state")))return;
-            JSONObject journal=read(new File(config,"winlator-diagnostics.json"));
-            if(current.equals(journal.optString("epoch")))accept(journal,status.getString("session"),current);
-        }catch(FileNotFoundException ignored) { }
+            File frame=new File(config,"winlator-diagnostics.json");
+            // The NVDA writer publishes frames by atomic replacement. Compare the
+            // inode too, as two frames can share length and timestamp.
+            BasicFileAttributes attrs=Files.readAttributes(frame.toPath(),BasicFileAttributes.class);
+            String live=status.getString("session");
+            if(imported!=null&&live.equals(session)&&attrs.fileKey()!=null&&attrs.fileKey().equals(imported.fileKey())
+                    &&attrs.size()==imported.size()&&attrs.lastModifiedTime().equals(imported.lastModifiedTime()))return;
+            JSONObject journal=read(frame);
+            if(current.equals(journal.optString("epoch"))&&live.equals(journal.optString("session"))) {
+                accept(journal,live,current);
+                imported=attrs;
+            }
+        }catch(FileNotFoundException|java.nio.file.NoSuchFileException ignored) { }
         catch(Exception e) {if(current.equals(log.epoch()))NvdaDiagnosticLog.error("diagnostic.import",e);}
     }
     private long collectText(File file,long offset,String current,String category) {

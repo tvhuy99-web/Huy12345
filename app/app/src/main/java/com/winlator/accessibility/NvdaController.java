@@ -133,6 +133,7 @@ public final class NvdaController implements AutoCloseable {
         catch(IOException error){NvdaDiagnosticLog.error("diagnostic.policy",error);return false;}
         if(NvdaDiagnosticLog.isEnabled()) {
             String epoch=NvdaDiagnosticLog.currentEpoch();
+            if(activity!=null)activity.refreshAudioDiagnostics();
             NvdaResourceDiagnostics sampler=new NvdaResourceDiagnostics(context,epoch);
             activeSampler=sampler;
             diagnosticTask=diagnosticWorker.scheduleWithFixedDelay(
@@ -708,13 +709,13 @@ public final class NvdaController implements AutoCloseable {
     }
 
     private long lastDownToPress=-1,lastEventToPress=-1;
-    private void touchPressed(long down,long event) {
+    private void touchPressed(long down,long event,boolean direct) {
         if(!NvdaDiagnosticLog.isEnabled())return;
         long now=android.os.SystemClock.uptimeMillis();
         if(down<0||event<down||event>now)return;
         lastDownToPress=now-down;lastEventToPress=now-event;
         NvdaDiagnosticLog.record("touch.timing",
-                "downToXPressMs="+lastDownToPress+"; eventToXPressMs="+lastEventToPress);
+                "downToXPressMs="+lastDownToPress+"; eventToXPressMs="+lastEventToPress+"; downMs="+down+"; eventMs="+event+"; direct="+direct);
     }
     String touchTiming() {
         return lastDownToPress<0?context.getString(R.string.nvda_touch_timing_empty):
@@ -727,7 +728,7 @@ public final class NvdaController implements AutoCloseable {
             if(!directGameKeys()||!activity.hasWindowFocus())return false;
             if(!keySender.slide(NvdaKeySender.key(key),turn))return false;
         }
-        touchPressed(down,event);
+        touchPressed(down,event,true);
         return true;
     }
     void endSlide() {
@@ -753,8 +754,9 @@ public final class NvdaController implements AutoCloseable {
             String chord=shortcut.canonical();
             direct=!chord.equals("alt+tab")&&!chord.equals("alt+shift+tab")&&!chord.equals("alt+f4");
         }
+        final boolean directRoute=direct;
         Runnable pressed=traceEpoch!=null&&down>=0&&shortcut.isSingleKeyTap()?()->{
-            if(NvdaDiagnosticLog.current(traceEpoch))touchPressed(down,event);
+            if(NvdaDiagnosticLog.current(traceEpoch))touchPressed(down,event,directRoute);
         }:null;
         if (!shortcut.isSingleKeyTap() || direct) {
             final com.winlator.xserver.Window target=direct?directGameWindow:null;

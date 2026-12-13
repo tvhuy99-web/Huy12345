@@ -45,6 +45,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private Voice voice;
     private volatile Map<String,Voice> gameVoices=Collections.emptyMap();
     private String playingVoice="";
+    private int appliedRate=-1,appliedPitch=-1;
 
     // Only change the synthesizer between jobs. The next ordinary line (including
     // NVDA) always restores the voice selected in accessibility settings.
@@ -52,7 +53,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         if(name.equals(playingVoice))return true;
         Voice selected=name.isEmpty()?voice:gameVoices.get(name);
         if(selected==null && !name.isEmpty())return false;
-        playingVoice=null;
+        playingVoice=null;appliedRate=appliedPitch=-1;
         boolean ok=selected==null ? tts.setLanguage(primaryLocale)>=TextToSpeech.LANG_AVAILABLE :
                 tts.setVoice(selected)==TextToSpeech.SUCCESS;
         if(ok)playingVoice=name;
@@ -78,7 +79,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             snapshot.put(v.getName(),v);
         }
         gameVoices=Collections.unmodifiableMap(snapshot);
-        playingVoice="";
+        playingVoice="";appliedRate=appliedPitch=-1;
     }
 
     private static void writeField(DataOutputStream out,String text) throws IOException {
@@ -124,8 +125,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         public boolean startPart(String id,String text,NvdaPlaybackCoordinator.Part part) {
             if(!ready || !active || closed || tts==null || !selectPlaybackVoice(part.voice))return false;
             int rate=part.rate,pitch=part.pitch,volume=part.volume;
-            tts.setSpeechRate((float)Math.pow(2,(rate-50)/25.0));
-            tts.setPitch((float)Math.pow(2,(pitch-50)/50.0));
+            if(rate!=appliedRate&&tts.setSpeechRate((float)Math.pow(2,(rate-50)/25.0))==TextToSpeech.SUCCESS)
+                appliedRate=rate;
+            if(pitch!=appliedPitch&&tts.setPitch((float)Math.pow(2,(pitch-50)/50.0))==TextToSpeech.SUCCESS)
+                appliedPitch=pitch;
             Bundle parameters=new Bundle();
             parameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,volume/100f);
             if(NvdaDiagnosticLog.isEnabled())timing.submitted(id,System.nanoTime());
@@ -244,6 +247,8 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private void onNvdaPlaybackRange(String id,int start) {speech.range(id,start);}
     private void initTts(String enginePackage, boolean allowFallback) {
         final int generation=++engineGeneration;
+        final String epoch=NvdaDiagnosticLog.activeEpoch();
+        final long started=epoch==null?0:System.nanoTime();
         String requested = enginePackage == null ? "" : enginePackage.trim();
         if (tts != null) {
             playback.reset();
@@ -270,7 +275,11 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                         main.post(()->{if(!closed)playback.range(id,start);});
                     }
                 });
+                long selecting=NvdaDiagnosticLog.current(epoch)?System.nanoTime():0;
                 chooseVoice();
+                if(selecting!=0&&NvdaDiagnosticLog.current(epoch))
+                    NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"tts.ready","initMs="+(selecting-started)/1000000
+                        +"; selectVoiceMs="+(System.nanoTime()-selecting)/1000000+"; ready="+ready);
                 initialized.countDown();
                 changed.run();
             } else if (allowFallback && !requested.isEmpty()) {
@@ -304,7 +313,8 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             .thenComparingInt(Voice::getLatency).thenComparing(Voice::getName));
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("tts.voices","selectedLanguage="+primaryLocale.toLanguageTag()+"; available="+voices.size());
         for(Voice candidate:voices) {
-            if(tts.setVoice(candidate)==TextToSpeech.SUCCESS) {
+            if((language>=TextToSpeech.LANG_AVAILABLE&&candidate.equals(preferred))
+                    ||tts.setVoice(candidate)==TextToSpeech.SUCCESS) {
                 voice=candidate;publishGameVoices(available);ready=true;failed=false;return;
             }
         }

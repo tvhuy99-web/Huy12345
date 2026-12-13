@@ -35,6 +35,19 @@ public class NvdaTouchDispatcherTest {
     private boolean touch(long time,int action,boolean available,int... ids) {
         return event(time,action,available,InputDevice.SOURCE_TOUCHSCREEN,ids);
     }
+    @Test public void reportsOnlyCompletedStrokesInSameDiagnosticSession() {
+        NvdaDiagnosticLog log=NvdaDiagnosticLog.shared();
+        touch(0,MotionEvent.ACTION_DOWN,true,1);
+        touch(12,MotionEvent.ACTION_MOVE,true,1);
+        touch(25,MotionEvent.ACTION_UP,true,1);
+        assertTrue(log.snapshot("").contains("[touch.cost] downMs=0; events=3; cancelled=false; wallUs="));
+        touch(300,MotionEvent.ACTION_DOWN,true,1);
+        log.setEnabled(false);log.setEnabled(true);
+        touch(325,MotionEvent.ACTION_UP,true,1);
+        assertFalse(log.snapshot("").contains("[touch.cost]"));
+        assertEquals("; wallUs=800; cpuUs=300; nonCpuUs=500",NvdaDiagnosticLog.cost(800000,300000));
+        assertEquals("; wallUs=100",NvdaDiagnosticLog.cost(100000,200000));
+    }
     private void downThree() {
         assertTrue(touch(0,MotionEvent.ACTION_DOWN,true,1));
         assertTrue(touch(60,MotionEvent.ACTION_POINTER_DOWN|(1<<8),true,1,7));

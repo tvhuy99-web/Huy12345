@@ -9,13 +9,14 @@ public final class NvdaGestureRecognizer {
     public interface TapWaitPolicy { boolean shouldWaitForMultiTap(int fingers); }
     interface LiveSwipe {
         boolean start(String direction,boolean hold);
+        default boolean startPair(String direction,boolean hold){return false;}
         boolean turn(String direction);
+        default boolean turnPair(String direction){return false;}
         void release();
     }
     private LiveSwipe liveSwipe;
     private java.util.function.IntPredicate tripleWait=fingers->true;
     private String liveDirection;
-    private float anchorX,anchorY;
     private boolean sliding,earlyChecked;
     void setLiveSwipe(LiveSwipe listener) {liveSwipe=listener;}
     void setTripleWaitPolicy(java.util.function.IntPredicate policy) {tripleWait=policy;}
@@ -26,7 +27,8 @@ public final class NvdaGestureRecognizer {
     private static final float AGREEMENT=.72f;
     private static final class Trace {
         final float startX,startY;
-        float x,y,maximumMovement;
+        float x,y,maximumMovement,anchorX,anchorY;
+        void anchor(){anchorX=x;anchorY=y;}
         Trace(float x,float y) {startX=this.x=x;startY=this.y=y;}
         void update(float x,float y) {
             this.x=x;this.y=y;
@@ -314,40 +316,63 @@ public final class NvdaGestureRecognizer {
 
     private void tryLiveSwipe(long time) {
         if(earlyChecked||liveSwipe==null||swipeSettings.speed==NvdaGesturePreferences.STANDARD
-                ||invalid||released||fingers!=1||holdFired||pending!=null||time<downTime||time-downTime>swipeMax)return;
+                ||invalid||released||splitLateJoin||fingers>2||holdFired||pending!=null
+                ||time<downTime||time-downTime>swipeMax)return;
         Trace trace=traces.get(primaryId);
         float dx=trace.x-trace.startX,dy=trace.y-trace.startY;
         if(Math.max(Math.abs(dx),Math.abs(dy))<distance)return;
         String dir=direction(dx,dy);
         if(dir==null)return;
+        boolean pair=fingers==2;
+        Trace other=pair?traces.get(splitId):null;
+        if(pair) {
+            // Both fingers must travel in parallel. A pinch, stationary finger
+            // or late split tap must never start a movement key on MOVE.
+            float sx=other.x-other.startX,sy=other.y-other.startY;
+            if(Math.max(Math.abs(sx),Math.abs(sy))<distance)return;
+            if(!dir.equals(direction(sx,sy))||Math.hypot(dx-sx,dy-sy)>.45*Math.hypot(dx+sx,dy+sy))return;
+        }
         earlyChecked=true;
-        // Check the entire batch, including historical samples and reversals.
-        if(!dir.equals(singlePath.resolve(distance,axisRatio)))return;
+        if(!dir.equals((pair?twoPath:singlePath).resolve(distance,axisRatio)))return;
         if(sessionOwner==null||!sessionOwner.equals(tapContext.get())) {invalid=true;return;}
         boolean hold=swipeSettings.speed==NvdaGesturePreferences.GAME&&swipeSettings.slide;
-        if(!liveSwipe.start(dir,hold))return;
+        if(!(pair?liveSwipe.startPair(dir,hold):liveSwipe.start(dir,hold)))return;
         cancelLiveHold();
         liveDirection=dir;sliding=hold;
-        anchorX=trace.x;anchorY=trace.y;
+        trace.anchor();
+        if(pair)other.anchor();
         record("MOVE",hold?"giữ_hướng":"vuốt_sớm",time);
     }
 
     // After committing, no later UP, additional finger or timer can emit a second command.
     private void continueLiveSwipe(MotionEvent event,int action) {
-        if(action!=MotionEvent.ACTION_MOVE||event.getPointerCount()!=1||event.getPointerId(0)!=primaryId) {
+        if(action!=MotionEvent.ACTION_MOVE||!matchesActive(event)) {
             resetSession();return;
         }
         if(!sliding)return;
-        float x=event.getX(0),y=event.getY(0);
-        // Follow forward progress, retaining the perpendicular component for gradual turns.
-        if(("right".equals(liveDirection)&&x>anchorX)||("left".equals(liveDirection)&&x<anchorX))anchorX=x;
-        if(("down".equals(liveDirection)&&y>anchorY)||("up".equals(liveDirection)&&y<anchorY))anchorY=y;
-        float dx=x-anchorX,dy=y-anchorY;
-        if(Math.max(Math.abs(dx),Math.abs(dy))<distance)return;
-        String next=direction(dx,dy);
+        if(!sameContext()){resetSession();return;}
+        // Track each pointer independently even if Android reorders them.
+        // One finger drifting sideways must not steer a two-finger slide.
+        Trace first=traces.get(primaryId);
+        int index=event.getPointerId(0)==primaryId?0:1;
+        String next=slideTurn(first,event.getX(index),event.getY(index));
+        Trace second=fingers==2?traces.get(splitId):null;
+        if(second!=null) {
+            String other=slideTurn(second,event.getX(1-index),event.getY(1-index));
+            if(next==null||!next.equals(other))return;
+        }
         if(next==null||next.equals(liveDirection))return;
-        if(!sessionOwner.equals(tapContext.get())||!liveSwipe.turn(next)) {resetSession();return;}
-        liveDirection=next;anchorX=x;anchorY=y;
+        if(!(fingers==2?liveSwipe.turnPair(next):liveSwipe.turn(next))) {resetSession();return;}
+        liveDirection=next;first.anchor();
+        if(second!=null)second.anchor();
+    }
+
+    private String slideTurn(Trace trace,float x,float y) {
+        trace.x=x;trace.y=y;
+        if(("right".equals(liveDirection)&&x>trace.anchorX)||("left".equals(liveDirection)&&x<trace.anchorX))trace.anchorX=x;
+        if(("down".equals(liveDirection)&&y>trace.anchorY)||("up".equals(liveDirection)&&y<trace.anchorY))trace.anchorY=y;
+        float dx=x-trace.anchorX,dy=y-trace.anchorY;
+        return Math.max(Math.abs(dx),Math.abs(dy))<distance?null:direction(dx,dy);
     }
 
     public boolean onTouch(MotionEvent event) {
@@ -389,7 +414,7 @@ public final class NvdaGestureRecognizer {
             if(action==MotionEvent.ACTION_DOWN) {
                 primaryId=id;
             } else if(!released&&active.size()==1&&splitId==-1) {
-                splitId=id;splitDownTime=event.getEventTime();splitLateJoin=allowLateSplit;
+                earlyChecked=false;splitId=id;splitDownTime=event.getEventTime();splitLateJoin=allowLateSplit;
             } else if(splitLateJoin) {
 
                 if(active.size()==2&&elapsed<=MULTI_JOIN_MAX&&still())splitLateJoin=false;

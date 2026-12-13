@@ -56,8 +56,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         gestures.setTapWaitPolicy(this::shouldWaitForMultiTap);
         gestures.setTripleWaitPolicy(fingers->bindings.needsTripleWait(fingers));
         gestures.setLiveSwipe(new NvdaGestureRecognizer.LiveSwipe() {
-            public boolean start(String dir,boolean hold) {return movement(dir,hold,false);}
-            public boolean turn(String dir) {return movement(dir,true,true);}
+            public boolean start(String dir,boolean hold) {return movement(1,dir,hold,false);}
+            public boolean startPair(String dir,boolean hold) {return movement(2,dir,hold,false);}
+            public boolean turn(String dir) {return movement(1,dir,true,true);}
+            public boolean turnPair(String dir) {return movement(2,dir,true,true);}
             public void release() {nvda.endSlide();}
         });
         gestures.setCancelledTapPolicy(this::allowCancelledTap);
@@ -87,11 +89,17 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         else {voiceGeneration++;pendingRescue=null;rescueVoice.stop();}
     }
     public void setActive(boolean active,boolean exploration) {this.active=active;if(!active){closeManualActions();closeShortcutDialog();}update(exploration);if(!active){modifiers.clear();clearHoldAndCombo(true);}}
+    private String settingsEpoch="";
     public boolean dispatchTouchEvent(MotionEvent event) {
         boolean available=isEnabled()&&activity.hasWindowFocus()&&!activity.isFinishing();
         if(available&&event.getActionMasked()==MotionEvent.ACTION_DOWN) {
             touchSettings=NvdaGesturePreferences.read(activity.getPreferences());
             gestures.setSwipeSettings(touchSettings);
+            if(NvdaDiagnosticLog.isEnabled()&&!NvdaDiagnosticLog.currentEpoch().equals(settingsEpoch)) {
+                settingsEpoch=NvdaDiagnosticLog.currentEpoch();
+                NvdaDiagnosticLog.shared().appendIfCurrent(settingsEpoch,"gesture.initial",
+                    touchSettings.diagnostics()+"; direct="+nvda.directGameKeys());
+            }
             if(mode==Mode.NORMAL&&touchSettings.speed!=NvdaGesturePreferences.STANDARD
                     &&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
                 surface.requestUnbufferedDispatch(event);
@@ -393,16 +401,16 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     // X Shift, Control, Mod1 (Alt) and Mod4 (Windows). Lock keys are harmless.
     private static final int CHORD_MODIFIERS=1|4|8|64;
-    private boolean movement(String direction,boolean hold,boolean turn) {
+    private boolean movement(int fingers,String direction,boolean hold,boolean turn) {
         boolean game=touchSettings.speed==NvdaGesturePreferences.GAME;
         if(mode!=Mode.NORMAL||holdMode||pendingComboRemaining!=0||modifiers.isHeld()||nvda.hasHeldKeys()
                 ||activity.getXServer().keyboard.getModifiersMask().isSet(CHORD_MODIFIERS)
                 ||activity.getXServer().windowManager.getFocusedWindow()==null||(game&&!nvda.directGameKeys()))return false;
-        String key=bindings.movementKey(direction,game);
+        String key=bindings.movementKey(fingers,direction,game);
         if(key==null)return false;
         if(hold&&!nvda.slide(key,turn,gestures.downMs(),gestures.eventMs()))return false;
         if(!turn) {
-            beginGesture(1,direction);
+            beginGesture(fingers,direction);
             // Use the validated plain key directly. Do not resolve the profile again on MOVE.
             if(!hold)sendShortcut(NvdaShortcut.parse(key),false);
         }
@@ -655,7 +663,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     private void resetTouchDiagnostics() {
         menuSources.clear();lastMultiGesture=lastMultiAction="chưa có";
-        touchInput.clearDiagnostics();windowTouch.clearDiagnostics();gestures.clearDiagnostics();
+        settingsEpoch="";touchInput.clearDiagnostics();windowTouch.clearDiagnostics();gestures.clearDiagnostics();
     }
     public void exportDiagnostics() {
         android.widget.LinearLayout box=new android.widget.LinearLayout(activity);

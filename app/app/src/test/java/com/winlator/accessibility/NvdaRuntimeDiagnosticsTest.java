@@ -74,6 +74,24 @@ public class NvdaRuntimeDiagnosticsTest {
         String policy=new String(java.nio.file.Files.readAllBytes(new java.io.File(config,NvdaRuntimeDiagnostics.CONTROL).toPath()),java.nio.charset.StandardCharsets.UTF_8);
         assertTrue(policy.startsWith("off "));assertTrue(log.enabled());
     }
+    @Test public void equalSizedAtomicFramesWithSameTimestampAreBothImported() throws Exception {
+        NvdaDiagnosticLog log=new NvdaDiagnosticLog();log.setEnabled(true);
+        NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
+        java.nio.file.Path dir=java.nio.file.Files.createTempDirectory("diag-frame");
+        JSONObject status=new JSONObject().put("heartbeat",System.currentTimeMillis()/1000)
+                .put("session",SESSION).put("state","ready");
+        java.nio.file.Files.write(dir.resolve("winlator-status.json"),status.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.nio.file.Path tmp=dir.resolve("next"),frame=dir.resolve("winlator-diagnostics.json");
+        java.nio.file.attribute.FileTime timestamp=java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis());
+        for(int id=1;id<=2;id++) {
+            String data=document(SESSION,id).put("epoch",log.epoch()).toString();
+            java.nio.file.Files.write(tmp,data.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.setLastModifiedTime(tmp,timestamp);
+            java.nio.file.Files.move(tmp,frame,java.nio.file.StandardCopyOption.REPLACE_EXISTING,java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            reader.collect(dir.toFile());reader.collect(dir.toFile());
+            assertEquals(1,log.snapshot("").split("EVENT_"+id,-1).length-1);
+        }
+    }
     @Test public void importsOnceAndRejectsAnotherNvdaSession() throws Exception {
         NvdaDiagnosticLog log=new NvdaDiagnosticLog();log.setEnabled(true);NvdaRuntimeDiagnostics reader=new NvdaRuntimeDiagnostics(log);
         reader.accept(document(SESSION,1,2),SESSION);reader.accept(document(SESSION,1,2),SESSION);

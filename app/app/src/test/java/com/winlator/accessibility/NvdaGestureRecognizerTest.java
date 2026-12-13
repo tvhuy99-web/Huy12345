@@ -744,9 +744,71 @@ public class NvdaGestureRecognizerTest {
                 if(profile.movementKey(dir,true)==null)return false;
                 commands.add((hold?"hold:":"once:")+dir);return true;
             }
+            public boolean startPair(String dir,boolean hold) {
+                if(profile.movementKey(2,dir,true)==null)return false;
+                commands.add((hold?"hold:":"once:")+dir);return true;
+            }
+            public boolean turnPair(String dir){return profile.movementKey(2,dir,true)!=null&&turn(dir);}
             public boolean turn(String dir) {commands.add("turn:"+dir);return true;}
             public void release() {commands.add("release");}
         });
+    }
+    private void pairDown() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},0,100);
+        event(10,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,8},0,100,60,100);
+    }
+    @Test public void pairMovementCanCommitOnceBeforeFirstLift() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("2:up","key:W");enableLive(false,b);pairDown();
+        int[] pair={7,8};
+        event(20,MotionEvent.ACTION_MOVE,pair,0,60,60,60);
+        assertEquals(List.of("once:up"),commands);
+        event(40,MotionEvent.ACTION_POINTER_UP|(1<<8),pair,0,60,60,60);
+        event(50,MotionEvent.ACTION_UP,new int[]{7},0,60);
+        assertEquals(List.of("once:up"),commands);
+    }
+    @Test public void pairSlideReleasesOnCancelAfterTurn() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("2:up","key:W");b.set("2:right","key:D");enableLive(true,b);pairDown();
+        int[] pair={7,8};
+        event(20,MotionEvent.ACTION_MOVE,pair,0,60,60,60);
+        event(23,MotionEvent.ACTION_MOVE,pair,50,60,60,60);
+        assertEquals(List.of("hold:up"),commands);
+        event(25,MotionEvent.ACTION_MOVE,new int[]{8,7},100,60,40,60);
+        event(35,MotionEvent.ACTION_CANCEL,pair,40,60,100,60);
+        assertEquals(List.of("hold:up","turn:right","release"),commands);
+    }
+    @Test public void pairMovementRespectsCornersAndDefaultTab() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        assertNull(b.movementKey(2,"up",true));
+        b.set("2:up","key:W");b.set("2:up_right","space");enableLive(false,b);pairDown();
+        event(20,MotionEvent.ACTION_MOVE,new int[]{7,8},0,60,60,60);
+        assertTrue(commands.isEmpty());
+        event(30,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,8},50,60,110,60);
+        event(40,MotionEvent.ACTION_UP,new int[]{7},50,60);
+        assertEquals(List.of("2:up_right"),commands);
+    }
+    @Test public void lateSecondFingerCannotStartLivePair() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("2:up","key:W");enableLive(false,b);
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},0,100);
+        event(340,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,8},0,100,60,100);
+        event(355,MotionEvent.ACTION_MOVE,new int[]{7,8},0,40,60,40);
+        assertTrue(commands.isEmpty());
+    }
+    @Test public void pairRequiresTwoMovingFingers() {
+        NvdaGestureBindings b=new NvdaGestureBindings("");
+        b.set("2:up","key:W");enableLive(false,b);pairDown();
+        event(20,MotionEvent.ACTION_MOVE,new int[]{7,8},0,20,60,100);
+        event(30,MotionEvent.ACTION_MOVE,new int[]{7,8},0,10,60,130);
+        assertTrue(commands.isEmpty());
+    }
+    @Test public void longBowedStrokeIsIndependentOfShortActivationDistance() {
+        NvdaSwipePath path=new NvdaSwipePath();
+        for(int i=0;i<=20;i++)path.add(18*i,(float)(32*Math.sin(i*Math.PI/20)));
+        for(int threshold:new int[]{24,32,48,72})assertEquals("right",path.resolve(threshold,1.5f));
+        path.reset();path.add(0,0);path.add(110,90);path.add(220,-75);path.add(360,0);
+        assertNull(path.resolve(24,1.5f));
     }
     @Test public void smartDoubleUsesSecondReleaseButPreservesMappedTriplesAndDoubleHold() {
         NvdaGestureBindings b=new NvdaGestureBindings("");

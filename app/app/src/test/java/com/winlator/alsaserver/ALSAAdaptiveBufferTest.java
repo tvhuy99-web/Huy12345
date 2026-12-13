@@ -14,19 +14,49 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {28, 35})
 public class ALSAAdaptiveBufferTest {
+    @Test public void activeDriverIsVisibleWhenDiagnosticsStartMidSession() {
+        com.winlator.accessibility.NvdaDiagnosticLog log=com.winlator.accessibility.NvdaDiagnosticLog.shared();
+        log.resetSession(true);AudioDiagnosticState.reset();
+        try {
+            AudioDiagnosticState.refreshConfig("alsa","latency=10","directsound=1",true,-1,-1);
+            String summary=AudioDiagnosticState.formatSummary();
+            assertTrue(summary.contains("driver=alsa; dsound=native"));
+            assertTrue(summary.contains("alsaSrv=true; alsaConn=0; prepare=0"));
+            log.setEnabled(false);AudioDiagnosticState.reset();
+            AudioDiagnosticState.refreshConfig("pulse","","",false,123,1);
+            assertFalse(AudioDiagnosticState.formatSummary().contains("pulsePid=123"));
+        } finally {log.setEnabled(false);AudioDiagnosticState.reset();}
+    }
+    @Test public void interleavedStreamsDoNotInventUnderruns() {
+        com.winlator.accessibility.NvdaDiagnosticLog log=com.winlator.accessibility.NvdaDiagnosticLog.shared();
+        log.resetSession(true);AudioDiagnosticState.reset();
+        String epoch=log.epoch();
+        Object music=new Object(),effects=new Object();
+        try {
+            for(int i=0;i<1000;i++) {
+                AudioDiagnosticState.recordPeriod(epoch,music,512,true,500,48000,2,5,128);
+                AudioDiagnosticState.recordPeriod(epoch,effects,256,true,500,44100,1,1,256);
+            }
+            assertTrue(AudioDiagnosticState.formatSummary().contains("streamsSeen=2; underrunsSinceEnable=0;"));
+            AudioDiagnosticState.recordPeriod(epoch,music,512,true,500,48000,2,7,128);
+            AudioDiagnosticState.recordPeriod(epoch,effects,256,true,500,44100,1,0,256);
+            AudioDiagnosticState.recordPeriod(epoch,effects,256,true,500,44100,1,1,256);
+            assertTrue(AudioDiagnosticState.formatSummary().contains("underrunsSinceEnable=3;"));
+        } finally {log.setEnabled(false);AudioDiagnosticState.reset();}
+    }
     @Test public void ignoresLateAudioAfterOffAndAfterReenable(){
         com.winlator.accessibility.NvdaDiagnosticLog log=com.winlator.accessibility.NvdaDiagnosticLog.shared();
         log.resetSession(true);
         AudioDiagnosticState.reset();
         String epoch=log.epoch();
         try {
-            AudioDiagnosticState.recordPeriod(epoch,512,true,22000,48000,2,1,128);
+            AudioDiagnosticState.recordPeriod(epoch,this,512,true,22000,48000,2,1,128);
             assertTrue(AudioDiagnosticState.formatSummary().contains("periodPeakUs=22000"));
             log.setEnabled(false);
             AudioDiagnosticState.reset();
-            AudioDiagnosticState.recordPeriod(epoch,512,true,40000,48000,2,1,128);
+            AudioDiagnosticState.recordPeriod(epoch,this,512,true,40000,48000,2,1,128);
             log.setEnabled(true);
-            AudioDiagnosticState.recordPeriod(epoch,512,true,40000,48000,2,1,128);
+            AudioDiagnosticState.recordPeriod(epoch,this,512,true,40000,48000,2,1,128);
             assertFalse(AudioDiagnosticState.formatSummary().contains("periodPeakUs"));
         } finally {
             log.setEnabled(false);
@@ -146,7 +176,7 @@ public class ALSAAdaptiveBufferTest {
     @Test
     public void recordsLightweightPlaybackTelemetry() {
         com.winlator.accessibility.NvdaDiagnosticLog.shared().resetSession(true);
-        AudioDiagnosticState.recordPlaybackTelemetry(48000, 2, 3, 1024);
+        AudioDiagnosticState.recordPlaybackTelemetry(com.winlator.accessibility.NvdaDiagnosticLog.activeEpoch(),this,48000, 2, 3, 1024);
         com.winlator.accessibility.NvdaDiagnosticLog.shared().setEnabled(false);
         assertEquals(48000, AudioDiagnosticState.getLastSampleRate());
         assertEquals(2, AudioDiagnosticState.getLastChannels());

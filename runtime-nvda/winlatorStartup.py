@@ -752,7 +752,7 @@ def dialog_brief(text, previous_registration_failure=False):
         return first + '. Có chi tiết kỹ thuật trong mục Đọc đầy đủ thông báo.'
     return recover_legacy_text(text)
 
-def native_window_snapshot():
+def native_window_snapshot(labels_only=False, deadline=None):
     """Read labels/buttons only. Never read Edit/custom control values or password contents."""
     root = USER32.GetForegroundWindow()
     kind = ctypes.create_unicode_buffer(256); title = ctypes.create_unicode_buffer(512)
@@ -765,7 +765,7 @@ def native_window_snapshot():
     @ENUM_WND_PROC
     def visit(hwnd, unused):
         nonlocal budget
-        if len(result['controls']) >= 48 or budget <= 0:
+        if (deadline is not None and time.monotonic() >= deadline) or len(result['controls']) >= 48 or budget <= 0:
             result['limited'] = True
             return False
         if not USER32.IsWindowVisible(hwnd):
@@ -773,9 +773,18 @@ def native_window_snapshot():
         child_kind = ctypes.create_unicode_buffer(256)
         USER32.GetClassNameW(hwnd, child_kind, len(child_kind))
         family = control_family(child_kind.value)
-        if family not in ('static', 'button'):
+        if family not in ('static', 'button') or (labels_only and family != 'static'):
             return True
-        text_val = _read_win32_text(hwnd, min(1024, budget), timeout=80)
+        remaining = 80 if deadline is None else min(80, int((deadline-time.monotonic())*1000))
+        if remaining <= 0:
+            result['limited'] = True
+            return False
+        text_val = _read_win32_text(hwnd, min(1024, budget), timeout=remaining)
+        if labels_only:
+            if text_val:
+                result['controls'].append(dict(hwnd=int(hwnd), family=family, text=text_val))
+                budget -= len(text_val)
+            return True
         if text_val:
             style = USER32.GetWindowLongW(hwnd, -16) & 0xf
             role = 'group' if family == 'button' and style == 7 else 'radio' if family == 'button' and style in (4, 9) else 'check' if family == 'button' and style in (2, 3, 5, 6) else family
@@ -783,8 +792,17 @@ def native_window_snapshot():
                 text=text_val, enabled=bool(USER32.IsWindowEnabled(hwnd))))
             budget -= len(text_val)
         return True
-    with _ENUM_LOCK:
-        USER32.EnumChildWindows(root, visit, 0)
+    # Never queue a movement key behind a slow full dialog inventory.
+    if deadline is None:
+        with _ENUM_LOCK:
+            USER32.EnumChildWindows(root, visit, 0)
+    elif _ENUM_LOCK.acquire(timeout=max(0, deadline-time.monotonic())):
+        try:
+            USER32.EnumChildWindows(root, visit, 0)
+        finally:
+            _ENUM_LOCK.release()
+    else:
+        result['limited'] = True
     result['dialog'] = kind.value == '#32770'
     return result
 
@@ -895,7 +913,7 @@ def game_list_sample(identity, budget_ms=150):
         return _message(focus, message, wparam, lparam, timeout=min(50, remaining))
     try:
         count = read(0x18B)
-        index = read(0x188)
+        index = read(0x188) if count > 0 else -1
     except OSError:
         return None
     if count < 0 or index >= count:
@@ -919,7 +937,9 @@ def game_list_sample(identity, budget_ms=150):
         item = (index, recover_legacy_text(value.value).strip())
     if time.monotonic() >= deadline:
         return None
-    snapshot = native_window_snapshot()
+    snapshot = native_window_snapshot(labels_only=True, deadline=deadline)
+    if snapshot.get('limited'):
+        return None
     if time.monotonic() >= deadline or snapshot['hwnd'] != root or snapshot['kind'] != 'WTWindow' or native_focus_identity() != identity:
         return None
     labels = {c['hwnd']: recover_legacy_text(c['text']).strip()
@@ -2163,6 +2183,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._trace(kind, json.dumps(context, ensure_ascii=False))
 
     def _remember_external_key(self, request):
+        if self._diagnosticEnabled:
+            request['_baselineAt'] = time.monotonic()
         focus = native_focus_identity()
         sample = None
         try:
@@ -2170,6 +2192,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 sample = game_list_sample(focus, budget_ms=100)
         except Exception as error:
             self._trace_error('feedback.baseline.error', error, trigger=request['id'])
+        if self._diagnosticEnabled and '_baselineAt' in request:
+            request['_baselineUs'] = round((time.monotonic()-request.pop('_baselineAt'))*1000000)
         with self._requestLock:
             self._externalKeys.append(dict(id=request['id'], started=time.monotonic(),
                                           shortcut=request.get('text', ''), focus=focus, gameSample=sample,
@@ -2202,9 +2226,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         else:
             self._write('winlator-key-reply.json' if request.get('_keyChannel') else 'winlator-reply.json', reply)
         if self._diagnosticEnabled:
-            self._trace('reply', 'id=' + request.get('id','') + '; ok=' + str(bool(ok)) + '; effect=' + effect + '; processingMs=' + str(elapsed))
+            cost = ''
+            if accepted is not None and request.get('_costEpoch') == self._diagnosticEpoch:
+                wall = round((time.monotonic()-accepted)*1000000)
+                cost = '; toPublishUs=' + str(wall)
+                if '_baselineUs' in request:
+                    cost += '; baselineUs=' + str(request['_baselineUs'])
+                cpu = request.get('_cpuStart')
+                if cpu and cpu[0] == threading.get_ident():
+                    try:
+                        used = round((time.thread_time()-cpu[1])*1000000)
+                        if 0 <= used <= wall:
+                            cost += '; cpuUs=' + str(used) + '; nonCpuUs=' + str(wall-used)
+                    except (OSError, RuntimeError):
+                        pass
+            self._trace('reply', 'id=' + request.get('id','') + '; ok=' + str(bool(ok)) + '; effect=' + effect + '; processingMs=' + str(elapsed) + cost)
             phase = 'route acknowledgement; X outcome logged separately' if effect == 'external' else 'after ' + request.get('action','')
-            if request.get('_keyChannel'):
+            if request.get('_keyChannel') or request.get('action') == 'external_feedback':
                 if self._diagnosticEnabled:
                     self._trace('context', phase + '; id=' + request.get('id', ''))
             else:
@@ -2227,8 +2265,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         lock = self._diagnosticWriteLock if name == 'winlator-diagnostics.json' else self._writeLock
         with lock:
             try:
-                with open(path + '.tmp', 'w', encoding='utf-8') as stream:
-                    json.dump(value, stream, ensure_ascii=False)
+                # Use the compact encoder and one write even for a full journal.
+                payload = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                with open(path + '.tmp', 'wb') as stream:
+                    stream.write(payload)
                 if name == 'winlator-diagnostics.json':
                     # A revoke can race JSON encoding or shutdown. Never publish an expired frame.
                     if self._closed or self._read_diagnostic_policy() != (True, value['epoch']):
@@ -2240,8 +2280,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return False
 
     def _game_observation_current(self, key, serial):
-        if self._closed or serial != self._feedbackSerial or native_focus_identity() != key['focus']:
+        if self._closed or serial != self._feedbackSerial:
             return False
+        with self._requestLock:
+            if not self._externalKeys or self._externalKeys[-1]['id'] != key['id']:
+                return False
+            if key.get('keyChannel') and self._latestKeyId != key['id']:
+                return False
+        if native_focus_identity() != key['focus']:
+            return False
+        # Reading the native focus can release the GIL while a new key arrives.
         with self._requestLock:
             return bool(self._externalKeys and self._externalKeys[-1]['id'] == key['id']
                         and (not key.get('keyChannel') or self._latestKeyId == key['id']))
@@ -2347,6 +2395,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                                 + '; sinceBaselineMs=' + str(round((time.monotonic()-key['started'])*1000)))
             else:
                 before = key['gameSample']
+                # Keep the first 200 ms responsive. Empty, unchanged lists
+                # retain 2.5 s of fallback coverage and still wake on events.
+                if before['count'] == sample['count'] == 0 and not saw_reset:
+                    max_attempts = 21
+                    poll_ms = 50 if attempt < 4 else 100 if attempt < 9 else 150
                 repeatable = (key['shortcut'].lower() in ('up', 'down', 'left', 'right')
                               and sample['count'] == 1 and sample['item'] is not None
                               and sample['item'][0] == 0 and sample == before
@@ -3367,7 +3420,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._feedbackSerial += 1
             serial = self._feedbackSerial
             self._reply(request, True, 'scheduled')
-            wx.CallLater(85, self._external_feedback, trigger, serial, True)
+            with self._requestLock:
+                latest = self._externalKeys[-1] if self._externalKeys else None
+                game = latest and latest['id'] == trigger and latest.get('gameSample') is not None
+            wx.CallLater(30 if game else 85, self._external_feedback, trigger, serial, True)
             return
         if action == 'window':
             snapshot = native_window_snapshot()
@@ -3538,6 +3594,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             request = json.loads(data)
             if not isinstance(request, dict):
                 raise ValueError('Command must be an object')
+            # Internal timing and routing fields belong to this process.
+            request = {key: value for key, value in request.items() if not key.startswith('_')}
             request['_keyChannel'] = name == 'winlator-key-command.json'
             if request['_keyChannel'] and request.get('session') == self._session and isinstance(request.get('id'), str):
                 self._latestKeyId = request['id']
@@ -3553,6 +3611,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self._seen.append(request['id'])
             if self._diagnosticEnabled:
                 request['_acceptedAt'] = time.monotonic()
+                request['_costEpoch'] = self._diagnosticEpoch
+                if hasattr(time, 'thread_time'):
+                    try:
+                        request['_cpuStart'] = (threading.get_ident(), time.thread_time())
+                    except (OSError, RuntimeError):
+                        pass
                 self._log_request(request, age)
             return request
 
@@ -3612,7 +3676,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._reply(request, not (expired or cancelled), 'cancelled' if cancelled else 'expired' if expired else 'external')
 
     def _key_loop(self):
-        last = 0
+        last = burst_until = 0
         while not self._keyStop.is_set():
             request = None
             try:
@@ -3656,7 +3720,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 if request is not None:
                     request['_keyChannel'] = True
                     self._reply(request, False, 'rejected')
-            self._keyStop.wait(.010)
+            if request is not None:
+                burst_until = time.monotonic() + .16
+            self._keyStop.wait(.005 if time.monotonic() < burst_until else .010)
 
     def _execute_key_on_gui(self, request):
         if self._closed:
@@ -3689,7 +3755,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 self._wake_diagnostics()
                 self._reply(request, True)
             else:
-                if self._diagnosticEnabled:
+                if self._diagnosticEnabled and request.get('action') != 'external_feedback':
                     self._trace_context('before ' + request.get('action',''), windows=True)
                 self._execute(request)
         except FileNotFoundError:

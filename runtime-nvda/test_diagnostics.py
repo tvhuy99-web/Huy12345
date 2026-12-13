@@ -242,6 +242,17 @@ class DiagnosticTests(unittest.TestCase):
         obj._flush_diagnostics(True)
         self.assertTrue(obj._diagnosticDirty)
 
+    def test_reply_cost_tracks_only_its_own_thread_and_epoch(self):
+        obj=self.subject()
+        for thread,epoch,expect in [(threading.get_ident(),obj._diagnosticEpoch,True),
+                                    (-1,obj._diagnosticEpoch,False),(threading.get_ident(),'old',False)]:
+            request=dict(id='sample',action='shortcut',_keyChannel=True,_acceptedAt=time.monotonic()-.15,
+                         _costEpoch=epoch,_cpuStart=(thread,time.thread_time()))
+            obj._reply(request,True)
+            reply=[row['details'] for row in obj._diagnosticEvents if row['kind']=='reply'][-1]
+            self.assertEqual('cpuUs=' in reply,expect)
+            self.assertEqual('nonCpuUs=' in reply,expect)
+
     def test_reply_logs_correlation_and_context_without_copying_clipboard_payload(self):
         obj = self.subject(); obj._trace_context = lambda *a, **kw: obj._trace('context', a[0])
         namespace['wx'] = types.SimpleNamespace(CallLater=lambda *args: None)
@@ -953,6 +964,54 @@ class DiagnosticTests(unittest.TestCase):
         obj._remember_external_key(dict(id='game-key',text=key))
         namespace['game_list_sample']=lambda identity, **kwargs:after
         return obj,spoken,cancelled,scheduled
+
+    def test_empty_game_list_only_queries_count_and_static_labels(self):
+        methods=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in
+                 ('native_window_snapshot','game_list_sample')]
+        reads=[];messages=[]
+        def class_name(hwnd,buf,size):
+            buf.value={77:'WTWindow',88:'ListBox',90:'Button',91:'Static',92:'Edit'}[hwnd]
+        def enumerate_children(root,visit,data):
+            for child in (88,90,91,92):
+                if not visit(child,data):break
+        api=types.SimpleNamespace(GetForegroundWindow=lambda:77,GetClassNameW=class_name,
+            GetWindowTextW=lambda *_:0,GetAncestor=lambda *_:77,IsWindowVisible=lambda *_:True,
+            GetWindowLongW=lambda *_:0,EnumChildWindows=enumerate_children)
+        local=dict(namespace,USER32=api,ENUM_WND_PROC=lambda fn:fn,_ENUM_LOCK=threading.RLock(),
+                   _message=lambda hwnd,msg,*a,**kw:messages.append(msg) or 0,
+                   _read_win32_text=lambda hwnd,*a,**kw:reads.append(hwnd) or 'North')
+        exec(compile(ast.Module(body=methods,type_ignores=[]),'<sample>','exec'),local)
+        identity=(77,os.getpid()+1,88)
+        local['native_focus_identity']=lambda:identity
+        sample=local['game_list_sample'](identity)
+        self.assertEqual((messages,reads,sample['labels']),([0x18B],[91],{91:'North'}))
+        local['native_window_snapshot']=lambda **kw:dict(limited=True)
+        self.assertIsNone(local['game_list_sample'](identity))
+
+    def test_quiet_empty_list_backs_off_but_still_covers_delayed_content(self):
+        before=self.sample(None,count=0)
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'w')
+        obj._external_feedback('game-key',0)
+        delays=[]
+        while scheduled:
+            delay,func,args=scheduled.pop()
+            delays.append(delay)
+            func(*args)
+        self.assertEqual(delays,[50]*4+[100]*5+[150]*12)
+        self.assertEqual(sum(delays),2500)
+        self.assertEqual((spoken,cancelled),([],[]))
+
+    def test_late_change_in_empty_list_can_still_speak(self):
+        before=self.sample(None,count=0)
+        obj,spoken,cancelled,scheduled=self.game_change_subject(before,before,'w')
+        obj._external_feedback('game-key',0)
+        for _ in range(12):
+            delay,func,args=scheduled.pop()
+            func(*args)
+        namespace['game_list_sample']=lambda identity, **kwargs:self.sample((0,'New item'))
+        delay,func,args=scheduled.pop()
+        func(*args)
+        self.assertEqual((spoken,cancelled,scheduled),(['New item'],[],[]))
 
     def test_selected_game_item_changed_reads_new_content_without_cancel(self):
         obj,spoken,cancelled,scheduled=self.game_change_subject(self.sample(),self.sample((1,'读取游戏'),count=2),'down')

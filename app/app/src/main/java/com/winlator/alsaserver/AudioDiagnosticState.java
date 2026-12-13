@@ -23,9 +23,17 @@ public final class AudioDiagnosticState {
     private static final long UNDERRUN_LOG_INTERVAL_MS = 5000L;
     private static volatile int lastUnderrunCount = 0;
     private static volatile int lastBufferFrames = 0;
-    private static volatile long lastUnderrunLogMs = 0L;
-    private static volatile int lastLoggedUnderrunCount = 0;
-    private static volatile int suppressedUnderrunEvents = 0;
+    // Android exposes a cumulative counter per AudioTrack, not per server.
+    // Do not retain a released track or count its historical underruns on enable.
+    private static final java.util.WeakHashMap<Object,Stream> streams=new java.util.WeakHashMap<>();
+    private static int streamCount,lastStream;
+    private static long underrunsSinceEnable;
+    private static final class Stream {
+        final int id=++streamCount;
+        int count,suppressed;
+        long loggedNs;
+        Stream(int initial){count=initial;}
+    }
 
     private static final AtomicLong alsaConnections = new AtomicLong();
     private static final AtomicLong prepareCalls = new AtomicLong();
@@ -43,17 +51,23 @@ public final class AudioDiagnosticState {
         periodTotalUs=periodPeakUs=periodsOver20ms=0;
         driver="unknown";driverConfig="";directSound="unknown";alsaServerStarted=pulseAudioStarted=false;
         pulseAudioPid=pulseAudioPerformanceMode=-1;lastPrepare=lastWriteError="none";
-        lastSampleRate=lastChannels=lastUnderrunCount=lastBufferFrames=lastResizeTarget=lastLoggedUnderrunCount=suppressedUnderrunEvents=0;
-        lastUnderrunLogMs=0L;
+        lastSampleRate=lastChannels=lastUnderrunCount=lastBufferFrames=lastResizeTarget=streamCount=lastStream=0;
+        streams.clear();underrunsSinceEnable=0;
         for(AtomicLong counter:new AtomicLong[]{alsaConnections,prepareCalls,prepareOk,prepareFail,writeCalls,bytesWritten,nonZeroWrites,resizeOk,resizeFailed})counter.set(0);
     }
 
-    public static void recordConfig(String audioDriver, String config, String wincomponents) {
+    public static synchronized void refreshConfig(String audioDriver,String config,String wincomponents,
+                                                  boolean alsaActive,int pulsePid,int performanceMode) {
         if(!NvdaDiagnosticLog.isEnabled())return;
         driver = audioDriver != null && !audioDriver.isEmpty() ? audioDriver : "unknown";
         driverConfig = config != null ? config : "";
         directSound = parseDirectSound(wincomponents);
-        NvdaDiagnosticLog.record("audio.config","driver="+driver+"; dsound="+directSound+"; cfg="+driverConfig);
+        alsaServerStarted=alsaActive;
+        pulseAudioStarted=pulsePid>0;
+        pulseAudioPid=pulsePid;
+        pulseAudioPerformanceMode=performanceMode;
+        NvdaDiagnosticLog.record("audio.config","driver="+driver+"; dsound="+directSound+"; cfg="+driverConfig
+            +"; alsaSrv="+alsaActive+"; pulsePid="+pulsePid);
     }
 
     private static String parseDirectSound(String wincomponents) {
@@ -105,14 +119,14 @@ public final class AudioDiagnosticState {
     }
 
     // Aggregate in memory. No string formatting or individual log entry for each PCM buffer.
-    static synchronized void recordPeriod(String epoch,int bytes,boolean nonZero,long elapsedUs,
+    static synchronized void recordPeriod(String epoch,Object track,int bytes,boolean nonZero,long elapsedUs,
                                           int rate,int channels,int underruns,int frames) {
         if(!NvdaDiagnosticLog.current(epoch))return;
         periodTotalUs+=elapsedUs;
         periodPeakUs=Math.max(periodPeakUs,elapsedUs);
         if(elapsedUs>=20000)periodsOver20ms++;
         recordWrite(bytes,nonZero);
-        recordPlaybackTelemetry(rate,channels,underruns,frames);
+        recordPlaybackTelemetry(epoch,track,rate,channels,underruns,frames);
     }
 
     public static void recordWrite(int bytes, boolean hasNonZero) {
@@ -122,26 +136,32 @@ public final class AudioDiagnosticState {
         if (hasNonZero) nonZeroWrites.incrementAndGet();
     }
 
-    public static void recordPlaybackTelemetry(int sampleRate, int channels, int underrunCount, int bufferFrames) {
-        if(!NvdaDiagnosticLog.isEnabled())return;
-        lastSampleRate = sampleRate;
-        lastChannels = channels;
-        int previous=lastUnderrunCount;
-        lastUnderrunCount = underrunCount;
-        lastBufferFrames = bufferFrames;
-        if(underrunCount!=previous) {
-            long now = System.currentTimeMillis();
-            if(lastUnderrunLogMs==0L || now-lastUnderrunLogMs>=UNDERRUN_LOG_INTERVAL_MS) {
-                int suppressed = suppressedUnderrunEvents;
-                int prevLogged = lastLoggedUnderrunCount;
-                lastUnderrunLogMs = now;
-                lastLoggedUnderrunCount = underrunCount;
-                suppressedUnderrunEvents = 0;
-                NvdaDiagnosticLog.record("audio.alsa.underrun","previous="+prevLogged+"; actual="+underrunCount+"; frames="+bufferFrames+(suppressed>0?"; suppressed="+suppressed:""));
-            } else {
-                suppressedUnderrunEvents++;
-            }
+    static synchronized void recordPlaybackTelemetry(String epoch,Object track,int sampleRate,int channels,int underrunCount,int bufferFrames) {
+        if(!NvdaDiagnosticLog.current(epoch)||track==null)return;
+        lastSampleRate=sampleRate;
+        lastChannels=channels;
+        lastUnderrunCount=underrunCount;
+        lastBufferFrames=bufferFrames;
+        Stream stream=streams.get(track);
+        if(stream==null) {
+            stream=new Stream(underrunCount);
+            streams.put(track,stream);
         }
+        lastStream=stream.id;
+        int previous=stream.count;
+        stream.count=underrunCount;
+        if(underrunCount<=previous)return;
+        underrunsSinceEnable+=underrunCount-previous;
+        long now=System.nanoTime();
+        if(stream.loggedNs!=0&&now-stream.loggedNs<UNDERRUN_LOG_INTERVAL_MS*1000000L) {
+            stream.suppressed++;
+            return;
+        }
+        stream.loggedNs=now;
+        NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"audio.alsa.underrun","stream="+stream.id
+            +"; previous="+previous+"; actual="+underrunCount+"; frames="+bufferFrames
+            +"; sessionTotal="+underrunsSinceEnable+"; suppressed="+stream.suppressed);
+        stream.suppressed=0;
     }
 
     public static void recordBufferResize(boolean ok,int target,int actual) {
@@ -197,9 +217,10 @@ public final class AudioDiagnosticState {
         if(writeCalls.get()>0)sb.append("; periodMeanUs=").append(periodTotalUs/writeCalls.get())
           .append("; periodPeakUs=").append(periodPeakUs).append("; periodsAtLeast20ms=").append(periodsOver20ms);
         if (lastSampleRate > 0) {
-            sb.append("; stream=").append(lastSampleRate).append("Hz/")
+            sb.append("; streamsSeen=").append(streamCount).append("; underrunsSinceEnable=").append(underrunsSinceEnable)
+              .append("; lastStreamId=").append(lastStream).append("; stream=").append(lastSampleRate).append("Hz/")
               .append(lastChannels).append("ch")
-              .append(",underrun=").append(lastUnderrunCount)
+              .append(",trackCounter=").append(lastUnderrunCount)
               .append(",bufFrames=").append(lastBufferFrames)
               .append(",resizeTarget=").append(lastResizeTarget)
               .append(",resizeOk=").append(resizeOk.get()).append(",resizeErr=").append(resizeFailed.get());

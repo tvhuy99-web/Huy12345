@@ -46,13 +46,20 @@ final class NvdaSwipePath {
         }
     }
 
+    // Activation distance and accuracy are different constraints. A long stroke
+    // can bow naturally even on the shortest preset. Keep the reversal check
+    // independent, cap curvature and resolve intentional corners first.
+    private static float tolerance(float length,float distance,boolean turn) {
+        float drift=turn?length*.28f:Math.min(length*.12f,distance*2f);
+        return Math.max(distance*.75f,drift);
+    }
+
     private boolean fitsLeg(int from, int to, String direction, float distance, boolean turn) {
         float[] start = samples[from], end = samples[to];
         float dx = end[0]-start[0], dy = end[1]-start[1];
         float length = (float)Math.hypot(dx,dy);
 
-        float deviation=distance*.75f;
-        if(turn) deviation=Math.max(deviation,length*.28f);
+        float deviation=tolerance(length,distance,turn);
         float peak = 0;
         for (int i=from+1; i<=to; i++) {
             float[] p = samples[i];
@@ -70,7 +77,7 @@ final class NvdaSwipePath {
                 float progress = along(direction,x,y);
                 float fingerLength = (float)Math.hypot(x,y);
                 if (progress < distance*.25f || progress < fingerLength*.6f) return false;
-                float fingerDeviation = turn ? Math.max(distance*.75f, fingerLength*.28f) : distance*.75f;
+                float fingerDeviation = tolerance(fingerLength,distance,turn);
                 float fingerPeak = 0;
                 for (int j=from+1; j<=to; j++) {
                     float[] p = samples[j];

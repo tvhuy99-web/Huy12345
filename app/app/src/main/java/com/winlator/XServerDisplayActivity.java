@@ -114,6 +114,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
     private XEnvironment environment;
+    private volatile boolean componentsStarted;
+    public void refreshAudioDiagnostics() {
+        if(!componentsStarted||!NvdaDiagnosticLog.isEnabled())return;
+        XEnvironment current=environment;
+        if(current==null)return;
+        ALSAServerComponent alsa=current.getComponent(ALSAServerComponent.class);
+        PulseAudioComponent pulse=current.getComponent(PulseAudioComponent.class);
+        com.winlator.alsaserver.AudioDiagnosticState.refreshConfig(audioDriver,
+            audioDriverConfig!=null?audioDriverConfig.toString():"",wincomponents,
+            alsa!=null&&alsa.isRunning(),pulse==null?-1:PulseAudioComponent.diagnosticPid(),
+            pulse==null?-1:pulse.getPerformanceMode());
+    }
     private DrawerLayout drawerLayout;
     private Container container;
     private XServer xServer;
@@ -572,6 +584,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void endToolSession() {
+        componentsStarted=false;
         if(!toolSession)return;
         toolSession=false;
         NvdaDiagnosticLog.shared().setEnabled(false);
@@ -717,7 +730,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
         environment.addComponent(new NetworkInfoUpdateComponent());
 
-        if(NvdaDiagnosticLog.isEnabled())com.winlator.alsaserver.AudioDiagnosticState.recordConfig(audioDriver, audioDriverConfig != null ? audioDriverConfig.toString() : "", wincomponents);
         if (audioDriver.equals(AudioDrivers.ALSA)) {
             envVars.put("ANDROID_ALSA_SERVER", rootPath+UnixSocketConfig.ALSA_SERVER_PATH);
             envVars.put("ANDROID_ASERVER_USE_SHM", ALSAClient.USE_SHARED_MEMORY ? "true" : "false");
@@ -768,9 +780,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         graphicsDriver = null;
         dxwrapperConfig = null;
         graphicsDriverConfig = null;
-        audioDriver = null;
-        audioDriverConfig = null;
-        wincomponents = null;
+        // Keep the effective settings (including shortcut overrides) for live queries.
+        componentsStarted=true;
+        if(NvdaDiagnosticLog.isEnabled())refreshAudioDiagnostics();
     }
 
     private void setupUI() {

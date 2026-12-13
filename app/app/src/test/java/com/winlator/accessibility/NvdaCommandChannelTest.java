@@ -62,6 +62,7 @@ public class NvdaCommandChannelTest {
             String log=NvdaDiagnosticLog.shared().snapshot("");
             NvdaDiagnosticLog.shared().setEnabled(false);
             assertTrue(log.contains("[command.timing] id="+id+"; action=text; queueToSendMs="));
+            assertTrue(log.contains("[command.cost] id="+id+"; action=text; wallUs="));
             assertFalse(log.contains("PRIVATE_TIMING_INPUT"));
         } finally {executor.shutdownNow();}
     }

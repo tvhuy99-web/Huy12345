@@ -21,6 +21,8 @@ public final class NvdaGestureDiagnostics {
             +"\nPhiên môi trường hiện tại. Thời gian UTC. monoUs và producerMonoUs là đồng hồ riêng của Android và NVDA, không trừ trực tiếp hai số này. Nội dung gõ trực tiếp và ô mật khẩu được che."
             +"\nGhi nhật ký tại thời điểm xuất: "+(NvdaDiagnosticLog.isEnabled()?"bật":"tắt")
             +"\nCPU tính theo một lõi; số đo không khả dụng không phải số 0. Callback TTS không phải âm thanh tại loa."
+            +"\nĐơn vị Us là micro giây. touch.cost cộng thời gian xử lý các sự kiện trong một cử chỉ. command.cost đo từ lúc luồng bắt đầu xử lý lệnh."
+            +"\ncpuUs đo CPU của luồng hiện tại. nonCpuUs gồm cả chờ và thời gian bị tạm dừng. XPress chỉ xác nhận đã gửi phím, chưa xác nhận game hoàn tất."
             +"\n"+com.winlator.alsaserver.AudioDiagnosticState.formatSummary()+"\n"+details;
         return NvdaDiagnosticLog.shared().snapshot(header);
     }

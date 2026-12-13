@@ -37,6 +37,12 @@ public final class NvdaDiagnosticLog {
     public static boolean current(String expected) {
         return expected!=null && INSTANCE.enabled && expected.equals(INSTANCE.epoch);
     }
+    // Same-thread CPU excludes scheduling and blocking. The difference also
+    // includes I/O and clock granularity, not a measurement of hardware limits.
+    static String cost(long elapsedNs,long cpuNs) {
+        String wall="; wallUs="+elapsedNs/1000;
+        return cpuNs<0||cpuNs>elapsedNs?wall:wall+"; cpuUs="+cpuNs/1000+"; nonCpuUs="+(elapsedNs-cpuNs)/1000;
+    }
     public static String activeEpoch(){return INSTANCE.enabled?INSTANCE.epoch:null;}
     public synchronized boolean appendIfCurrent(String expected,String category,String details){
         if(!enabled||!epoch.equals(expected))return false;

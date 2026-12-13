@@ -18,6 +18,21 @@ public final class NvdaCommandChannel {
         return exchange(action,text,current,recoveryWaitMs,UUID.randomUUID().toString(),NvdaDiagnosticLog.isEnabled()?System.nanoTime():0);
     }
     public JSONObject exchange(String action,String text,BooleanSupplier current,long recoveryWaitMs,String id,long queuedNs) throws Exception {
+        String epoch=queuedNs==0?null:NvdaDiagnosticLog.activeEpoch();
+        long start=epoch==null?0:System.nanoTime();
+        long cpu=epoch==null?0:android.os.Debug.threadCpuTimeNanos();
+        try {
+            return exchangeCurrent(action,text,current,recoveryWaitMs,id,queuedNs);
+        } finally {
+            if(NvdaDiagnosticLog.current(epoch)){
+                long used=android.os.Debug.threadCpuTimeNanos()-cpu;
+                long elapsed=System.nanoTime()-start;
+                NvdaDiagnosticLog.shared().appendIfCurrent(epoch,"command.cost","id="+id+"; action="+action
+                    +NvdaDiagnosticLog.cost(elapsed,used));
+            }
+        }
+    }
+    private JSONObject exchangeCurrent(String action,String text,BooleanSupplier current,long recoveryWaitMs,String id,long queuedNs) throws Exception {
         long began=System.nanoTime(),until=began+Math.max(0,recoveryWaitMs)*1000000L;
         JSONObject state=null;boolean fast=false;
         do {
@@ -65,7 +80,8 @@ public final class NvdaCommandChannel {
         try {
             while(System.nanoTime()<deadline) {
                 if(!current.getAsBoolean()||Thread.currentThread().isInterrupted()) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancelled","id="+id+"; lifecycle changed");return null;}
-                try {
+                // A missing acknowledgement is normal. Avoid allocating an exception on every poll.
+                if(replyFile.isFile())try {
                     JSONObject reply=read(replyFile);
                     if(id.equals(reply.optString("id"))&&session.equals(reply.optString("session"))) {
                         acknowledged=true;
@@ -83,7 +99,7 @@ public final class NvdaCommandChannel {
                         replyFile.delete();return reply;
                     }
                 }catch(IOException|org.json.JSONException ignored) { }
-                Thread.sleep(5);
+                Thread.sleep(fast&&System.nanoTime()-sent<80000000L?2:5);
             }
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.timeout","id="+id+"; action="+action+"; elapsedMs="+((System.nanoTime()-sent)/1000000));return null;
         }finally {

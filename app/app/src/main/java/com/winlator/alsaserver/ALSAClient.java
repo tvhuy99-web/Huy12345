@@ -355,7 +355,7 @@ public class ALSAClient {
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
         if(!NvdaDiagnosticLog.isEnabled())return;
-        AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, actualTrackFrames);
+        AudioDiagnosticState.recordPlaybackTelemetry(NvdaDiagnosticLog.activeEpoch(),audioTrack,sampleRate, channels, lastUnderrunCount, actualTrackFrames);
         String details = "rate=" + sampleRate + "; ch=" + channels + "; enc=" + dataType + "; frames=" + bufferSize + "; bufBytes=" + trackBufferBytes + "; minBytes=" + minBufferBytes + "; trackFrames=" + actualTrackFrames + "; floorFrames=" + minTargetFrames + "; capFrames=" + bufferCapacity + "; perf=" + usedPerformanceMode + "; usage=" + usedUsage + "; playState=" + audioTrack.getPlayState();
         AudioDiagnosticState.recordPrepareResult(true, details);
     }
@@ -474,7 +474,7 @@ public class ALSAClient {
             // Evaluate once per guest period, independent of partial Android writes.
             if (totalWritten>0) adaptBufferSizeIfNeeded();
             if(NvdaDiagnosticLog.current(diagnosticEpoch)){
-                AudioDiagnosticState.recordPeriod(diagnosticEpoch,totalWritten,nonZero,(System.nanoTime()-startNs)/1000,
+                AudioDiagnosticState.recordPeriod(diagnosticEpoch,audioTrack,totalWritten,nonZero,(System.nanoTime()-startNs)/1000,
                     sampleRate,channels,lastUnderrunCount,actualTrackFrames);
             }
             position += data.position();
