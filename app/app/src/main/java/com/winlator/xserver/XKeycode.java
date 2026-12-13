@@ -120,7 +120,20 @@ public enum XKeycode {
     KEY_CUSTOM_16(125),
     KEY_CUSTOM_17(126),
     KEY_SUPER_L(127),
-    KEY_MAX(KEY_SUPER_L.id);
+    KEY_PAUSE(128),
+    KEY_F13(191),
+    KEY_F14(192),
+    KEY_F15(193),
+    KEY_F16(194),
+    KEY_F17(195),
+    KEY_F18(196),
+    KEY_F19(197),
+    KEY_F20(198),
+    KEY_F21(199),
+    KEY_F22(200),
+    KEY_F23(201),
+    KEY_F24(202),
+    KEY_MAX(KEY_F24.id);
     public final byte id;
 
     XKeycode(int id) {

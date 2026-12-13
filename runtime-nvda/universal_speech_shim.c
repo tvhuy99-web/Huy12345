@@ -18,6 +18,7 @@ enum {
     SP_ENGINE_AVAILABLE = 0x50000
 };
 
+static volatile LONG g_us_paused = 0;
 static volatile LONG g_us_volume = 100;
 static volatile LONG g_us_rate = 50;
 static volatile LONG g_us_pitch = 50;
@@ -60,16 +61,18 @@ int __cdecl speechSayA(const char *str, int interrupt) {
 
 int __cdecl brailleDisplay(const wchar_t *str) {
     (void)str;
-    return ws_is_available() ? 1 : 0;
+    return 0;
 }
 
 int __cdecl brailleDisplayA(const char *str) {
     (void)str;
-    return ws_is_available() ? 1 : 0;
+    return 0;
 }
 
 int __cdecl speechStop(void) {
-    return ws_cancel() ? 1 : 0;
+    if (!ws_cancel()) return 0;
+    InterlockedExchange(&g_us_paused,0);
+    return 1;
 }
 
 int __cdecl speechGetValue(int what) {
@@ -90,9 +93,9 @@ int __cdecl speechGetValue(int what) {
         case SP_INFLEXION_MIN:
         case SP_INFLEXION_MAX:
         case SP_INFLEXION_SUPPORTED:
-        case SP_PAUSED:
-        case SP_PAUSE_SUPPORTED:
             return 0;
+        case SP_PAUSED: return (int)InterlockedCompareExchange(&g_us_paused,0,0);
+        case SP_PAUSE_SUPPORTED: return 1;
         case SP_BUSY: return ws_is_speaking() ? 1 : 0;
         case SP_BUSY_SUPPORTED: return 1;
         case SP_WAIT_SUPPORTED: return 1;
@@ -126,6 +129,10 @@ int __cdecl speechGetValue(int what) {
 
 int __cdecl speechSetValue(int what, int value) {
     switch (what) {
+        case SP_PAUSED:
+            if (!ws_pause_owner(0,value!=0)) return 0;
+            InterlockedExchange(&g_us_paused,value!=0);
+            return 1;
         case SP_VOLUME:
             if (value < 0) value = 0;
             if (value > 100) value = 100;

@@ -132,4 +132,26 @@ public class ALSAAdaptiveBufferTest {
         assertEquals(3, AudioDiagnosticState.getLastUnderrunCount());
         assertEquals(1024, AudioDiagnosticState.getLastBufferFrames());
     }
+
+    @Test public void burstGrowsOneStepAndStableWritesRecover() {
+        ALSAClient.AdaptiveBufferController c=new ALSAClient.AdaptiveBufferController(512,2048,128,2,3);
+        assertTrue(c.update(4));
+        assertEquals(640,c.getCurrentFrames());
+        assertFalse(c.update(4));
+        assertFalse(c.update(4));
+        assertTrue(c.update(4));
+        assertEquals(512,c.getCurrentFrames());
+    }
+    @Test public void bigEndianSamplesAreConvertedWithoutSwappingStereoChannels() {
+        java.nio.ByteBuffer b=java.nio.ByteBuffer.allocateDirect(8);
+        b.putShort((short)0x0102).putShort((short)0x0304).flip();
+        ALSAClient.normalizePcm(b,ALSAClient.DataType.S16BE);
+        assertEquals(0x0102,b.getShort(0));
+        assertEquals(0x0304,b.getShort(2));
+        b.clear();
+        b.order(java.nio.ByteOrder.BIG_ENDIAN).putFloat(-0.5f).putFloat(0.25f);
+        ALSAClient.normalizePcm(b,ALSAClient.DataType.FLOATBE);
+        assertEquals(-0.5f,b.getFloat(0),0f);
+        assertEquals(0.25f,b.getFloat(4),0f);
+    }
 }

@@ -35,6 +35,8 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     static final String PREF_VOICE = "nvda_android_voice";
     static final String PREF_RATE = "nvda_tts_rate";
     static final String PREF_PITCH = "nvda_tts_pitch";
+    static final String PREF_GAME_PRIORITY = "nvda_game_priority";
+    static final String PREF_GAME_VOLUME = "nvda_game_volume";
     static final String PREF_VOLUME = "nvda_tts_volume";
     static final String PREF_CUSTOM_PARAMS = "nvda_tts_custom_params";
 
@@ -260,6 +262,12 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     public int getSavedRate() { return Math.max(0, Math.min(100, preferences.getInt(PREF_RATE, 50))); }
     public int getSavedPitch() { return Math.max(0, Math.min(100, preferences.getInt(PREF_PITCH, 50))); }
+    boolean gamePriority() { return preferences.getBoolean(PREF_GAME_PRIORITY,true); }
+    int gameVolume() { return Math.max(0,Math.min(100,preferences.getInt(PREF_GAME_VOLUME,100))); }
+    void saveGameSettings(boolean priority,int volume) {
+        preferences.edit().putBoolean(PREF_GAME_PRIORITY,priority).putInt(PREF_GAME_VOLUME,volume).apply();
+    }
+
     public int getSavedVolume() { return Math.max(0, Math.min(100, preferences.getInt(PREF_VOLUME, 100))); }
     public int adjustVolume(int delta) {
         int next = Math.max(0, Math.min(100, getSavedVolume() + delta));
@@ -358,6 +366,18 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
             NvdaPlaybackCoordinator.State state=stream==null?null:stream.states.get(seq);
             return reply.put("status",state==null?"unknown":state.name().toLowerCase(Locale.ROOT));
         }
+        if(type.equals("direct_pause") || type.equals("direct_resume")) {
+            if(stream==null && type.equals("direct_pause")) {
+                if(client.streams.size()>=64)return reply.put("status","error");
+                stream=new GameStream();
+                client.streams.put(owner,stream);
+            }
+            if(stream!=null) {
+                if(type.equals("direct_pause")) playback.pause(stream);
+                else playback.resume(stream);
+            }
+            return reply.put("status","done");
+        }
         if(type.equals("direct_cancel") || type.equals("direct_release")) {
             if(stream!=null)playback.cancel(stream);
             if(type.equals("direct_release"))client.streams.remove(owner);
@@ -380,9 +400,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         }
         target.highestSeq=seq;
         int rate=Math.max(0,Math.min(100,message.optInt("rate",getSavedRate())));
-        int volume=Math.max(0,Math.min(100,message.optInt("volume",getSavedVolume())));
+        int volume=(Math.max(0,Math.min(100,message.optInt("volume",100)))*gameVolume()+50)/100;
+        boolean priority=gamePriority() && !"uia_notification".equals(client.apiSource);
         boolean accepted=playback.enqueue(target,NvdaPlaybackCoordinator.chunks(text,Math.min(4000,TextToSpeech.getMaxSpeechInputLength())),
-                rate,getSavedPitch(),volume,message.optBoolean("interrupt",false),state->{
+                rate,getSavedPitch(),volume,message.optBoolean("interrupt",false),priority?nvdaOwner:null,state->{
                     target.update(requestSeq,state);
                     if(diagnosticEpoch!=null && NvdaDiagnosticLog.isEnabled() && diagnosticEpoch.equals(NvdaDiagnosticLog.currentEpoch()))
                         NvdaDiagnosticLog.shared().appendIfCurrent(diagnosticEpoch,"api.speech.state",
@@ -391,6 +412,77 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         if(!accepted)target.update(requestSeq,NvdaPlaybackCoordinator.State.ERROR);
         return reply.put("status",target.states.get(requestSeq).name().toLowerCase(Locale.ROOT));
     }
+    private final Semaphore pcmSlot=new Semaphore(1);
+
+    // Synchronous SRAL requests run on a separate connection and never queue on the live TTS.
+    private void renderPcm(Peer client,JSONObject request) throws Exception {
+        String text=request.optString("text","");
+        if (!active || closed || !ready || text.isEmpty() ||
+                text.length()>Math.min(4000,TextToSpeech.getMaxSpeechInputLength()) || !pcmSlot.tryAcquire())
+            throw new IOException("PCM render unavailable");
+        TextToSpeech renderer=null;
+        File temp=null;
+        try {
+            CompletableFuture<Integer> init=new CompletableFuture<>();
+            String engine=preferences.getString(PREF_ENGINE,"");
+            renderer=new TextToSpeech(context,init::complete,engine.isEmpty()?null:engine);
+            if (init.get(3,TimeUnit.SECONDS)!=TextToSpeech.SUCCESS || closed || !active)
+                throw new IOException("PCM engine unavailable");
+            renderer.setLanguage(Locale.forLanguageTag(preferences.getString(PREF_LANGUAGE,"vi-VN")));
+            String name=preferences.getString(PREF_VOICE,"");
+            Set<Voice> available=renderer.getVoices();
+            if (!name.isEmpty() && available!=null) {
+                for (Voice v:available) if (name.equals(v.getName())) { renderer.setVoice(v); break; }
+            }
+            int rate=Math.max(0,Math.min(100,request.optInt("rate",50)));
+            renderer.setSpeechRate((float)Math.pow(2,(rate-50)/25.0));
+            renderer.setPitch((float)Math.pow(2,(getSavedPitch()-50)/50.0));
+            PcmCapture capture=new PcmCapture();
+            renderer.setOnUtteranceProgressListener(capture);
+            temp=File.createTempFile("game-voice-", ".wav",context.getCacheDir());
+            if (renderer.synthesizeToFile(text,new Bundle(),temp,"pcm")!=TextToSpeech.SUCCESS ||
+                    !capture.done.get(10,TimeUnit.SECONDS) || !active || closed)
+                throw new IOException("PCM synthesis failed");
+            capture.writeToPeer(client.output);
+        } finally {
+            try { if (renderer!=null) renderer.shutdown(); }
+            finally { if (temp!=null) temp.delete(); pcmSlot.release(); }
+        }
+    }
+
+    static final class PcmCapture extends UtteranceProgressListener {
+        private final ByteArrayOutputStream samples=new ByteArrayOutputStream();
+        private final CompletableFuture<Boolean> done=new CompletableFuture<>();
+        private int rate,channels,bits;
+        @Override public void onStart(String id) {}
+        @Override public void onDone(String id) { done.complete(true); }
+        @Override public void onError(String id) { done.complete(false); }
+        @Override public void onStop(String id,boolean interrupted) { done.complete(false); }
+        @Override public synchronized void onBeginSynthesis(String id,int hz,int encoding,int channelCount) {
+            rate=hz;
+            channels=channelCount;
+            bits=encoding==android.media.AudioFormat.ENCODING_PCM_16BIT ? 16 :
+                encoding==android.media.AudioFormat.ENCODING_PCM_8BIT ? 8 : 0;
+            if (rate<8000 || rate>192000 || channels<1 || channels>2 || bits==0) done.complete(false);
+        }
+        @Override public synchronized void onAudioAvailable(String id,byte[] data) {
+            if (done.isDone()) return;
+            if (data==null || data.length>8388608-samples.size()) { done.complete(false); return; }
+            samples.write(data,0,data.length);
+        }
+        synchronized void writeToPeer(DataOutputStream out) throws IOException {
+            int size=samples.size();
+            if (!done.getNow(false) || size==0 || bits==0 || channels<1 || size%(channels*bits/8)!=0)
+                throw new IOException("Incomplete PCM audio");
+            out.writeInt(size);
+            out.writeInt(rate);
+            out.writeInt(channels);
+            out.writeInt(bits);
+            samples.writeTo(out);
+            out.flush();
+        }
+    }
+
     private void handleGameClient(Peer client,boolean protocol2) {
         try {
             client.send(new JSONObject().put("type","ready").put("version",1).put("directProtocol",2));
@@ -402,6 +494,10 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 String diagnosticEpoch=NvdaDiagnosticLog.isEnabled()?NvdaDiagnosticLog.currentEpoch():null;
                 long received=diagnosticEpoch!=null?System.nanoTime():0;
                 String operation=message.optString("type");
+                if ("direct_pcm".equals(operation) && protocol2 && "sral".equals(client.apiSource)) {
+                    renderPcm(client,message);
+                    return;
+                }
                 FutureTask<JSONObject> task=new FutureTask<>(()->gameOperation(client,message));
                 if(!main.post(task))throw new IOException("Speech host unavailable");
                 JSONObject reply;

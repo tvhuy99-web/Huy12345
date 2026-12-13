@@ -161,6 +161,46 @@ static BOOL ws_recv_frame(SOCKET s, char *buf, int cap, int *out_len) {
     return TRUE;
 }
 
+static SOCKET ws_open_authenticated(int port, const char *token) {
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return INVALID_SOCKET;
+
+    DWORD timeout_ms = WS_SOCKET_TIMEOUT_MS;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+    BOOL nodelay = TRUE;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&nodelay, sizeof(nodelay));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((u_short)port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        closesocket(s);
+        return INVALID_SOCKET;
+    }
+
+    char hello[256];
+    int hlen = snprintf(hello, sizeof(hello),
+                        "{\"type\":\"hello\",\"version\":1,\"token\":\"%s\",\"client\":\"game\",\"directProtocol\":2,\"api\":\"%s\",\"bits\":%u}",
+                        token, WS_SOURCE, (unsigned)(sizeof(void *)*8));
+    if (hlen <= 0 || hlen >= (int)sizeof(hello) || !ws_send_frame(s, hello, hlen)) {
+        closesocket(s);
+        return INVALID_SOCKET;
+    }
+
+    char reply[512];
+    int rlen = 0;
+    if (!ws_recv_frame(s, reply, sizeof(reply), &rlen) || !strstr(reply, "\"ready\"") || !strstr(reply, "\"directProtocol\":2")) {
+        closesocket(s);
+        return INVALID_SOCKET;
+    }
+
+    return s;
+}
+
 static BOOL ws_ensure_connected(void) {
     int port = 0;
     char token[65] = {0};
@@ -177,42 +217,8 @@ static BOOL ws_ensure_connected(void) {
     ws_ensure_wsa();
     if (!g_ws_wsa_ready) return FALSE;
 
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SOCKET s = ws_open_authenticated(port,token);
     if (s == INVALID_SOCKET) return FALSE;
-
-    DWORD timeout_ms = WS_SOCKET_TIMEOUT_MS;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
-    BOOL nodelay = TRUE;
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&nodelay, sizeof(nodelay));
-
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((u_short)port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        closesocket(s);
-        return FALSE;
-    }
-
-    char hello[256];
-    int hlen = snprintf(hello, sizeof(hello),
-                        "{\"type\":\"hello\",\"version\":1,\"token\":\"%s\",\"client\":\"game\",\"directProtocol\":2,\"api\":\"%s\",\"bits\":%u}",
-                        token, WS_SOURCE, (unsigned)(sizeof(void *)*8));
-    if (hlen <= 0 || hlen >= (int)sizeof(hello) || !ws_send_frame(s, hello, hlen)) {
-        closesocket(s);
-        return FALSE;
-    }
-
-    char reply[512];
-    int rlen = 0;
-    if (!ws_recv_frame(s, reply, sizeof(reply), &rlen) || !strstr(reply, "\"ready\"") || !strstr(reply, "\"directProtocol\":2")) {
-        closesocket(s);
-        return FALSE;
-    }
-
     g_ws_sock = s;
     ++g_ws_connection_generation;
     g_ws_port = port;
@@ -288,6 +294,15 @@ static inline BOOL ws_cancel_owner(uint64_t owner) {
     WsState result=ws_exchange_locked(frame,TRUE);
     if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
     return result==WS_CANCELLED;
+}
+static inline BOOL ws_pause_owner(uint64_t owner, BOOL pause) {
+    char frame[128];
+    snprintf(frame,sizeof(frame),"{\"type\":\"%s\",\"owner\":%llu}",
+             pause ? "direct_pause" : "direct_resume",(unsigned long long)owner);
+    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
+    WsState result=ws_exchange_locked(frame,TRUE);
+    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
+    return result==WS_DONE;
 }
 static inline BOOL ws_cancel(void) {return ws_cancel_owner(0);}
 static inline void ws_release_owner(uint64_t owner) {

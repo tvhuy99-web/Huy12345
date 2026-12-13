@@ -39,6 +39,31 @@ public final class PlaybackCoordinatorSmoke {
         require(queue.busy(game),"stale callback ignored");
         queue.finished(ids.get(2),NvdaPlaybackCoordinator.State.DONE);
         require(!queue.busy(game) && multi.contains(NvdaPlaybackCoordinator.State.DONE),"last callback completes");
+        queue.enqueue(nvda,List.of("menu"),50,50,100,false,nvdaStates::add);
+        String menu=ids.get(ids.size()-1);
+        queue.enqueue(game,List.of("urgent alert","second"),50,50,100,true,nvda,gameStates::add);
+        require(!queue.busy(nvda) && stops[0]==1 && spoken.get(spoken.size()-1).equals("urgent alert"),"priority");
+        queue.finished(menu,NvdaPlaybackCoordinator.State.CANCELLED);
+        String alert=ids.get(ids.size()-1);
+        queue.range(alert,7);
+        queue.pause(game);
+        require(queue.busy(game) && stops[0]==2,"pause retains speech");
+        queue.finished(alert,NvdaPlaybackCoordinator.State.DONE);
+        queue.enqueue(nvda,List.of("help"),50,50,100,false,nvdaStates::add);
+        require(spoken.get(spoken.size()-1).equals("help"),"paused stream must not block help");
+        queue.resume(game);
+        queue.finished(ids.get(ids.size()-1),NvdaPlaybackCoordinator.State.DONE);
+        require(spoken.get(spoken.size()-1).equals("alert"),"resume from range");
+        queue.finished(ids.get(ids.size()-1),NvdaPlaybackCoordinator.State.DONE);
+        require(spoken.get(spoken.size()-1).equals("second"),"next chunk starts at zero");
+        queue.pause(game);
+        queue.cancel(game);
+        queue.resume(game);
+        require(!queue.busy(game),"cancelled audio was replayed");
+        queue.enqueue(nvda,List.of("menu"),50,50,100,false,nvdaStates::add);
+        queue.enqueue(game,List.of("normal"),50,50,100,true,gameStates::add);
+        require(queue.busy(nvda) && spoken.get(spoken.size()-1).equals("menu"),"priority off");
+        queue.reset();
         System.out.println("PASS production coordinator: real callback states, owner cancellation, stale callback and chunks");
     }
 }

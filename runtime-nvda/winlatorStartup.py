@@ -113,7 +113,7 @@ def shortcut_action(value):
     parts=value.lower().split('+');modifiers=parts[:-1];key=parts[-1]
     if len(set(modifiers))!=len(modifiers) or any(m not in ('control','alt','shift','windows') for m in modifiers):
         raise ValueError('Invalid shortcut modifiers')
-    if not re.fullmatch(r'[a-z0-9]|f(?:[1-9]|1[0-2])|up|down|left|right|enter|escape|tab|space|home|end|pageup|pagedown|insert|delete|backspace|minus|equal|comma|period|slash|backslash|semicolon|apostrophe|bracketleft|bracketright|numpad[0-9]|numpadadd|numpadsubtract|numpadmultiply|numpaddivide|numpadenter|numpaddecimal|numlock|control|windows|alt|shift',key):
+    if not re.fullmatch(r'[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4])|up|down|left|right|enter|escape|tab|space|home|end|pageup|pagedown|insert|delete|backspace|minus|equal|comma|period|slash|backslash|semicolon|apostrophe|bracketleft|bracketright|numpad[0-9]|numpadadd|numpadsubtract|numpadmultiply|numpaddivide|numpadenter|numpaddecimal|numlock|capslock|scrolllock|printscreen|grave|pause|control|windows|alt|shift',key):
         raise ValueError('Invalid shortcut key')
     if modifiers and key in ('control','windows','alt','shift'):
         raise ValueError('Modifier requires a normal key')

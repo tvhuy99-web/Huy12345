@@ -12,7 +12,7 @@ public class NvdaShortcutTest {
         for(String key:new String[]{"Ctrl","Windows","Alt","Shift","Escape","Tab","PageUp","PageDown","Backspace","Delete","0","F1","F12"})assertFalse(NvdaShortcut.parse(key).canonical().isEmpty());
     }
     @Test public void rejectsScriptsMultipleKeysAndInvalidFunctionKeys() {
-        for(String text:new String[]{"","Ctrl++C","ctrl+ctrl+c","Ctrl+C+C","F13","rm -rf","Ctrl+;","C;D","Windows+","Alt+Shift",".","..Up",".A, B","A,,B"}) {
+        for(String text:new String[]{"","Ctrl++C","ctrl+ctrl+c","Ctrl+C+C","F25","rm -rf","Ctrl+;","C;D","Windows+","Alt+Shift",".","..Up",".A, B","A,,B"}) {
             try{NvdaShortcut.parse(text);fail(text);}catch(IllegalArgumentException expected){}
         }
     }

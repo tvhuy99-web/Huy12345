@@ -123,19 +123,23 @@ public final class NvdaShortcut {
             case "kpdivide": case "npdivide": case "kpslash": case "npslash": return "numpaddivide";
             case "kpenter": case "npenter": return "numpadenter";
             case "kpdel": case "npdel": case "kpdecimal": case "npdecimal": case "numpaddot": case "numpadperiod": case "numpaddel": return "numpaddecimal";
+            case "caps_lock":return "capslock";
+            case "scroll_lock":return "scrolllock";
+            case "prtsc": case "prtscn": return "printscreen";
+            case "break":return "pause";
             case "num_lock": case "numlk": return "numlock";
             default: return value;
         }
     }
 
     private static boolean isKey(String key) {
-        return key.matches("[a-z0-9]|f([1-9]|1[0-2])|numpad[0-9]") || Arrays.asList(
+        return key.matches("[a-z0-9]|f([1-9]|1[0-9]|2[0-4])|numpad[0-9]") || Arrays.asList(
             "up", "down", "left", "right", "enter", "escape", "tab", "space",
             "home", "end", "pageup", "pagedown", "insert", "delete", "backspace",
             "minus", "equal", "comma", "period", "slash", "backslash",
             "semicolon", "apostrophe", "bracketleft", "bracketright",
             "numpadadd", "numpadsubtract", "numpadmultiply", "numpaddivide",
-            "numpadenter", "numpaddecimal", "numlock"
+            "numpadenter", "numpaddecimal", "numlock", "capslock", "scrolllock", "printscreen", "grave", "pause"
         ).contains(key);
     }
 

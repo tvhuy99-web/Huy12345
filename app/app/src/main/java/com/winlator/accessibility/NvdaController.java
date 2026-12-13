@@ -82,6 +82,7 @@ public final class NvdaController implements AutoCloseable {
             public void release(com.winlator.xserver.XKeycode key) {if(!activity.getXServer().keyboard.isPhysicalKeyPressed(key.id))activity.getXServer().injectKeyRelease(key);}
         });
         keySender.setKeyHoldMs(NvdaKeySender.readKeyHoldMs(preferences));
+        activity.getXServer().keyboard.setVirtualKeyOwner(k -> keySender.isKeyHeld(k) || keySender.isKeyOwned(k));
         base = new File(activity.getContainer().getRootDir(),".wine/drive_c/winlator-nvda");
         state = new File(base,"config/winlator-status.json");
         channel=new NvdaCommandChannel(new File(base,"config"));
@@ -399,15 +400,20 @@ public final class NvdaController implements AutoCloseable {
     private static void copyAssetStatic(android.content.Context context, String asset, File to) {
         try {
             File parent = to.getParentFile();
-            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return;
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("Cannot create component directory");
             File temp = new File(to.getPath() + ".tmp");
             try (InputStream in = context.getAssets().open(asset); OutputStream out = new FileOutputStream(temp)) {
                 byte[] buffer = new byte[8192];
                 int n;
                 while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
             }
-            if (!temp.renameTo(to)) temp.delete();
-        } catch (IOException ignored) { }
+            if (!temp.renameTo(to)) {
+                temp.delete();
+                throw new IOException("Cannot install " + asset);
+            }
+        } catch (IOException error) {
+            NvdaDiagnosticLog.error("runtime.shim.install.failed."+asset,error);
+        }
     }
     private void copyAsset(String asset, File to, boolean preserve) throws IOException {
         if (preserve && to.isFile()) return;
@@ -636,10 +642,30 @@ public final class NvdaController implements AutoCloseable {
         // A failed X delivery must never be replayed: the target may have changed.
         command("recover_focus","",null);
     }
+    private com.winlator.xserver.Window directGameWindow;
+
+    boolean directGameKeys() {
+        return directGameWindow!=null && activity!=null &&
+            directGameWindow==activity.getXServer().windowManager.getFocusedWindow();
+    }
+
+    boolean setDirectGameKeys(boolean enable) {
+        cancelKeys();
+        discardSpeechFeedback();
+        directGameWindow=enable && active && !closed && activity!=null
+            ? activity.getXServer().windowManager.getFocusedWindow() : null;
+        return directGameKeys();
+    }
+
     public void shortcut(NvdaShortcut shortcut,CommandResult callback) {
+        if (closed || !active) { callback.done(false); return; }
         final long shortcutStartedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
         final int speechTicket=speechEpoch;
-        if (!shortcut.isSingleKeyTap()) {
+        // Direct input is opt-in and bound to the exact window selected by the player.
+        boolean direct=directGameKeys() && !shortcut.modifiers.contains("windows")
+            && !shortcut.key.equals("windows") && !shortcut.canonical().equals("alt+tab")
+            && !shortcut.canonical().equals("alt+shift+tab") && !shortcut.canonical().equals("alt+f4");
+        if (!shortcut.isSingleKeyTap() || direct) {
             int session=generation,epoch=inputEpoch;
             boolean queued=keySender.send(shortcut,()->{
                 if(!closed&&active&&session==generation&&epoch==inputEpoch) {
@@ -830,6 +856,16 @@ public final class NvdaController implements AutoCloseable {
         autoEdit.setChecked(preferences.getBoolean(AUTO_EDIT_DIALOG,true));
         autoEdit.setOnCheckedChangeListener((v,checked)->{preferences.edit().putBoolean(AUTO_EDIT_DIALOG,checked).apply();if(!checked)clearEditPrompt();});
         box.addView(autoEdit);
+        CheckBox directKeys=new CheckBox(activity);
+        directKeys.setText(R.string.nvda_direct_game_keys);
+        directKeys.setChecked(directGameKeys());
+        directKeys.setOnCheckedChangeListener((v,checked)->{
+            if(!setDirectGameKeys(checked) && checked) {
+                directKeys.setChecked(false);
+                android.widget.Toast.makeText(activity,R.string.nvda_command_failed,android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        box.addView(directKeys);
         button(box,R.string.gestures,()->new NvdaGestureSettingsDialog(activity,activity.getContainer()).show());
         Button keyHoldButton=new Button(activity);
         keyHoldButton.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));

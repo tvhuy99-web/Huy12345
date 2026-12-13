@@ -77,7 +77,17 @@ public class Keyboard {
     /** X KeyPress/KeyRelease state describes the modifiers before this event. */
     public int eventModifierBits(byte keycode,boolean press) {
         int bits=modifiersMask.getBits(),flag=getModifierFlag(keycode);
-        if(flag!=0&&!isModifierSticky(keycode))bits=press?bits&~flag:bits|flag;
+        if (flag!=0 && isModifierSticky(keycode)) {
+            if (press) bits^=flag;
+        } else if (flag!=0) {
+            if (!press) bits|=flag;
+            else {
+                boolean shared=false;
+                for (byte other:pressedKeys)
+                    if (other!=keycode && getModifierFlag(other)==flag) { shared=true; break; }
+                if (!shared) bits&=~flag;
+            }
+        }
         return bits;
     }
 
@@ -138,31 +148,24 @@ public class Keyboard {
     }
 
     public void setKeyPress(byte keycode, int keysym) {
-        if (isModifierSticky(keycode)) {
-            if (pressedKeys.contains(keycode)) {
-                pressedKeys.remove(keycode);
-                modifiersMask.unset(getModifierFlag(keycode));
-                triggerOnKeyRelease(keycode);
-            }
-            else {
-                pressedKeys.add(keycode);
-                modifiersMask.set(getModifierFlag(keycode));
-                triggerOnKeyPress(keycode, keysym);
-            }
-        }
-        else if (!pressedKeys.contains(keycode)) {
-            pressedKeys.add(keycode);
-            if (isModifier(keycode)) modifiersMask.set(getModifierFlag(keycode));
-            triggerOnKeyPress(keycode, keysym);
-        }
+        if (!pressedKeys.add(keycode)) return;
+        // Lock state persists, but a physical press must still have a matching release.
+        int flag = getModifierFlag(keycode);
+        if (isModifierSticky(keycode) && (modifiersMask.getBits() & flag) != 0)
+            modifiersMask.unset(flag);
+        else if (flag != 0) modifiersMask.set(flag);
+        triggerOnKeyPress(keycode, keysym);
     }
 
     public void setKeyRelease(byte keycode) {
-        if (!isModifierSticky(keycode) && pressedKeys.contains(keycode)) {
-            pressedKeys.remove(keycode);
-            if (isModifier(keycode)) modifiersMask.unset(getModifierFlag(keycode));
-            triggerOnKeyRelease(keycode);
+        if (!pressedKeys.remove(keycode)) return;
+        int flag = getModifierFlag(keycode);
+        if (flag != 0 && !isModifierSticky(keycode)) {
+            boolean shared = false;
+            for (byte other : pressedKeys) if (getModifierFlag(other)==flag) { shared=true; break; }
+            if (!shared) modifiersMask.unset(flag);
         }
+        triggerOnKeyRelease(keycode);
     }
 
     public void addOnKeyboardListener(OnKeyboardListener onKeyboardListener) {
@@ -191,7 +194,12 @@ public class Keyboard {
         if(xServer!=null)xServer.injectKeyPress(key,keysym);
         else setKeyPress(key.id,keysym);
     }
+    private java.util.function.Predicate<XKeycode> virtualDown = k -> false;
+    public void setVirtualKeyOwner(java.util.function.Predicate<XKeycode> owner) {
+        virtualDown = owner;
+    }
     private void inputRelease(XKeycode key) {
+        if (virtualDown.test(key)) return;
         if(xServer!=null)xServer.injectKeyRelease(key);
         else setKeyRelease(key.id);
     }
@@ -211,11 +219,11 @@ public class Keyboard {
                 }
                 physicalPressedKeys.add(xKeycode.id);
                 boolean shiftPressed = event.isShiftPressed() || keyCode == KeyEvent.KEYCODE_AT || keyCode == KeyEvent.KEYCODE_STAR || keyCode == KeyEvent.KEYCODE_POUND || keyCode == KeyEvent.KEYCODE_PLUS;
-                if (shiftPressed && xKeycode != XKeycode.KEY_SHIFT_L && xKeycode != XKeycode.KEY_SHIFT_R && !isKeyPressed(XKeycode.KEY_SHIFT_L.id)) {
+                if (shiftPressed && xKeycode != XKeycode.KEY_SHIFT_L && xKeycode != XKeycode.KEY_SHIFT_R && !isKeyPressed(XKeycode.KEY_SHIFT_L.id) && !isKeyPressed(XKeycode.KEY_SHIFT_R.id)) {
                     synthesizedPhysicalShift = true;
                     inputPress(XKeycode.KEY_SHIFT_L,0);
                 }
-                inputPress(xKeycode, xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0);
+                inputPress(xKeycode, xKeycode != XKeycode.KEY_ENTER && xKeycode != XKeycode.KEY_KP_ENTER && !xKeycode.name().startsWith("KEY_KP_") ? event.getUnicodeChar() : 0);
             }
             else if (action == KeyEvent.ACTION_UP) {
                 physicalPressedKeys.remove(xKeycode.id);
@@ -329,6 +337,10 @@ public class Keyboard {
         keycodeMap[KeyEvent.KEYCODE_SLASH] = XKeycode.KEY_SLASH;
         keycodeMap[KeyEvent.KEYCODE_AT] = XKeycode.KEY_2;
         keycodeMap[KeyEvent.KEYCODE_BACKSLASH] = XKeycode.KEY_BACKSLASH;
+        keycodeMap[KeyEvent.KEYCODE_NUMPAD_ENTER] = XKeycode.KEY_KP_ENTER;
+        keycodeMap[KeyEvent.KEYCODE_SCROLL_LOCK] = XKeycode.KEY_SCROLL_LOCK;
+        keycodeMap[KeyEvent.KEYCODE_BREAK] = XKeycode.KEY_PAUSE;
+        keycodeMap[KeyEvent.KEYCODE_SYSRQ] = XKeycode.KEY_PRTSCN;
         keycodeMap[KeyEvent.KEYCODE_NUMPAD_DIVIDE] = XKeycode.KEY_KP_DIVIDE;
         keycodeMap[KeyEvent.KEYCODE_NUMPAD_MULTIPLY] = XKeycode.KEY_KP_MULTIPLY;
         keycodeMap[KeyEvent.KEYCODE_NUMPAD_SUBTRACT] = XKeycode.KEY_KP_SUBTRACT;
@@ -432,6 +444,14 @@ public class Keyboard {
         keyboard.setKeysyms(XKeycode.KEY_EQUAL.id, 61, 43);
         keyboard.setKeysyms(XKeycode.KEY_SLASH.id, 47, 63);
         keyboard.setKeysyms(XKeycode.KEY_BACKSLASH.id, 92, 124);
+        keyboard.setKeysyms(XKeycode.KEY_KP_ENTER.id, 0xff8d, 0);
+        keyboard.setKeysyms(XKeycode.KEY_NUM_LOCK.id, 0xff7f, 0);
+        keyboard.setKeysyms(XKeycode.KEY_CAPS_LOCK.id, 0xffe5, 0);
+        keyboard.setKeysyms(XKeycode.KEY_SCROLL_LOCK.id, 0xff14, 0);
+        keyboard.setKeysyms(XKeycode.KEY_PAUSE.id, 0xff13, 0);
+        keyboard.setKeysyms(XKeycode.KEY_PRTSCN.id, 0xff61, 0);
+        for (int n=13; n<=24; ++n)
+            keyboard.setKeysyms(XKeycode.valueOf("KEY_F"+n).id, 65469+n, 0);
         keyboard.setKeysyms(XKeycode.KEY_KP_DIVIDE.id, 65455, 65455);
         keyboard.setKeysyms(XKeycode.KEY_KP_MULTIPLY.id, 65450, 65450);
         keyboard.setKeysyms(XKeycode.KEY_KP_SUBTRACT.id, 65453, 65453);
@@ -439,14 +459,14 @@ public class Keyboard {
         keyboard.setKeysyms(XKeycode.KEY_KP_0.id, 65456, 65438);
         keyboard.setKeysyms(XKeycode.KEY_KP_1.id, 65457, 65436);
         keyboard.setKeysyms(XKeycode.KEY_KP_2.id, 65458, 65433);
-        keyboard.setKeysyms(XKeycode.KEY_KP_3.id, 65459, 65459);
+        keyboard.setKeysyms(XKeycode.KEY_KP_3.id, 65459, 65435);
         keyboard.setKeysyms(XKeycode.KEY_KP_4.id, 65460, 65430);
-        keyboard.setKeysyms(XKeycode.KEY_KP_5.id, 65461, 65461);
+        keyboard.setKeysyms(XKeycode.KEY_KP_5.id, 65461, 65437);
         keyboard.setKeysyms(XKeycode.KEY_KP_6.id, 65462, 65432);
         keyboard.setKeysyms(XKeycode.KEY_KP_7.id, 65463, 65429);
         keyboard.setKeysyms(XKeycode.KEY_KP_8.id, 65464, 65431);
-        keyboard.setKeysyms(XKeycode.KEY_KP_9.id, 65465, 65465);
-        keyboard.setKeysyms(XKeycode.KEY_KP_DEL.id, 65439, 0);
+        keyboard.setKeysyms(XKeycode.KEY_KP_9.id, 65465, 65434);
+        keyboard.setKeysyms(XKeycode.KEY_KP_DEL.id, 65454, 65439);
         keyboard.setKeysyms(XKeycode.KEY_F1.id, 65470, 0);
         keyboard.setKeysyms(XKeycode.KEY_F2.id, 65471, 0);
         keyboard.setKeysyms(XKeycode.KEY_F3.id, 65472, 0);

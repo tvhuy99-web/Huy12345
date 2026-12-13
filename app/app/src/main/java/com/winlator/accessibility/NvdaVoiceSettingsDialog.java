@@ -42,6 +42,7 @@ public final class NvdaVoiceSettingsDialog {
     private int rate = 50;
     private int pitch = 50;
     private int volume = 100;
+    private int gameVolume;
 
     private TextToSpeech previewTts;
     private boolean previewReady;
@@ -80,6 +81,13 @@ public final class NvdaVoiceSettingsDialog {
         volumeLabel = new TextView(context);
         volumeBar = addSliderSection(root, volumeLabel, R.string.nvda_voice_volume, volume, value -> volume = value);
 
+        gameVolume = speech.gameVolume();
+        addSliderSection(root, new TextView(context), R.string.nvda_game_volume, gameVolume, value -> gameVolume = value);
+        CheckBox priority = new CheckBox(context);
+        priority.setText(R.string.nvda_game_priority);
+        priority.setChecked(speech.gamePriority());
+        root.addView(priority, new LinearLayout.LayoutParams(-1, -2));
+
         ScrollView scroll = new ScrollView(context);
         scroll.addView(root);
 
@@ -94,6 +102,7 @@ public final class NvdaVoiceSettingsDialog {
         dialog.setOnShowListener(d -> {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> speakPreview());
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                speech.saveGameSettings(priority.isChecked(),gameVolume);
                 speech.applySettings(selectedEngine, selectedLanguageTag, selectedVoiceName, rate, pitch, volume);
                 dialog.dismiss();
             });

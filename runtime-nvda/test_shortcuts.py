@@ -78,7 +78,7 @@ def exercise_shortcuts(wine,env,prefix,log,output,command,wait,editor_only=False
             start=len(log.read_text(errors='replace'));command('repeat_last')
             wait(lambda:history in log.read_text(errors='replace')[start:])
             assert command('copy_last')['text']==history,'Repeat replaced saved content'
-            for value in ['control+control+a','f13','control+c+v','rm -rf','control+;']:
+            for value in ['control+control+a','f25','control+c+v','rm -rf','control+;']:
                 command('shortcut',value,ok=False)
                 fast_command(value,ok=False)
             assert not attempts.exists() or not attempts.read_text().strip(),'Custom shortcut fell back to blocked Win32 injection'

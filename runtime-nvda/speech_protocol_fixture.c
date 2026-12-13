@@ -6,6 +6,7 @@
 #include <sapi.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <wchar.h>
 
 #define CHECK(expr) do {if(!(expr)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#expr);return 1;}}while(0)
@@ -31,7 +32,31 @@ static double elapsed_us(LARGE_INTEGER begin) {
     return (double)(end.QuadPart-begin.QuadPart)*1000000.0/(double)freq.QuadPart;
 }
 int main(int argc,char **argv) {
-    CHECK(argc==4);
+    CHECK(argc==5);
+    HMODULE sral=LoadLibraryA(argv[4]);
+    CHECK(sral);
+    typedef bool (__cdecl *Init)(int);
+    typedef bool (__cdecl *Say)(const char *,bool);
+    typedef bool (__cdecl *Control)(void);
+    typedef void *(__cdecl *Render)(const char *,uint64_t *,int *,int *,int *);
+    typedef void (__cdecl *ReleasePcm)(void *);
+    Init init=FN(sral,"SRAL_Initialize",Init);
+    Say say=FN(sral,"SRAL_Speak",Say);
+    Control pauseSpeech=FN(sral,"SRAL_PauseSpeech",Control);
+    Control resumeSpeech=FN(sral,"SRAL_ResumeSpeech",Control);
+    Control stopSpeech=FN(sral,"SRAL_StopSpeech",Control);
+    Render render=FN(sral,"SRAL_SpeakToMemory",Render);
+    ReleasePcm releasePcm=FN(sral,"SRAL_free",ReleasePcm);
+    CHECK(init && say && pauseSpeech && resumeSpeech && stopSpeech && render && releasePcm);
+    CHECK(init(0) && say("SRAL live speech",true) && pauseSpeech() && resumeSpeech());
+    uint64_t size=0;
+    int channels=0,rate=0,bits=0;
+    unsigned char *pcm=render("PCM test",&size,&channels,&rate,&bits);
+    CHECK(pcm && size==4 && channels==1 && rate==24000 && bits==16 && pcm[0]==1 && pcm[3]==4);
+    releasePcm(pcm);
+    CHECK(stopSpeech());
+    puts("PASS SRAL pause, resume and PCM memory");
+
     HMODULE nvda=LoadLibraryA(argv[1]);
     HMODULE tolk=LoadLibraryA(argv[2]);
     CHECK(nvda && tolk);
@@ -169,6 +194,15 @@ int main(int argc,char **argv) {
     CHECK(SUCCEEDED(IDispatch_Invoke(tok,desc_id,&IID_NULL,LOCALE_USER_DEFAULT,DISPATCH_METHOD,&no_args,&result,NULL,NULL)));
     CHECK(V_VT(&result)==VT_BSTR && V_BSTR(&result)!=NULL && V_BSTR(&result)[0]!=0);
     VariantClear(&result);IDispatch_Release(tok);IDispatch_Release(dispatch);
+    IStream *textStream=NULL;
+    CHECK(SUCCEEDED(CreateStreamOnHGlobal(NULL,TRUE,&textStream)));
+    const wchar_t sample[]=L"Stream test";
+    ULONG written=0;
+    CHECK(SUCCEEDED(IStream_Write(textStream,sample,sizeof(sample),&written)) && written==sizeof(sample));
+    LARGE_INTEGER zero={0};
+    CHECK(SUCCEEDED(IStream_Seek(textStream,zero,STREAM_SEEK_SET,NULL)));
+    CHECK(ISpVoice_SpeakStream(voice,textStream,0,NULL)==S_OK);
+    IStream_Release(textStream);
     CHECK(SUCCEEDED(ISpVoice_Speak(voice,L"SAPI pending",SPF_ASYNC,NULL)));
     CHECK(ISpVoice_WaitUntilDone(voice,10)==S_FALSE);
     QueryPerformanceCounter(&tick);

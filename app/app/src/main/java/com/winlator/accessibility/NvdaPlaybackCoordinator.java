@@ -20,7 +20,7 @@ final class NvdaPlaybackCoordinator {
         final List<String> chunks;
         final int rate, pitch, volume;
         final Listener listener;
-        int next;
+        int next, offset, lastRange;
         String id;
         Job(Object owner, List<String> chunks, int rate, int pitch, int volume, Listener listener) {
             this.owner=owner; this.chunks=new ArrayList<>(chunks);
@@ -30,6 +30,8 @@ final class NvdaPlaybackCoordinator {
     private final Output output;
     private final int capacity;
     private final ArrayDeque<Job> pending=new ArrayDeque<>();
+    private final java.util.Set<Object> paused =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private Job current;
     private long serial;
     private boolean pumping, resetting;
@@ -41,13 +43,24 @@ final class NvdaPlaybackCoordinator {
 
     boolean enqueue(Object owner, List<String> chunks, int rate, int pitch, int volume,
                     boolean interrupt, Listener listener) {
+        return enqueue(owner,chunks,rate,pitch,volume,interrupt,null,listener);
+    }
+
+    // Only an explicit game interrupt may preempt the designated narrator.
+    // Controls, ordinary cancels and unrelated game clients remain isolated.
+    boolean enqueue(Object owner, List<String> chunks, int rate, int pitch, int volume,
+                    boolean interrupt, Object narrator, Listener listener) {
         if (resetting || chunks.isEmpty()) return false;
+        boolean urgent = interrupt && narrator != null && !paused.contains(owner);
         if (interrupt) cancelInternal(owner, false);
+        if (urgent) cancelInternal(narrator, false);
         if (pending.size()+(current==null?0:1)>=capacity) {
             pump();
             return false;
         }
-        pending.addLast(new Job(owner,chunks,rate,pitch,volume,listener));
+        Job job = new Job(owner,chunks,rate,pitch,volume,listener);
+        if (urgent) pending.addFirst(job);
+        else pending.addLast(job);
         listener.state(State.QUEUED);
         pump();
         return true;
@@ -59,7 +72,35 @@ final class NvdaPlaybackCoordinator {
         return false;
     }
 
-    void cancel(Object owner) { cancelInternal(owner,true); }
+    void cancel(Object owner) {
+        paused.remove(owner);
+        cancelInternal(owner,true);
+    }
+
+    void pause(Object owner) {
+        if (!paused.add(owner) || current == null || current.owner != owner) return;
+        Job job = current;
+        current = null;
+        job.id = null; // Any late stop callback from the old TTS request must be ignored.
+        job.offset = job.lastRange;
+        pending.addFirst(job);
+        output.stop();
+        job.listener.state(State.QUEUED);
+        pump();
+    }
+
+    void resume(Object owner) {
+        if (paused.remove(owner)) pump();
+    }
+
+    private Job nextPlayable() {
+        if (paused.isEmpty()) return pending.pollFirst();
+        for (Iterator<Job> it=pending.iterator(); it.hasNext();) {
+            Job job=it.next();
+            if (!paused.contains(job.owner)) { it.remove(); return job; }
+        }
+        return null;
+    }
 
     private void cancelInternal(Object owner, boolean advance) {
         List<Job> cancelled=new ArrayList<>();
@@ -77,6 +118,7 @@ final class NvdaPlaybackCoordinator {
 
     void reset() {
         resetting=true;
+        paused.clear();
         List<Job> cancelled=new ArrayList<>(pending);
         pending.clear();
         if (current!=null) {
@@ -92,12 +134,12 @@ final class NvdaPlaybackCoordinator {
         pumping=true;
         try {
             while (true) {
-                if (current==null) current=pending.pollFirst();
+                if (current==null) current=nextPlayable();
                 if (current==null || current.id!=null) return;
                 Job job=current;
                 job.id="winlator-play-"+(++serial);
                 boolean accepted;
-                try {accepted=output.start(job.id,job.chunks.get(job.next),job.rate,job.pitch,job.volume);}
+                try {accepted=output.start(job.id,job.chunks.get(job.next).substring(job.offset),job.rate,job.pitch,job.volume);}
                 catch (RuntimeException error) {accepted=false;}
                 if (accepted) return;
                 current=null;
@@ -108,11 +150,20 @@ final class NvdaPlaybackCoordinator {
 
     private boolean matches(String id) {return current!=null && id!=null && id.equals(current.id);}
     void started(String id) {if(matches(id)) current.listener.state(State.SPEAKING);}
-    void range(String id,int start) {if(matches(id)) current.listener.range(start);}
+    void range(String id,int start) {
+        if (!matches(id) || start < 0) return;
+        String text=current.chunks.get(current.next);
+        if (start >= text.length()-current.offset) return;
+        int position=current.offset+start;
+        if (position>0 && Character.isLowSurrogate(text.charAt(position))) position--;
+        current.lastRange=position;
+        current.listener.range(position);
+    }
     void finished(String id,State state) {
         if (!matches(id)) return;
         Job job=current;
         if (state==State.DONE && ++job.next<job.chunks.size()) {
+            job.offset=job.lastRange=0;
             job.id=null; pump(); return;
         }
         current=null; job.listener.state(state); pump();

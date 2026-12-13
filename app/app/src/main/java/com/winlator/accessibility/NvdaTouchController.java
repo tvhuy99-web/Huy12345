@@ -707,8 +707,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());
     }
     private int a11yItemCount() {
-        if(a11yPage==A11Y_VOICE)return 11;
-        if(a11yPage==A11Y_SETTINGS)return 9;
+        if(a11yPage==A11Y_VOICE)return 14;
+        if(a11yPage==A11Y_SETTINGS)return 10;
         return 7;
     }
     private String a11yLevelLabel(int level,int[] resIds) {
@@ -743,6 +743,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 case 7:return "Tăng âm lượng nhạc";
                 case 8:return "Giảm âm lượng nhạc";
                 case 9:return "Đổi giọng đọc kế tiếp";
+                case 10:return "Tăng âm lượng lời game. Hiện tại "+prefs.getInt(NvdaAndroidSpeech.PREF_GAME_VOLUME,100)+"%";
+                case 11:return "Giảm âm lượng lời game. Hiện tại "+prefs.getInt(NvdaAndroidSpeech.PREF_GAME_VOLUME,100)+"%";
+                case 12:return "Ưu tiên lời game khi yêu cầu ngắt NVDA. "+(prefs.getBoolean(NvdaAndroidSpeech.PREF_GAME_PRIORITY,true)?"Đang bật":"Đang tắt");
                 default:return "Quay lại NVDA trợ năng";
             }
         }
@@ -757,6 +760,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case 5:return "Góc vuốt: "+a11yLevelLabel(gp.angleLevel,new int[]{R.string.nvda_swipe_angle_strict,R.string.nvda_swipe_angle_standard,R.string.nvda_swipe_angle_flexible});
             case 6:return activity.getString(R.string.nvda_cancelled_risky_recovery)+": "+(NvdaGesturePreferences.allowRiskyRecovery(prefs)?"Đang bật":"Đang tắt");
             case 7:return activity.getString(R.string.nvda_swipe_reset);
+            case 8:return activity.getString(R.string.nvda_direct_game_keys)+". "+(nvda.directGameKeys()?"Đang bật":"Đang tắt");
             default:return "Quay lại NVDA trợ năng";
         }
     }
@@ -819,6 +823,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                     a11yVoiceIndex=Math.floorMod(a11yVoiceIndex+1,voices.length);
                     speech.selectVoice(a11yVoiceIndex);
                     surface.invalidate();announce("Đã chọn giọng "+voices[a11yVoiceIndex]);return;
+                case 10:case 11:case 12:
+                    if(speech==null) {announce(activity.getString(R.string.nvda_android_missing));return;}
+                    speech.saveGameSettings(selection==12?!speech.gamePriority():speech.gamePriority(),
+                        speech.gameVolume()+(selection==10?10:selection==11?-10:0));
+                    surface.invalidate();announce(a11yItemLabel());return;
                 default:
                     a11yPage=A11Y_ROOT;selection=3;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());return;
             }
@@ -861,6 +870,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                     .putInt(NvdaGesturePreferences.DURATION,def.durationLevel)
                     .putInt(NvdaGesturePreferences.ANGLE,def.angleLevel).apply();
                 surface.invalidate();announce(activity.getString(R.string.nvda_swipe_reset_done));return;
+            }
+            case 8: {
+                boolean enable=!nvda.directGameKeys();
+                boolean actual=nvda.setDirectGameKeys(enable);
+                surface.invalidate();announce(enable && !actual?activity.getString(R.string.nvda_command_failed):a11yItemLabel());return;
             }
             default:
                 a11yPage=A11Y_ROOT;selection=4;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());return;

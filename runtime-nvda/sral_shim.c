@@ -112,7 +112,20 @@ static bool sral_speak_utf8(const char *text, bool interrupt) {
     int rate = (int)InterlockedCompareExchange(&g_sral_rate, 0, 0);
     int volume = (int)InterlockedCompareExchange(&g_sral_volume, 0, 0);
     if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
-    BOOL ok = ws_submit_utf8(text, (int)strlen(text), interrupt ? TRUE : FALSE, WS_SOURCE, 0, rate, volume, NULL);
+    BOOL ok = TRUE;
+    size_t total = strlen(text);
+    for (size_t offset=0; offset<total;) {
+        size_t n=total-offset;
+        if (n>WS_MAX_TEXT_UTF8) {
+            n=WS_MAX_TEXT_UTF8;
+            while (n && ((unsigned char)text[offset+n] & 0xc0)==0x80) --n;
+        }
+        if (!n || !ws_submit_utf8(text+offset,(int)n,interrupt && offset==0,WS_SOURCE,0,rate,volume,NULL)) {
+            ok=FALSE;
+            break;
+        }
+        offset+=n;
+    }
     if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
     return ok ? true : false;
 }
@@ -138,7 +151,7 @@ bool __cdecl SRAL_Initialize(int engines_exclude) {
 
 void __cdecl SRAL_Uninitialize(void) {
     if (InterlockedCompareExchange(&g_sral_initialized, 0, 1) == 1) {
-        if (ws_is_speaking()) ws_cancel();
+        ws_release_owner(0);
     }
 }
 
@@ -152,12 +165,55 @@ bool __cdecl SRAL_Speak(const char *text, bool interrupt) {
 }
 
 void * __cdecl SRAL_SpeakToMemory(const char *text, uint64_t *buffer_size, int *channels, int *sample_rate, int *bits_per_sample) {
-    (void)text;
     if (buffer_size) *buffer_size = 0;
     if (channels) *channels = 0;
     if (sample_rate) *sample_rate = 0;
     if (bits_per_sample) *bits_per_sample = 0;
-    return NULL;
+    if (!SRAL_IsInitialized() || !text || !*text || !buffer_size) return NULL;
+    size_t len=strlen(text);
+    if (len>WS_MAX_TEXT_UTF8) return NULL;
+    int port=0;
+    char token[65]={0};
+    if (!ws_read_voice_config(&port,token)) return NULL;
+    if (g_ws_lock_ready) EnterCriticalSection(&g_ws_lock);
+    ws_ensure_wsa();
+    BOOL ready=g_ws_wsa_ready;
+    if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
+    if (!ready) return NULL;
+
+    // Independent connection so a synchronous render never stalls stop or live speech.
+    SOCKET sock=ws_open_authenticated(port,token);
+    if (sock==INVALID_SOCKET) return NULL;
+    DWORD timeout=15000;
+    setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,(const char *)&timeout,sizeof(timeout));
+    int cap=(int)len*6+256;
+    char *frame=(char *)malloc((size_t)cap);
+    char *pcm=NULL;
+    if (!frame) goto done;
+    int prefix=snprintf(frame,(size_t)cap,"{\"type\":\"direct_pcm\",\"rate\":%d,\"text\":\"",
+                       (int)InterlockedCompareExchange(&g_sral_rate,0,0));
+    int escaped=ws_json_escape(text,(int)len,frame+prefix,cap-prefix-4);
+    memcpy(frame+prefix+escaped,"\"}",3);
+    if (!ws_send_frame(sock,frame,prefix+escaped+2)) goto done;
+    uint32_t header[4];
+    if (!ws_recv_all(sock,(char *)header,sizeof(header))) goto done;
+    uint32_t size=ntohl(header[0]),hz=ntohl(header[1]),ch=ntohl(header[2]),bits=ntohl(header[3]);
+    if (!size || size>8388608 || hz<8000 || hz>192000 || ch<1 || ch>2 ||
+        (bits!=8 && bits!=16) || size%(ch*(bits/8))) goto done;
+    pcm=(char *)SRAL_malloc(size);
+    if (!pcm || !ws_recv_all(sock,pcm,(int)size)) {
+        SRAL_free(pcm);
+        pcm=NULL;
+        goto done;
+    }
+    *buffer_size=size;
+    if (channels) *channels=(int)ch;
+    if (sample_rate) *sample_rate=(int)hz;
+    if (bits_per_sample) *bits_per_sample=(int)bits;
+done:
+    free(frame);
+    closesocket(sock);
+    return pcm;
 }
 
 bool __cdecl SRAL_SpeakSsml(const char *ssml, bool interrupt) {
@@ -172,7 +228,7 @@ bool __cdecl SRAL_SpeakSsml(const char *ssml, bool interrupt) {
 
 bool __cdecl SRAL_Braille(const char *text) {
     (void)text;
-    return sral_pick_engine() != SRAL_ENGINE_NONE;
+    return false;
 }
 
 bool __cdecl SRAL_Output(const char *text, bool interrupt) {
@@ -185,12 +241,11 @@ bool __cdecl SRAL_StopSpeech(void) {
 }
 
 bool __cdecl SRAL_PauseSpeech(void) {
-    if (!SRAL_IsInitialized()) return false;
-    return ws_cancel() ? true : false;
+    return SRAL_IsInitialized() && ws_pause_owner(0,TRUE);
 }
 
 bool __cdecl SRAL_ResumeSpeech(void) {
-    return SRAL_IsInitialized();
+    return SRAL_IsInitialized() && ws_pause_owner(0,FALSE);
 }
 
 bool __cdecl SRAL_IsSpeaking(void) {
@@ -206,10 +261,12 @@ int __cdecl SRAL_GetEngineFeatures(int engine) {
     if (!SRAL_IsInitialized()) return 0;
     int target = engine == 0 ? sral_pick_engine() : engine;
     if (target == SRAL_ENGINE_NONE) return 0;
-    int feats = SRAL_SUPPORTS_SPEECH | SRAL_SUPPORTS_BRAILLE | SRAL_SUPPORTS_SPEECH_RATE |
+    if ((target & (SRAL_ENGINE_NVDA|SRAL_ENGINE_SAPI|SRAL_ENGINE_UIA)) != target ||
+        (target & InterlockedCompareExchange(&g_sral_exclude,0,0))) return 0;
+    int feats = SRAL_SUPPORTS_SPEECH | SRAL_SUPPORTS_PAUSE_SPEECH | SRAL_SUPPORTS_SPEECH_RATE |
                 SRAL_SUPPORTS_SPEECH_VOLUME | SRAL_SUPPORTS_SSML;
     if (target == SRAL_ENGINE_SAPI) {
-        feats |= SRAL_SUPPORTS_SELECT_VOICE;
+        feats |= SRAL_SUPPORTS_SPEAK_TO_MEMORY;
     }
     return feats;
 }
@@ -314,8 +371,7 @@ bool __cdecl SRAL_SpeakSsmlEx(int engine, const char *ssml, bool interrupt) {
 
 bool __cdecl SRAL_BrailleEx(int engine, const char *text) {
     (void)engine;
-    (void)text;
-    return SRAL_IsInitialized() && ws_is_available();
+    return SRAL_Braille(text);
 }
 
 bool __cdecl SRAL_OutputEx(int engine, const char *text, bool interrupt) {
@@ -347,7 +403,7 @@ void __cdecl SRAL_Delay(int time) {
 }
 
 bool __cdecl SRAL_RegisterKeyboardHooks(void) {
-    return true;
+    return false;
 }
 
 void __cdecl SRAL_UnregisterKeyboardHooks(void) {
@@ -355,12 +411,12 @@ void __cdecl SRAL_UnregisterKeyboardHooks(void) {
 
 int __cdecl SRAL_GetAvailableEngines(void) {
     if (!SRAL_IsInitialized()) return SRAL_ENGINE_NONE;
-    return SRAL_ENGINE_NVDA | SRAL_ENGINE_SAPI | SRAL_ENGINE_UIA;
+    return (SRAL_ENGINE_NVDA | SRAL_ENGINE_SAPI | SRAL_ENGINE_UIA) & ~InterlockedCompareExchange(&g_sral_exclude,0,0);
 }
 
 int __cdecl SRAL_GetActiveEngines(void) {
     if (!SRAL_IsInitialized() || !ws_is_available()) return SRAL_ENGINE_NONE;
-    return SRAL_ENGINE_NVDA | SRAL_ENGINE_SAPI | SRAL_ENGINE_UIA;
+    return (SRAL_ENGINE_NVDA | SRAL_ENGINE_SAPI | SRAL_ENGINE_UIA) & ~InterlockedCompareExchange(&g_sral_exclude,0,0);
 }
 
 SRAL_EngineCategory __cdecl SRAL_GetEngineCategory(int engine) {
@@ -383,12 +439,12 @@ SRAL_EngineCategory __cdecl SRAL_GetEngineCategory(int engine) {
 
 int __cdecl SRAL_GetTTSEngines(void) {
     if (!SRAL_IsInitialized()) return 0;
-    return SRAL_ENGINE_SAPI;
+    return SRAL_GetAvailableEngines() & SRAL_ENGINE_SAPI;
 }
 
 int __cdecl SRAL_GetAssistiveTechEngines(void) {
     if (!SRAL_IsInitialized()) return 0;
-    return SRAL_ENGINE_NVDA | SRAL_ENGINE_UIA;
+    return SRAL_GetAvailableEngines() & (SRAL_ENGINE_NVDA | SRAL_ENGINE_UIA);
 }
 
 const char * __cdecl SRAL_GetEngineName(int engine) {

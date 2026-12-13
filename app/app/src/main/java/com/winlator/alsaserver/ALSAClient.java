@@ -85,9 +85,10 @@ public class ALSAClient {
                 return false;
             }
             if (sanitizedUnderrun > previousUnderrunCount) {
+                int delta=sanitizedUnderrun-previousUnderrunCount;
                 previousUnderrunCount = sanitizedUnderrun;
                 stableCycles = 0;
-                consecutiveUnderrunCycles++;
+                consecutiveUnderrunCycles+=Math.min(delta,upHysteresisCycles);
                 if (consecutiveUnderrunCycles >= upHysteresisCycles) {
                     consecutiveUnderrunCycles = 0;
                     int nextFrames = Math.min(currentFrames + stepFrames, maxFrames);
@@ -173,7 +174,7 @@ public class ALSAClient {
     private AudioTrack audioTrack = null;
     private byte channels = 2;
     private int sampleRate = 0;
-    private int position;
+    private long position;
     private int bufferSize;
     private byte frameBytes;
     private int lastUnderrunCount = 0;
@@ -401,6 +402,18 @@ public class ALSAClient {
         if (audioTrack != null) audioTrack.flush();
     }
 
+    // AudioTrack consumes raw bytes. Changing ByteBuffer.order alone does not swap PCM.
+    static void normalizePcm(ByteBuffer data, DataType format) {
+        data.order(ByteOrder.LITTLE_ENDIAN);
+        if (format==DataType.S16BE) {
+            for (int i=0; i+1<data.limit(); i+=2)
+                data.putShort(i,Short.reverseBytes(data.getShort(i)));
+        } else if (format==DataType.FLOATBE) {
+            for (int i=0; i+3<data.limit(); i+=4)
+                data.putInt(i,Integer.reverseBytes(data.getInt(i)));
+        }
+    }
+
     private static boolean hasNonZeroSample(ByteBuffer data) {
         int limit = data.limit();
         if (limit <= 0) return false;
@@ -412,14 +425,13 @@ public class ALSAClient {
     }
 
     public void writeDataToTrack(ByteBuffer data) {
-        if (dataType == DataType.S16LE || dataType == DataType.FLOATLE) {
-            data.order(ByteOrder.LITTLE_ENDIAN);
-        }
-        else if (dataType == DataType.S16BE || dataType == DataType.FLOATBE) {
-            data.order(ByteOrder.BIG_ENDIAN);
-        }
-
         if (audioTrack != null) {
+            if (data.limit()==0) return;
+            if (data.limit()%frameBytes!=0) {
+                AudioDiagnosticState.recordWriteError("incomplete PCM frame");
+                return;
+            }
+            normalizePcm(data,dataType);
             if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
                 try {
                     audioTrack.play();
@@ -442,7 +454,7 @@ public class ALSAClient {
                         break;
                     }
                     totalWritten += bytesWritten;
-                    adaptBufferSizeIfNeeded();
+
                 }
                 catch (Exception e) {
                     AudioDiagnosticState.recordWriteError("exc:" + e.getClass().getSimpleName());
@@ -451,6 +463,8 @@ public class ALSAClient {
             }
             while (data.position() != data.limit());
 
+            // Evaluate once per guest period, independent of partial Android writes.
+            if (totalWritten>0) adaptBufferSizeIfNeeded();
             AudioDiagnosticState.recordWrite(totalWritten, nonZero);
             int reportedFrames = actualTrackFrames;
             AudioDiagnosticState.recordPlaybackTelemetry(sampleRate, channels, lastUnderrunCount, reportedFrames);
@@ -490,7 +504,7 @@ public class ALSAClient {
     }
 
     public int pointer() {
-        return audioTrack != null ? position / frameBytes : 0;
+        return audioTrack != null ? (int)(position / frameBytes) : 0;
     }
 
     public void setDataType(DataType dataType) {

@@ -51,38 +51,54 @@ public final class NvdaKeySender {
         }
         next();return true;
     }
+    // A chord owns its keys until that exact set is toggled off.
+    private final Set<Set<XKeycode>> heldChords = new HashSet<>();
+
     public boolean toggleHold(NvdaShortcut shortcut) {
-        List<XKeycode> codes=new ArrayList<>();
-        for(String name:shortcut.allKeys()) {
-            XKeycode code=key(name);
-            if(!codes.contains(code))codes.add(code);
-        }
-        boolean allHeld=!codes.isEmpty();
-        for(XKeycode code:codes) {if(!persistentHeld.contains(code)) {allHeld=false;break;}}
-        if(allHeld) {
-            for(int i=codes.size()-1;i>=0;i--) {
-                XKeycode code=codes.get(i);
-                persistentHeld.remove(code);
-                try {
-                    NvdaDiagnosticLog.record("keys.hold.release","key="+traceKey(code));
-                    sink.release(code);
-                }catch(Exception e) {NvdaDiagnosticLog.error("keys.release.failed",e);}
+        Set<XKeycode> chord = new LinkedHashSet<>();
+        for (String name : shortcut.allKeys()) chord.add(key(name));
+        if (heldChords.remove(chord)) {
+            List<XKeycode> reverse = new ArrayList<>(chord);
+            Collections.reverse(reverse);
+            for (XKeycode code : reverse) {
+                boolean shared = false;
+                for (Set<XKeycode> other : heldChords) {
+                    if (other.contains(code)) { shared = true; break; }
+                }
+                if (!shared) releaseHold(code);
             }
             return false;
         }
-        for(XKeycode code:codes) {
-            owned.remove(code);
-            if(persistentHeld.add(code)) {
-                try {
-                    NvdaDiagnosticLog.record("keys.hold.press","key="+traceKey(code));
-                    if(!sink.pressed(code))sink.press(code);
-                }catch(Exception e) {
-                    persistentHeld.remove(code);
-                    NvdaDiagnosticLog.error("keys.error",e);
-                }
+        List<XKeycode> acquired = new ArrayList<>();
+        try {
+            for (XKeycode code : chord) {
+                if (persistentHeld.contains(code)) continue;
+                boolean wasPressed=sink.pressed(code);
+                persistentHeld.add(code);
+                acquired.add(code);
+                if (!wasPressed) sink.press(code);
+                NvdaDiagnosticLog.record("keys.hold.press","key="+traceKey(code));
             }
+            heldChords.add(chord);
+            owned.removeAll(chord);
+            return true;
+        } catch (RuntimeException failure) {
+            NvdaDiagnosticLog.error("keys.hold.failed", failure);
+            Collections.reverse(acquired);
+            for (XKeycode code : acquired) {
+                if (owned.contains(code)) persistentHeld.remove(code);
+                else releaseHold(code);
+            }
+            return false;
         }
-        return true;
+    }
+
+    private void releaseHold(XKeycode code) {
+        if (!persistentHeld.remove(code)) return;
+        try {
+            NvdaDiagnosticLog.record("keys.hold.release","key="+traceKey(code));
+            sink.release(code);
+        } catch (RuntimeException error) { NvdaDiagnosticLog.error("keys.release.failed",error); }
     }
     public boolean hasHeldKeys() {return !persistentHeld.isEmpty();}
     public int getHeldKeyCount() {return persistentHeld.size();}
@@ -90,6 +106,7 @@ public final class NvdaKeySender {
     public int releaseHeldKeys() {
         if(persistentHeld.isEmpty())return 0;
         List<XKeycode> snapshot=new ArrayList<>(persistentHeld);
+        heldChords.clear();
         persistentHeld.clear();
         for(int i=snapshot.size()-1;i>=0;i--) {
             XKeycode code=snapshot.get(i);
@@ -135,6 +152,9 @@ public final class NvdaKeySender {
             case "numpadadd":name="KP_ADD";break;case "numpadsubtract":name="KP_SUBTRACT";break;
             case "numpadmultiply":name="KP_MULTIPLY";break;case "numpaddivide":name="KP_DIVIDE";break;
             case "numpadenter":name="KP_ENTER";break;case "numpaddecimal":name="KP_DEL";break;
+            case "capslock":name="CAPS_LOCK";break;
+            case "printscreen":name="PRTSCN";break;
+            case "scrolllock":name="SCROLL_LOCK";break;
             case "numlock":name="NUM_LOCK";break;
             default:name=(key.startsWith("numpad")&&key.length()==7&&Character.isDigit(key.charAt(6)))?"KP_"+key.charAt(6):key.toUpperCase(Locale.ROOT);
         }

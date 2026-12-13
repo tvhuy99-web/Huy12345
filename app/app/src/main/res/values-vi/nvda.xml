@@ -155,4 +155,7 @@
     <string name="nvda_gesture_reset_notes_question">Khôi phục cử chỉ mặc định và xóa tất cả ghi chú?</string>
     <string name="nvda_gesture_profile_changed">Cấu hình đã đổi. Mở lại bảng cử chỉ.</string>
     <string name="nvda_recovering">NVDA vừa gặp sự cố, đang tự khởi động lại…</string>
+    <string name="nvda_game_priority">Cho phép thông báo ngắt lời từ game dừng lời NVDA trên giọng Android</string>
+    <string name="nvda_game_volume">Âm lượng lời đọc trực tiếp từ game: %1$d%%</string>
+    <string name="nvda_direct_game_keys">Gửi phím trực tiếp cho cửa sổ hiện tại trong phiên này</string>
 </resources>

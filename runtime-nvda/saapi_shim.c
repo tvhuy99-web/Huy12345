@@ -15,12 +15,12 @@ BOOL __stdcall SA_SayA(const char *text) {
 
 BOOL __stdcall SA_BrlShowTextW(const wchar_t *text) {
     (void)text;
-    return ws_is_available() ? TRUE : FALSE;
+    return FALSE;
 }
 
 BOOL __stdcall SA_BrlShowTextA(const char *text) {
     (void)text;
-    return ws_is_available() ? TRUE : FALSE;
+    return FALSE;
 }
 
 BOOL __stdcall SA_StopAudio(void) {

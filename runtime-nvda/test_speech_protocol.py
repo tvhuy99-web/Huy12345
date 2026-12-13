@@ -43,7 +43,7 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             hello = self.receive()
             assert hello.get('token') == self.server.token and hello.get('directProtocol') == 2
-            assert hello.get('api') in ('nvda_controller','tolk','sapi'), 'Missing shim identity'
+            assert hello.get('api') in ('nvda_controller','tolk','sapi','sral'), 'Missing shim identity'
             assert hello.get('bits') in (32,64), 'Missing shim bitness'
             self.server.sources.add((hello['api'],hello['bits']))
             self.send(dict(type='ready', version=1, directProtocol=2))
@@ -52,7 +52,14 @@ class Handler(socketserver.StreamRequestHandler):
                 owner = msg.get('owner', 0)
                 seq = msg.get('seq', 0)
                 typ = msg.get('type')
-                if typ == 'direct_speak':
+                if typ == 'direct_pcm':
+                    assert hello['api']=='sral' and msg['text']=='PCM test'
+                    self.wfile.write(struct.pack('!4I',4,24000,1,16) + bytes([1,2,3,4]))
+                    self.wfile.flush()
+                    return
+                if typ in ('direct_pause','direct_resume'):
+                    status='done'
+                elif typ == 'direct_speak':
                     assert seq > 0 and msg.get('text')
                     if msg.get('text') == 'SAPI Automation activation':
                         self.server.automation_count += 1
@@ -137,7 +144,7 @@ def main():
                                 '-static', '-static-libgcc', str(RUNTIME / 'speech_protocol_fixture.c'),
                                 '-lole32', '-loleaut32', '-luuid', '-o', str(exe)], check=True, timeout=60)
                 result = subprocess.run(['wine', str(exe), f'nvdaControllerClient{bits}.dll',
-                                         f'Tolk{bits}.dll', f'winlator-sapi-{arch}.dll'],
+                                         f'Tolk{bits}.dll', f'winlator-sapi-{arch}.dll', f'SRAL{bits}.dll'],
                                         cwd=ASSETS, env=env, capture_output=True, text=True, timeout=60)
                 timings = {}
                 for line in result.stdout.splitlines():
@@ -153,9 +160,9 @@ def main():
                 assert len(timings) == 6 and all(v >= 0 for v in timings.values()), timings
             assert not server.failures, server.failures
             assert server.automation_count == 2, server.automation_count
-            expected={(api,bits) for api in ('nvda_controller','tolk','sapi') for bits in (32,64)}
+            expected={(api,bits) for api in ('nvda_controller','tolk','sapi','sral') for bits in (32,64)}
             assert server.sources == expected, server.sources
-            print('PASS: authenticated speech sources identify NVDA Controller, Tolk and SAPI for both architectures',flush=True)
+            print('PASS: authenticated speech sources identify NVDA Controller, Tolk, SAPI and SRAL for both architectures',flush=True)
         finally:
             subprocess.run(['wineserver', '-k'], env=env, check=False, timeout=15)
             server.shutdown()

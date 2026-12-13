@@ -217,4 +217,52 @@ public class NvdaKeySenderTest {
             for(String name:parsed.allKeys())assertNotNull(NvdaKeySender.key(name));
         }
     }
+
+    @Test public void overlappingHoldsKeepSharedModifiersUntilLastRelease() {
+        Output out=new Output();
+        NvdaKeySender sender=new NvdaKeySender(new Handler(Looper.getMainLooper()),out);
+        assertTrue(sender.toggleHold(NvdaShortcut.parse(".Shift+W")));
+        assertTrue(sender.toggleHold(NvdaShortcut.parse(".Shift+D")));
+        assertFalse(sender.toggleHold(NvdaShortcut.parse(".Shift+W")));
+        assertEquals(Set.of(XKeycode.KEY_SHIFT_L,XKeycode.KEY_D),out.held);
+        assertFalse(sender.toggleHold(NvdaShortcut.parse(".Shift+D")));
+        assertTrue(out.held.isEmpty());
+        assertEquals(1,Collections.frequency(out.events,"-KEY_SHIFT_L"));
+        sender.toggleHold(NvdaShortcut.parse(".Shift+W"));
+        sender.cancel();
+        assertTrue(sender.toggleHold(NvdaShortcut.parse(".Shift+W")));
+        sender.cancel();
+        assertTrue(out.held.isEmpty());
+    }
+
+    @Test public void extendedKeysAreMappedAndLockKeysRelease() {
+        Keyboard kb=Keyboard.createKeyboard(null);
+        for(String name:List.of("CapsLock","Grave","ScrollLock","Pause","PrintScreen","F13","F24","NumpadEnter")) {
+            XKeycode code=NvdaKeySender.key(NvdaShortcut.parse(name).key);
+            assertNotEquals(0,kb.getKeysyms(Byte.toUnsignedInt(code.id),1)[0]);
+            kb.setKeyPress(code.id,0);
+            kb.setKeyRelease(code.id);
+            assertFalse(kb.isKeyPressed(code.id));
+        }
+        assertTrue(kb.onKeyEvent(new android.view.KeyEvent(0,android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)));
+        assertTrue(kb.isKeyPressed(XKeycode.KEY_KP_ENTER.id));
+    }
+
+    @Test public void capturedPcmFrameIsBoundedAndUsesNetworkHeader() throws Exception {
+        NvdaAndroidSpeech.PcmCapture c=new NvdaAndroidSpeech.PcmCapture();
+        c.onBeginSynthesis("pcm",24000,android.media.AudioFormat.ENCODING_PCM_16BIT,1);
+        c.onAudioAvailable("pcm",new byte[]{1,2,3,4});
+        c.onDone("pcm");
+        java.io.ByteArrayOutputStream b=new java.io.ByteArrayOutputStream();
+        c.writeToPeer(new java.io.DataOutputStream(b));
+        java.io.DataInputStream in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(b.toByteArray()));
+        assertEquals(4,in.readInt()); assertEquals(24000,in.readInt());
+        assertEquals(1,in.readInt()); assertEquals(16,in.readInt());
+        assertEquals(0x01020304,in.readInt());
+        NvdaAndroidSpeech.PcmCapture bad=new NvdaAndroidSpeech.PcmCapture();
+        bad.onBeginSynthesis("pcm",24000,android.media.AudioFormat.ENCODING_PCM_16BIT,2);
+        bad.onAudioAvailable("pcm",new byte[]{1,2});
+        bad.onDone("pcm");
+        assertThrows(java.io.IOException.class,()->bad.writeToPeer(new java.io.DataOutputStream(b)));
+    }
 }

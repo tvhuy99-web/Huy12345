@@ -1631,30 +1631,46 @@ static HRESULT STDMETHODCALLTYPE sp_GetOutputStream(ISpVoice *This, ISpStreamFor
 static HRESULT STDMETHODCALLTYPE sp_Pause(ISpVoice *This) {
     SpVoiceObj *obj = voice_from_sp(This);
     EnterCriticalSection(&obj->lock);
-    obj->paused = TRUE;
+    BOOL ok=obj->paused || obj->running_state!=SPRS_IS_SPEAKING || ws_pause_owner(obj->owner,TRUE);
+    if (ok) obj->paused = TRUE;
     LeaveCriticalSection(&obj->lock);
-    return S_OK;
+    return ok?S_OK:E_FAIL;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_Resume(ISpVoice *This) {
     SpVoiceObj *obj = voice_from_sp(This);
     EnterCriticalSection(&obj->lock);
-    obj->paused = FALSE;
-    SetEvent(obj->work_event);
+    BOOL ok=!obj->paused || obj->running_state!=SPRS_IS_SPEAKING || ws_pause_owner(obj->owner,FALSE);
+    if (ok) {
+        obj->paused = FALSE;
+        SetEvent(obj->work_event);
+    }
     LeaveCriticalSection(&obj->lock);
-    return S_OK;
+    return ok?S_OK:E_FAIL;
 }
 
+// This endpoint has one token. Android controls which actual voice it uses.
 static HRESULT STDMETHODCALLTYPE sp_SetVoice(ISpVoice *This, ISpObjectToken *pToken) {
     (void)This;
-    (void)pToken;
-    return S_OK;
+    if (!pToken) return S_OK;
+    LPWSTR id=NULL;
+    HRESULT hr=pToken->lpVtbl->GetId(pToken,&id);
+    if (SUCCEEDED(hr) && (!id || _wcsicmp(id,vtok_id_str(FALSE)))) hr=E_INVALIDARG;
+    CoTaskMemFree(id);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_GetVoice(ISpVoice *This, ISpObjectToken **ppToken) {
     (void)This;
-    if (ppToken) *ppToken = NULL;
-    return E_NOTIMPL;
+    if (!ppToken) return E_POINTER;
+    *ppToken=NULL;
+    ISpObjectToken *token=NULL;
+    HRESULT hr=CoCreateInstance(&CLSID_SpObjectToken,NULL,CLSCTX_INPROC_SERVER,&IID_ISpObjectToken,(void **)&token);
+    if (FAILED(hr)) return hr;
+    hr=token->lpVtbl->SetId(token,NULL,vtok_id_str(FALSE),TRUE);
+    if (FAILED(hr)) { token->lpVtbl->Release(token); return hr; }
+    *ppToken=token;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_WaitUntilDone(ISpVoice *This, ULONG msTimeout) {
@@ -1768,9 +1784,69 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
 }
 
 static HRESULT STDMETHODCALLTYPE sp_SpeakStream(ISpVoice *This, IStream *pStream, DWORD dwFlags, ULONG *pulStreamNumber) {
-    (void)This; (void)pStream; (void)dwFlags;
     if (pulStreamNumber) *pulStreamNumber = 0;
-    return E_NOTIMPL;
+    if (!pStream) return E_POINTER;
+    // Text streams only. Reject binary audio rather than reading its bytes aloud.
+    const ULONG limit=1024*1024;
+    unsigned char *bytes=(unsigned char *)malloc(limit+2);
+    if (!bytes) return E_OUTOFMEMORY;
+    ULONG length=0;
+    HRESULT hr=S_OK;
+    while (length<limit) {
+        ULONG got=0;
+        hr=IStream_Read(pStream,bytes+length,limit-length<4096?limit-length:4096,&got);
+        if (FAILED(hr)) { free(bytes); return hr; }
+        length+=got;
+        if (hr==S_FALSE || got==0) break;
+    }
+    if (length>=limit || (length>=4 && !memcmp(bytes,"RIFF",4))) {
+        free(bytes); return E_INVALIDARG;
+    }
+    if (!length) { free(bytes); return sp_Speak(This,L"",dwFlags,pulStreamNumber); }
+    BOOL bom=length>=2 && bytes[0]==0xff && bytes[1]==0xfe;
+    BOOL utf16=bom || (length>=2 && bytes[1]==0);
+    wchar_t *text=NULL;
+    if (utf16) {
+        if (length%2) { free(bytes); return E_INVALIDARG; }
+        bytes[length]=bytes[length+1]=0;
+        text=(wchar_t *)bytes+(bom?1:0);
+        for (ULONG i=bom?1:0;i+1<length/2;i++) {
+            if (!((wchar_t *)bytes)[i]) { free(bytes); return E_INVALIDARG; }
+        }
+    } else {
+        int skip=(length>=3 && !memcmp(bytes,"\xef\xbb\xbf",3))?3:0;
+        int count=(int)length-skip;
+        if (count && !bytes[length-1]) --count;
+        if (memchr(bytes+skip,0,(size_t)count)) { free(bytes); return E_INVALIDARG; }
+        text=(wchar_t *)calloc((size_t)count+1,sizeof(wchar_t));
+        if (!text) { free(bytes); return E_OUTOFMEMORY; }
+        if (count && !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(char *)bytes+skip,count,text,count)) {
+            free(bytes); free(text); return E_INVALIDARG;
+        }
+    }
+    hr=sp_Speak(This,text,dwFlags,pulStreamNumber);
+    if (!utf16) free(text);
+    free(bytes);
+    return hr;
+}
+
+static HRESULT speak_stream_unknown(ISpVoice *sp,IUnknown *source,DWORD flags,ULONG *number) {
+    if (!source) return E_POINTER;
+    IStream *stream=NULL;
+    HRESULT hr=IUnknown_QueryInterface(source,&IID_IStream,(void **)&stream);
+    if (FAILED(hr)) return hr;
+    hr=sp_SpeakStream(sp,stream,flags,number);
+    IStream_Release(stream);
+    return hr;
+}
+
+static HRESULT validate_voice_token(ISpeechObjectToken *token) {
+    if (!token) return E_POINTER;
+    BSTR id=NULL;
+    HRESULT hr=token->lpVtbl->get_Id(token,&id);
+    if (SUCCEEDED(hr) && (!id || _wcsicmp(id,vtok_id_str(FALSE)))) hr=E_INVALIDARG;
+    SysFreeString(id);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE sp_GetStatus(ISpVoice *This, SPVOICESTATUS *pStatus, LPWSTR *ppszLastBookmark) {
@@ -2225,7 +2301,15 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
                 return S_OK;
             }
             if (wFlags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
-                return S_OK;
+                if (cArgs!=1) return DISP_E_BADPARAMCOUNT;
+                VARIANT *arg=&pDispParams->rgvarg[0];
+                if ((arg->vt!=VT_DISPATCH && arg->vt!=VT_UNKNOWN) || !arg->punkVal) return DISP_E_TYPEMISMATCH;
+                ISpeechObjectToken *token=NULL;
+                HRESULT hr=IUnknown_QueryInterface(arg->punkVal,&IID_ISpeechObjectToken,(void **)&token);
+                if (FAILED(hr)) return hr;
+                hr=validate_voice_token(token);
+                token->lpVtbl->Release(token);
+                return hr;
             }
             return DISP_E_MEMBERNOTFOUND;
         }
@@ -2254,7 +2338,18 @@ static HRESULT STDMETHODCALLTYPE speech_Invoke(ISpeechVoice *This, DISPID dispId
             if (wFlags & DISPATCH_PROPERTYPUT) return S_OK;
             return DISP_E_MEMBERNOTFOUND;
         }
-        case DISPID_SVSpeakStream:
+        case DISPID_SVSpeakStream: {
+            if (!(wFlags & DISPATCH_METHOD)) return DISP_E_MEMBERNOTFOUND;
+            if (cArgs<1 || cArgs>2) return DISP_E_BADPARAMCOUNT;
+            VARIANT *source=&pDispParams->rgvarg[cArgs-1];
+            if (source->vt!=VT_UNKNOWN && source->vt!=VT_DISPATCH) return DISP_E_TYPEMISMATCH;
+            LONG flags=0;
+            if (cArgs==2 && FAILED(variant_to_long(&pDispParams->rgvarg[0],&flags))) return DISP_E_TYPEMISMATCH;
+            ULONG number=0;
+            HRESULT hr=speak_stream_unknown(sp,source->punkVal,(DWORD)flags,&number);
+            if (SUCCEEDED(hr) && pVarResult) { pVarResult->vt=VT_I4; pVarResult->lVal=(LONG)number; }
+            return hr;
+        }
         case DISPID_SVSkip:
             return E_NOTIMPL;
         default:
@@ -2276,8 +2371,8 @@ static HRESULT STDMETHODCALLTYPE speech_get_Voice(ISpeechVoice *This, ISpeechObj
 }
 
 static HRESULT STDMETHODCALLTYPE speech_putref_Voice(ISpeechVoice *This, ISpeechObjectToken *Voice) {
-    (void)This; (void)Voice;
-    return S_OK;
+    (void)This;
+    return validate_voice_token(Voice);
 }
 
 static HRESULT STDMETHODCALLTYPE speech_get_AudioOutput(ISpeechVoice *This, ISpeechObjectToken **AudioOutput) {
@@ -2393,9 +2488,10 @@ static HRESULT STDMETHODCALLTYPE speech_Speak(ISpeechVoice *This, BSTR Text, Spe
 }
 
 static HRESULT STDMETHODCALLTYPE speech_SpeakStream(ISpeechVoice *This, ISpeechBaseStream *Stream, SpeechVoiceSpeakFlags Flags, LONG *StreamNumber) {
-    (void)This; (void)Stream; (void)Flags;
-    if (StreamNumber) *StreamNumber = 0;
-    return E_NOTIMPL;
+    ULONG number=0;
+    HRESULT hr=speak_stream_unknown(&voice_from_speech(This)->sp_voice,(IUnknown *)Stream,(DWORD)Flags,&number);
+    if (StreamNumber) *StreamNumber=(LONG)number;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE speech_Pause(ISpeechVoice *This) {
