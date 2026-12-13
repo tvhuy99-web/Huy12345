@@ -12,6 +12,7 @@ public final class NvdaGestureRecognizer {
         default boolean startPair(String direction,boolean hold){return false;}
         boolean turn(String direction);
         default boolean turnPair(String direction){return false;}
+        default boolean canPredict(int fingers,String direction){return false;}
         void release();
     }
     private LiveSwipe liveSwipe;
@@ -19,6 +20,12 @@ public final class NvdaGestureRecognizer {
     private String liveDirection;
     private boolean sliding,earlyChecked;
     private int ambiguousMoves;
+    private static final int JOIN_GRACE_MS=24, QUICK_MAX_MS=180;
+    // All distances are in dp, velocities in dp per millisecond.
+    private static final float ARM_DP=14, ARM_SPEED=.22f, COMMIT_SPEED=.35f;
+    private String shadowEpoch,shadowDirection;
+    private int shadowFingers;
+    private long shadowTime;
     void setLiveSwipe(LiveSwipe listener) {liveSwipe=listener;}
     void setTripleWaitPolicy(java.util.function.IntPredicate policy) {tripleWait=policy;}
     long downMs() {return downTime;}
@@ -29,6 +36,27 @@ public final class NvdaGestureRecognizer {
     private static final class Trace {
         final float startX,startY;
         float x,y,maximumMovement,anchorX,anchorY;
+        String heading;
+        boolean rejected;
+        // Only arm a prediction here. Even a batched MOVE must be checked
+        // in full before sending an irreversible key.
+        void sample(long elapsed,float density,int delay) {
+            if(rejected)return;
+            float dx=x-startX,dy=y-startY;
+            float major=Math.max(Math.abs(dx),Math.abs(dy));
+            if(major<ARM_DP*density)return;
+            String dir=Math.abs(dx)>Math.abs(dy)?(dx>0?"right":"left"):(dy>0?"down":"up");
+            if(heading==null) {
+                if(elapsed<0||elapsed>=delay||major<ARM_SPEED*density*elapsed)rejected=true;
+                else heading=dir;
+            } else if(!heading.equals(dir))rejected=true;
+        }
+        boolean confident(String dir,long elapsed,float density) {
+            if(rejected||!dir.equals(heading))return false;
+            float dx=Math.abs(x-startX),dy=Math.abs(y-startY);
+            float major=Math.max(dx,dy);
+            return major>2*Math.min(dx,dy)&&major>=COMMIT_SPEED*density*elapsed;
+        }
         void anchor(){anchorX=x;anchorY=y;}
         Trace(float x,float y) {startX=this.x=x;startY=this.y=y;}
         void update(float x,float y) {
@@ -67,13 +95,9 @@ public final class NvdaGestureRecognizer {
     public void setCancelledTapPolicy(CancelledTapPolicy policy) {this.cancelledTapPolicy=policy;}
     public void setTapContext(java.util.function.Supplier<Object> context) {tapContext=Objects.requireNonNull(context);}
 
-    private int windowWidth;
-    private boolean quickStroke;
-    void setSwipeSettings(NvdaGesturePreferences settings) {setSwipeSettings(settings,0);}
-    void setSwipeSettings(NvdaGesturePreferences settings,int width) {
-        swipeSettings=Objects.requireNonNull(settings);windowWidth=width;
+    void setSwipeSettings(NvdaGesturePreferences settings) {
+        swipeSettings=Objects.requireNonNull(settings);
     }
-    boolean quickStroke() {return quickStroke;}
     public void cancel() {record("LOCAL_CANCEL","bỏ",lastEventTime);clearPending();resetSession();}
     private void cancelLiveHold() {
         if(liveHold!=null) {handler.removeCallbacks(liveHold);liveHold=null;}
@@ -102,6 +126,7 @@ public final class NvdaGestureRecognizer {
         cancelLiveHold();
         if(sliding)liveSwipe.release();
         liveDirection=null;sliding=earlyChecked=false;ambiguousMoves=0;
+        shadowEpoch=shadowDirection=null;
         session=false;active.clear();traces.clear();
         primaryId=splitId=-1;splitDownTime=splitUpTime=0;splitLateJoin=splitTapDone=holdFired=false;
         rejectReason="";
@@ -152,14 +177,19 @@ public final class NvdaGestureRecognizer {
         return true;
     }
     private void updatePositions(MotionEvent event) {
-        for(int h=0;h<=event.getHistorySize();h++) {
+        int history=event.getHistorySize();
+        boolean sample=!released&&fingers<=2&&lastEventTime-downTime<=QUICK_MAX_MS
+                &&(swipeSettings.quickMode()||shadowPending());
+        for(int h=0;h<=history;h++) {
+            long elapsed=sample?(h<history?event.getHistoricalEventTime(h):event.getEventTime())-downTime:0;
             for(int i=0;i<event.getPointerCount();i++) {
                 int id=event.getPointerId(i);
                 Trace trace=traces.get(id);
                 if(trace==null||!active.contains(id))continue;
-                float x=h<event.getHistorySize()?event.getHistoricalX(i,h):event.getX(i);
-                float y=h<event.getHistorySize()?event.getHistoricalY(i,h):event.getY(i);
+                float x=h<history?event.getHistoricalX(i,h):event.getX(i);
+                float y=h<history?event.getHistoricalY(i,h):event.getY(i);
                 trace.update(x,y);
+                if(sample)trace.sample(elapsed,density,swipeSettings.turnDelayMs());
                 if(fingers==1)singlePath.add(x,y);
             }
             if(fingers==2&&active.size()==2) {
@@ -250,6 +280,12 @@ public final class NvdaGestureRecognizer {
         }
         int count=fingers;String kind=classify(time);
         String outcome=kind!=null?kind:(rejectReason.isEmpty()?"bỏ":"bỏ("+rejectReason+")");
+        if(shadowDirection!=null&&NvdaDiagnosticLog.current(shadowEpoch)) {
+            NvdaDiagnosticLog.shared().appendIfCurrent(shadowEpoch,"gesture.prediction",
+                    "predicted="+shadowFingers+":"+shadowDirection+"; actual="+count+":"+outcome
+                    +"; match="+(shadowFingers==count&&shadowDirection.equals(kind))
+                    +"; downToPredictionMs="+(shadowTime-downTime)+"; predictionToUpMs="+(time-shadowTime));
+        }
         record("UP",outcome,time);resetSession();
         if("tap".equals(kind)) {
             queueTap(count,time,false);
@@ -321,12 +357,22 @@ public final class NvdaGestureRecognizer {
         return true;
     }
 
+    private boolean shadowPending() {
+        return shadowEpoch!=null&&shadowDirection==null&&NvdaDiagnosticLog.current(shadowEpoch);
+    }
     private void tryLiveSwipe(long time) {
-        if(earlyChecked||liveSwipe==null||swipeSettings.speed==NvdaGesturePreferences.STANDARD
+        // After a deferred normal binding, diagnostics can still observe
+        // a later qualifying MOVE, but must never call start() twice.
+        boolean predictionOnly=earlyChecked;
+        boolean shadow=shadowPending();
+        if((predictionOnly&&!shadow)||liveSwipe==null||swipeSettings.speed==NvdaGesturePreferences.STANDARD
                 ||invalid||released||splitLateJoin||fingers>2||holdFired||pending!=null
                 ||time<downTime||time-downTime>swipeMax)return;
         // Give the other finger time to join before committing a single key.
-        if(quickStroke&&fingers==1&&time-downTime<24)return;
+        boolean quick=swipeSettings.quickMode();
+        long elapsed=time-downTime;
+        boolean window=elapsed<=QUICK_MAX_MS&&(fingers==2||elapsed>=JOIN_GRACE_MS);
+        if((quick||predictionOnly)&&!window)return;
         Trace trace=traces.get(primaryId);
         float dx=trace.x-trace.startX,dy=trace.y-trace.startY;
         if(Math.max(Math.abs(dx),Math.abs(dy))<distance)return;
@@ -341,17 +387,30 @@ public final class NvdaGestureRecognizer {
             if(Math.max(Math.abs(sx),Math.abs(sy))<distance)return;
             if(!dir.equals(direction(sx,sy))||Math.hypot(dx-sx,dy-sy)>.45*Math.hypot(dx+sx,dy+sy))return;
         }
+        boolean confident=window&&(quick||shadow)&&trace.confident(dir,elapsed,density)
+                &&(!pair||other.confident(dir,elapsed,density));
+        if((quick||predictionOnly)&&!confident)return;
         String shape=(pair?twoPath:singlePath).resolve(distance,axisRatio);
         // A short noisy start can straighten out. Bound retries and never
         // reinterpret a recognized corner as a live straight movement.
-        if(shape==null&&++ambiguousMoves<4)return;
+        if(shape==null&&!predictionOnly&&++ambiguousMoves<4)return;
         earlyChecked=true;
         if(!dir.equals(shape)) {
+            if(predictionOnly)return;
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.deferred",
                 "fingers="+fingers+"; reason="+(shape==null?"ambiguous":"turn"));
             return;
         }
-        if(sessionOwner==null||!sessionOwner.equals(tapContext.get())) {invalid=true;return;}
+        if(!sameContext()) {
+            if(!predictionOnly)invalid=true;
+            return;
+        }
+        if(shadow&&confident) {
+            if(liveSwipe.canPredict(fingers,dir)) {
+                shadowDirection=dir;shadowFingers=fingers;shadowTime=time;
+            } else shadowEpoch=null;
+        }
+        if(predictionOnly)return;
         boolean hold=swipeSettings.speed==NvdaGesturePreferences.GAME&&swipeSettings.slide;
         if(!(pair?liveSwipe.startPair(dir,hold):liveSwipe.start(dir,hold)))return;
         cancelLiveHold();
@@ -413,9 +472,10 @@ public final class NvdaGestureRecognizer {
             swipeMax=swipeSettings.durationMs();
             axisRatio=swipeSettings.axisRatio();
             downTime=event.getEventTime();
-            // Latch the starting side. Crossing the midpoint cannot change the command.
-            quickStroke=swipeSettings.quickRight&&swipeSettings.speed==NvdaGesturePreferences.GAME
-                    &&!swipeSettings.slide&&windowWidth>0&&event.getX(0)>=windowWidth*.5f;
+            // With quick swipes off, diagnostics may compare a prediction
+            // with the final gesture. This never changes the live binding.
+            if(swipeSettings.speed==NvdaGesturePreferences.GAME&&!swipeSettings.slide&&!swipeSettings.quickSwipe)
+                shadowEpoch=NvdaDiagnosticLog.activeEpoch();
             joins="";moveFrames=multiMoveFrames=0;
         } else if(!session) {if(pendingRecovered)clearPending();return true;}
 

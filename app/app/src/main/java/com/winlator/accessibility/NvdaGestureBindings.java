@@ -77,7 +77,10 @@ public final class NvdaGestureBindings {
         }
     }
     // Reserve the entire stroke for a mapped turn unless the player
-    // explicitly started a straight swipe in the quick area.
+    // opted in and the recognizer confirmed a fast straight stroke.
+    boolean canPredict(int fingers,String direction) {
+        return movementKey(fingers,direction,true,true)!=null;
+    }
     String liveMovement(int fingers,String direction,NvdaGesturePreferences settings,boolean direct) {
         return liveMovement(fingers,direction,settings,direct,false);
     }
@@ -87,7 +90,7 @@ public final class NvdaGestureBindings {
         // A tap can start the normal NVDA round trip while the finger is moving.
         // A held key needs a synchronous press/release on the selected window.
         if(game&&settings.slide&&!direct)return null;
-        boolean quick=quickStroke&&game&&settings.quickRight&&!settings.slide;
+        boolean quick=quickStroke&&settings.quickMode();
         return movementKey(fingers,direction,game,quick);
     }
     String movementKey(String direction,boolean game) {

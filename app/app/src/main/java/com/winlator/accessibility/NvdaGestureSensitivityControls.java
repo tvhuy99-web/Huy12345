@@ -48,9 +48,17 @@ final class NvdaGestureSensitivityControls {
         smart.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(NvdaGesturePreferences.SMART,checked).apply());
         parent.addView(smart,new LinearLayout.LayoutParams(-1,-2));
         android.widget.CheckBox quick=new android.widget.CheckBox(context);
-        quick.setText(R.string.nvda_quick_right);quick.setChecked(current.quickRight);
-        quick.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(NvdaGesturePreferences.QUICK_RIGHT,checked).apply());
+        quick.setText(R.string.nvda_quick_swipe);quick.setChecked(current.quickSwipe);
+        quick.setOnCheckedChangeListener((v,checked)->NvdaGesturePreferences.setQuick(preferences,checked));
         parent.addView(quick,new LinearLayout.LayoutParams(-1,-2));
+        Button delay=new Button(context);
+        delay.setText(context.getString(R.string.nvda_turn_delay,current.turnDelayMs()));
+        delay.setOnClickListener(v->{
+            NvdaGesturePreferences.read(preferences).cycleDelay(preferences);
+            delay.setText(context.getString(R.string.nvda_turn_delay,NvdaGesturePreferences.read(preferences).turnDelayMs()));
+            delay.announceForAccessibility(delay.getText());
+        });
+        parent.addView(delay,new LinearLayout.LayoutParams(-1,-2));
         SeekBar duration=slider(context,parent,preferences,NvdaGesturePreferences.DURATION,
                 current.durationLevel,R.string.nvda_swipe_duration_value,new int[]{
                         R.string.nvda_swipe_duration_quick,R.string.nvda_swipe_duration_standard,
@@ -77,6 +85,7 @@ final class NvdaGestureSensitivityControls {
             NvdaGesturePreferences.reset(preferences);
             speed.setText(speedLabel(context,defaults));
             slide.setChecked(false);smart.setChecked(true);quick.setChecked(false);
+            delay.setText(context.getString(R.string.nvda_turn_delay,defaults.turnDelayMs()));
             distance.setProgress(defaults.distanceIndex());
             duration.setProgress(defaults.durationLevel);
             angle.setProgress(defaults.angleLevel);

@@ -771,26 +771,28 @@ public class NvdaGestureRecognizerTest {
         assertNull(b.liveMovement(2,"up",game,false));
         assertNull(b.liveMovement(2,"up",game,true));
     }
-    private void enableQuick() {
-        NvdaGesturePreferences game=new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,false,true,true);
+    private void enableQuick() { configureQuick(true,1); }
+    private void configureQuick(boolean enabled,int delay) {
+        NvdaGesturePreferences game=new NvdaGesturePreferences(3,2,1,NvdaGesturePreferences.GAME,false,true,enabled,delay);
         NvdaGestureBindings profile=new NvdaGestureBindings("");
         profile.set("1:left_up","space");
         profile.set("2:up","key:Z");
         profile.set("2:up_left","enter");
-        detector.setSwipeSettings(game,400);
+        detector.setSwipeSettings(game);
         detector.setLiveSwipe(new NvdaGestureRecognizer.LiveSwipe() {
             private boolean commit(int count,String dir) {
-                String key=profile.liveMovement(count,dir,game,false,detector.quickStroke());
+                String key=profile.liveMovement(count,dir,game,false,game.quickMode());
                 if(key==null)return false;
                 commands.add(key);return true;
             }
+            public boolean canPredict(int count,String dir){return profile.canPredict(count,dir);}
             public boolean start(String dir,boolean hold){return commit(1,dir);}
             public boolean startPair(String dir,boolean hold){return commit(2,dir);}
             public boolean turn(String dir){return false;}
             public void release(){}
         });
     }
-    @Test public void quickRightUsesStartingSideAndCommitsOnlyOnce() {
+    @Test public void quickSwipeCommitsOnlyOnceEvenIfDirectionChanges() {
         enableQuick();
         int[] id={7};
         event(0,MotionEvent.ACTION_DOWN,id,220,100);
@@ -800,14 +802,138 @@ public class NvdaGestureRecognizerTest {
         event(90,MotionEvent.ACTION_UP,id,170,30);
         assertEquals(List.of("left"),commands);
     }
-    @Test public void leftSideRetainsReservedTurn() {
+    @Test public void pausedSwipeRetainsReservedTurn() {
         enableQuick();
         int[] id={7};
         event(0,MotionEvent.ACTION_DOWN,id,150,100);
-        event(30,MotionEvent.ACTION_MOVE,id,100,100);
+        event(150,MotionEvent.ACTION_MOVE,id,100,100);
         assertTrue(commands.isEmpty());
-        event(65,MotionEvent.ACTION_UP,id,100,30);
+        event(200,MotionEvent.ACTION_UP,id,100,30);
         assertEquals(List.of("1:left_up"),commands);
+    }
+    @Test public void rapidLeftSwipesWorkAnywhereWithoutCooldown() {
+        enableQuick();
+        int[] id={7};
+        int time=0;
+        for(int x:new int[]{80,160,220,300,80}) {
+            event(time,MotionEvent.ACTION_DOWN,id,x,100);
+            event(time+16,MotionEvent.ACTION_MOVE,id,x-16,102);
+            event(time+24,MotionEvent.ACTION_MOVE,id,x-26,104);
+            assertEquals(time/50+1,commands.size());
+            event(time+40,MotionEvent.ACTION_UP,id,x-46,105);
+            time+=50;
+        }
+        assertEquals(List.of("left","left","left","left","left"),commands);
+    }
+    @Test public void eachDelayProtectsTurnsAtItsExactBoundaryDespiteJitter() {
+        int[] delays={100,120,150},id={7};
+        for(int i=0;i<delays.length;i++) {
+            configureQuick(true,i);
+            int delay=delays[i];
+            for(int offset:new int[]{-1,0}) {
+                int start=1000*i+(offset+1)*500;
+                event(start,MotionEvent.ACTION_DOWN,id,500,100);
+                event(start+65,MotionEvent.ACTION_MOVE,id,496,101);
+                event(start+delay+offset,MotionEvent.ACTION_MOVE,id,430,100);
+                assertEquals(offset<0?List.of("left"):List.of(),commands);
+                event(start+delay+50,MotionEvent.ACTION_UP,id,430,25);
+                assertEquals(List.of(offset<0?"left":"1:left_up"),commands);
+                commands.clear();
+            }
+        }
+    }
+    @Test public void pausedPairCanTurnEvenWhenSecondFingerJoinsLater() {
+        enableQuick();
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},300,140);
+        event(98,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,8},300,140,350,140);
+        event(130,MotionEvent.ACTION_MOVE,new int[]{8,7},350,80,300,80);
+        assertTrue(commands.isEmpty());
+        event(170,MotionEvent.ACTION_MOVE,new int[]{7,8},230,80,280,80);
+        event(180,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,8},230,80,280,80);
+        event(190,MotionEvent.ACTION_UP,new int[]{7},230,80);
+        assertEquals(List.of("2:up_left"),commands);
+    }
+    @Test public void slowAndDiagonalMotionsWaitForLift() {
+        enableQuick();
+        int[] id={7};
+        event(0,MotionEvent.ACTION_DOWN,id,90,80);
+        event(100,MotionEvent.ACTION_MOVE,id,65,80);
+        assertTrue(commands.isEmpty());
+        event(110,MotionEvent.ACTION_UP,id,60,80);
+        assertEquals(List.of("1:left"),commands);
+        event(200,MotionEvent.ACTION_DOWN,id,90,80);
+        event(230,MotionEvent.ACTION_MOVE,id,50,102);
+        assertEquals(List.of("1:left"),commands);
+        event(250,MotionEvent.ACTION_UP,id,40,104);
+        assertEquals(List.of("1:left","1:left"),commands);
+    }
+    @Test public void batchedMoveUsesOriginalSampleTimesAndChecksEveryHeading() {
+        enableQuick();
+        int[] id={0};
+        event(0,MotionEvent.ACTION_DOWN,id,180,80);
+        MotionEvent move=MotionEvent.obtain(0,44,MotionEvent.ACTION_MOVE,150f,80f,0);
+        move.addBatch(130,100f,80f,1f,1f,0);
+        detector.onTouch(move);move.recycle();
+        assertEquals(List.of("left"),commands);
+        event(150,MotionEvent.ACTION_UP,id,100,80);
+        event(200,MotionEvent.ACTION_DOWN,id,180,80);
+        move=MotionEvent.obtain(200,215,MotionEvent.ACTION_MOVE,194f,80f,0);
+        move.addBatch(238,100f,80f,1f,1f,0);
+        detector.onTouch(move);move.recycle();
+        assertEquals(List.of("left"),commands);
+        event(260,MotionEvent.ACTION_CANCEL,id,100,80);
+    }
+    @Test public void changedHeadingNeverCommitsTheSecondDirectionEarly() {
+        enableQuick();
+        int[] id={7};
+        event(0,MotionEvent.ACTION_DOWN,id,90,80);
+        event(12,MotionEvent.ACTION_MOVE,id,104,80);
+        event(35,MotionEvent.ACTION_MOVE,id,50,80);
+        assertTrue(commands.isEmpty());
+        event(50,MotionEvent.ACTION_CANCEL,id,45,80);
+        assertTrue(commands.isEmpty());
+    }
+    @Test public void independentFingerChecksRejectPinchAndStationaryFinger() {
+        enableQuick();
+        event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,140);
+        event(8,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,8},100,140,150,140);
+        event(32,MotionEvent.ACTION_MOVE,new int[]{7,8},100,90,150,140);
+        event(46,MotionEvent.ACTION_MOVE,new int[]{7,8},100,70,150,190);
+        event(62,MotionEvent.ACTION_CANCEL,new int[]{7,8},100,70,150,190);
+        assertTrue(commands.isEmpty());
+    }
+    @Test public void shadowPredictsOnlyAndRecordsBothAgreementsAndTurns() {
+        configureQuick(false,1);
+        int[] id={7};
+        for(int start:new int[]{0,200}) {
+            event(start,MotionEvent.ACTION_DOWN,id,120,100);
+            event(start+32,MotionEvent.ACTION_MOVE,id,70,100);
+            assertEquals(start/200,commands.size());
+            event(start+70,MotionEvent.ACTION_UP,id,70,start==0?100:40);
+        }
+        assertEquals(List.of("1:left","1:left_up"),commands);
+        String log=NvdaDiagnosticLog.shared().snapshot("");
+        assertTrue(log.contains("predicted=1:left; actual=1:left; match=true"));
+        assertTrue(log.contains("predicted=1:left; actual=1:left_up; match=false"));
+        assertTrue(log.contains("downToPredictionMs=32; predictionToUpMs=38"));
+    }
+    @Test public void shadowNeverLeaksAcrossSessionsOrWritesWhileOff() {
+        configureQuick(false,1);
+        int[] id={7};
+        NvdaDiagnosticLog log=NvdaDiagnosticLog.shared();
+        log.resetSession(false);
+        String empty=log.snapshot("");
+        event(0,MotionEvent.ACTION_DOWN,id,120,100);
+        event(32,MotionEvent.ACTION_MOVE,id,70,100);
+        event(70,MotionEvent.ACTION_UP,id,70,40);
+        assertEquals(empty,log.snapshot(""));
+        log.resetSession(true);
+        event(200,MotionEvent.ACTION_DOWN,id,120,100);
+        event(232,MotionEvent.ACTION_MOVE,id,70,100);
+        log.resetSession(true);
+        event(270,MotionEvent.ACTION_UP,id,70,40);
+        assertFalse(log.snapshot("").contains("gesture.prediction"));
+        assertEquals(List.of("1:left_up","1:left_up"),commands);
     }
     @Test public void quickPairAcceptsPlainCustomKeyOnMoveAndNotAgainOnLift() {
         enableQuick();
@@ -819,7 +945,7 @@ public class NvdaGestureRecognizerTest {
         event(60,MotionEvent.ACTION_UP,new int[]{7},270,80);
         assertEquals(List.of("z"),commands);
     }
-    @Test public void quickRightGivesSecondFingerTimeToJoinAndHonorsCancel() {
+    @Test public void quickSwipeGivesSecondFingerTimeToJoinAndHonorsCancel() {
         enableQuick();
         event(0,MotionEvent.ACTION_DOWN,new int[]{7},270,140);
         event(16,MotionEvent.ACTION_MOVE,new int[]{7},240,140);

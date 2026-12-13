@@ -60,6 +60,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             public boolean startPair(String dir,boolean hold) {return movement(2,dir,hold,false);}
             public boolean turn(String dir) {return movement(1,dir,true,true);}
             public boolean turnPair(String dir) {return movement(2,dir,true,true);}
+            public boolean canPredict(int fingers,String direction) {
+                return movementContext()&&bindings.canPredict(fingers,direction);
+            }
             public void release() {nvda.endSlide();}
         });
         gestures.setCancelledTapPolicy(this::allowCancelledTap);
@@ -94,7 +97,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         boolean available=isEnabled()&&activity.hasWindowFocus()&&!activity.isFinishing();
         if(available&&event.getActionMasked()==MotionEvent.ACTION_DOWN) {
             touchSettings=NvdaGesturePreferences.read(activity.getPreferences());
-            gestures.setSwipeSettings(touchSettings,touchSettings.quickRight?activity.getWindow().getDecorView().getWidth():0);
+            gestures.setSwipeSettings(touchSettings);
             if(NvdaDiagnosticLog.isEnabled()&&!NvdaDiagnosticLog.currentEpoch().equals(settingsEpoch)) {
                 settingsEpoch=NvdaDiagnosticLog.currentEpoch();
                 NvdaDiagnosticLog.shared().appendIfCurrent(settingsEpoch,"gesture.initial",
@@ -413,22 +416,25 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 "fingers="+fingers+"; reason="+reason+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
         return false;
     }
+    private boolean movementContext() {
+        return mode==Mode.NORMAL&&!holdMode&&pendingComboRemaining==0&&!modifiers.isHeld()&&!nvda.hasHeldKeys()
+                &&!activity.getXServer().keyboard.getModifiersMask().isSet(CHORD_MODIFIERS)
+                &&activity.getXServer().windowManager.getFocusedWindow()!=null;
+    }
     private boolean movement(int fingers,String direction,boolean hold,boolean turn) {
-        if(mode!=Mode.NORMAL||holdMode||pendingComboRemaining!=0||modifiers.isHeld()||nvda.hasHeldKeys()
-                ||activity.getXServer().keyboard.getModifiersMask().isSet(CHORD_MODIFIERS)
-                ||activity.getXServer().windowManager.getFocusedWindow()==null)return deferMovement(fingers,"context");
+        if(!movementContext())return deferMovement(fingers,"context");
         boolean direct=nvda.directGameKeys();
-        String key=bindings.liveMovement(fingers,direction,touchSettings,direct,gestures.quickStroke());
+        String key=bindings.liveMovement(fingers,direction,touchSettings,direct,touchSettings.quickMode());
         if(key==null) {
             if(!turn&&NvdaDiagnosticLog.isEnabled())deferMovement(fingers,hold&&!direct?"slideRequiresDirect":
-                !gestures.quickStroke()&&bindings.reservedTurn(fingers,direction)?"reservedTurn":"binding");
+                !touchSettings.quickMode()&&bindings.reservedTurn(fingers,direction)?"reservedTurn":"binding");
             return false;
         }
         if(hold&&!nvda.slide(key,turn,gestures.downMs(),gestures.eventMs()))return false;
         if(!turn) {
             beginGesture(fingers,direction);
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.early",
-                "fingers="+fingers+"; direct="+direct+"; hold="+hold+"; quickRight="+gestures.quickStroke()+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
+                "fingers="+fingers+"; direct="+direct+"; hold="+hold+"; quickSwipe="+touchSettings.quickMode()+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
             // Keep the selected route and normal menu speech even before lift.
             if(!hold)sendShortcut(NvdaShortcut.parse(key),false);
         }
@@ -775,7 +781,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     private int a11yItemCount() {
         if(a11yPage==A11Y_VOICE)return 11;
-        if(a11yPage==A11Y_SETTINGS)return 15;
+        if(a11yPage==A11Y_SETTINGS)return 16;
         return 7;
     }
     private String a11yLevelLabel(int level,int[] resIds) {
@@ -830,7 +836,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case 10:return activity.getString(R.string.nvda_slide_hold)+". "+(gp.slide?"Đang bật":"Đang tắt");
             case 11:return activity.getString(R.string.nvda_smart_double)+". "+(gp.smartDouble?"Đang bật":"Đang tắt");
             case 12:return nvda.touchTiming();
-            case 13:return activity.getString(R.string.nvda_quick_right)+". "+(gp.quickRight?"Đang bật":"Đang tắt");
+            case 13:return activity.getString(R.string.nvda_quick_swipe)+". "+(gp.quickSwipe?"Đang bật":"Đang tắt");
+            case 14:return activity.getString(R.string.nvda_turn_delay,gp.turnDelayMs());
             default:return "Quay lại NVDA trợ năng";
         }
     }
@@ -956,7 +963,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 surface.invalidate();announce(a11yItemLabel());return;
             case 12:announce(a11yItemLabel());return;
             case 13:
-                prefs.edit().putBoolean(NvdaGesturePreferences.QUICK_RIGHT,!gp.quickRight).apply();
+                NvdaGesturePreferences.setQuick(prefs,!gp.quickSwipe);
+                surface.invalidate();announce(a11yItemLabel());return;
+            case 14:
+                gp.cycleDelay(prefs);
                 surface.invalidate();announce(a11yItemLabel());return;
             default:
                 a11yPage=A11Y_ROOT;selection=4;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());return;
