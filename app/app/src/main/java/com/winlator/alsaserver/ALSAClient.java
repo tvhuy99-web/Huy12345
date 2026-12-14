@@ -29,10 +29,6 @@ public class ALSAClient {
         }
     }
 
-    /**
-     * Pure-Java adaptive buffer controller with hysteresis to prevent audio underruns
-     * without abrupt buffer jumps or premature latency reduction.
-     */
     public static final class AdaptiveBufferController {
         public static final int DEFAULT_UP_HYSTERESIS_CYCLES = 2;
         public static final int DEFAULT_DOWN_HYSTERESIS_CYCLES = 64;
@@ -71,9 +67,6 @@ public class ALSAClient {
             this.stableCycles = 0;
         }
 
-        // The allocation minimum can grow to hundreds of ms on some routes.
-        // Tune only the effective write limit, never the AudioTrack allocation
-        // or the guest period. Leave ordinary buffers and other modes alone.
         void enableQueueTuning(int sampleRate,int period) {
             if(sampleRate<=0||allocationFloor*1000L<=120L*sampleRate)return;
             int floor=Math.max((int)(sampleRate*80L/1000),Math.max(2*period,2*stepFrames));
@@ -107,16 +100,10 @@ public class ALSAClient {
             this.resizeCooldown = 0;
         }
 
-        /**
-         * Evaluates the latest underrun counter and returns true if the target buffer size
-         * in frames changed (either stepped up on consecutive underruns or stepped down after
-         * sustained stability).
-         */
         public boolean update(int underrunCount) {
             int sanitizedUnderrun = Math.max(0, underrunCount);
             if(sanitizedUnderrun!=previousUnderrunCount)stableAtFloor=fullSamples=0;
             if(sanitizedUnderrun>previousUnderrunCount&&minFrames<allocationFloor) {
-                // Stop experimenting on this track on the first sign of starvation.
                 minFrames=allocationFloor;
                 probeFloor=0;
                 previousUnderrunCount=sanitizedUnderrun;
@@ -174,7 +161,6 @@ public class ALSAClient {
 
         public void syncAppliedFrames(int appliedFrames) {
             if (appliedFrames > 0) {
-                // AudioTrack may clamp or round. Preserve its actual value.
                 if(probing) {
                     probing=false;
                     if(appliedFrames>=this.appliedFrames||appliedFrames<probeFloor)probeFloor=0;
@@ -196,8 +182,6 @@ public class ALSAClient {
 
         public int getAppliedFrames() { return appliedFrames; }
 
-        /** Floor reflects the negotiated guest request and platform minimum,
-         * rather than the initial AudioTrack allocation. */
         public static int floorFrames(int guestFrames,int minBytes,int frameBytes,int capacity) {
             int minimum = minBytes > 0 ? (int)(((long)minBytes+frameBytes-1)/frameBytes) : 1;
             return Math.max(1, Math.min(capacity, Math.max(guestFrames,minimum)));
@@ -207,25 +191,10 @@ public class ALSAClient {
             return currentFrames;
         }
 
-        public int getMinFrames() {
-            return minFrames;
-        }
-
-        public int getMaxFrames() {
-            return maxFrames;
-        }
-
-        public int getStepFrames() {
-            return stepFrames;
-        }
-
         public int getConsecutiveUnderrunCycles() {
             return consecutiveUnderrunCycles;
         }
 
-        public int getStableCycles() {
-            return stableCycles;
-        }
     }
 
     private DataType dataType = DataType.U8;
@@ -233,7 +202,6 @@ public class ALSAClient {
     private byte channels = 2;
     private int sampleRate = 0;
     private long position;
-    // Guest pointer remains cumulative. The Android head restarts on stop/flush.
     private long headBaseBytes;
     private int bufferSize;
     private byte frameBytes;
@@ -344,8 +312,6 @@ public class ALSAClient {
         if (minBufferBytes > 0 && trackBufferBytes < minBufferBytes) {
             trackBufferBytes = (int)((((long)minBufferBytes + frameBytes - 1) / frameBytes) * frameBytes);
         }
-        // Reserve limited headroom only for low-latency mode, then request the
-        // original target size. The guest SHM size never changes.
         int requestedTrackBytes = trackBufferBytes;
         if (options.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) {
             long headroom = Math.max((long)framesPerBuffer * frameBytes * 2, trackBufferBytes / 2L);
@@ -473,8 +439,6 @@ public class ALSAClient {
     }
 
     static int pendingFrames(long written,int head,int capacity) {
-        // Playback head is an unsigned 32-bit counter. Reject an impossible
-        // offset after a reset or route change rather than reporting zero.
         long pending=(written-Integer.toUnsignedLong(head))&0xffffffffL;
         return written>=0&&capacity>0&&pending<=capacity?(int)pending:-1;
     }
@@ -486,7 +450,6 @@ public class ALSAClient {
         return true;
     }
 
-    // AudioTrack consumes raw bytes. Changing ByteBuffer.order alone does not swap PCM.
     static void normalizePcm(ByteBuffer data, DataType format) {
         data.order(ByteOrder.LITTLE_ENDIAN);
         if (format==DataType.S16BE) {
@@ -549,7 +512,6 @@ public class ALSAClient {
             }
             while (data.position() != data.limit());
 
-            // Evaluate once per guest period, independent of partial Android writes.
             long submitted=(position-headBaseBytes+totalWritten)/frameBytes;
             boolean sample=NvdaDiagnosticLog.current(diagnosticEpoch)&&totalWritten>0&&bufferSize>0
                 &&(submitted<=bufferSize||submitted/(8L*bufferSize)!=(submitted-totalWritten/frameBytes)/(8L*bufferSize));
@@ -599,7 +561,6 @@ public class ALSAClient {
             adaptiveBufferController.resizeFailed();
         }
         AudioDiagnosticState.recordBufferResize(appliedFrames>0,targetFrames,actualTrackFrames);
-        // Never change bufferSize: it defines the guest shared memory protocol.
     }
 
     public int pointer() {
@@ -641,30 +602,8 @@ public class ALSAClient {
         return auxBuffer;
     }
 
-    public DataType getDataType() {
-        return dataType;
-    }
-
-    public byte getChannels() {
-        return channels;
-    }
-
-    public int getSampleRate() {
-        return sampleRate;
-    }
-
-    public int getBufferSize() {
-        return bufferSize;
-    }
-
     public int getBufferSizeInBytes() {
         return bufferSize * frameBytes;
-    }
-
-    public static int bufferSizeToLatencyMillis(int bufferSizeInBytes, int channels, DataType dataType, int sampleRate) {
-        byte frameBytes = (byte)(channels * dataType.byteCount);
-        float bufferSize = (float)bufferSizeInBytes / frameBytes;
-        return (int)((bufferSize / sampleRate) * 1000);
     }
 
     public static int latencyMillisToBufferSize(int latencyMillis, int channels, DataType dataType, int sampleRate) {
@@ -674,7 +613,6 @@ public class ALSAClient {
     }
 
     boolean isValidBufferSize() {
-        // Check before narrowing to the byte-sized frame width or allocating shared memory.
         int width=channels*dataType.byteCount;
         return bufferSize>0&&width>0&&width<=Byte.MAX_VALUE&&sampleRate>0
                 &&(long)bufferSize*width<=MAX_BUFFER_BYTES;

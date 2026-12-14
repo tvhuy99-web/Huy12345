@@ -40,10 +40,8 @@
     <string name="cancel">Cancelar</string>
     <string name="untitled">Sem título</string>
     <string name="no_profile_selected">Nenhum perfil selecionado</string>
-    <string name="no_profile_found">Nenhum perfil encontrado</string>
     <string name="do_you_want_to_remove_this_profile">Você deseja remover este perfil?</string>
     <string name="do_you_want_to_duplicate_this_profile">Você deseja duplicar este perfil?</string>
-    <string name="do_you_want_to_duplicate_this_preset">Você deseja duplicar esta predefinição?</string>
     <string name="do_you_want_to_remove_this_container">Você deseja remover este container?</string>
     <string name="do_you_want_to_duplicate_this_container">Você deseja duplicar este container?</string>
     <string name="do_you_want_to_remove_this_file">Você deseja remover este arquivo?</string>
@@ -127,7 +125,6 @@
     <string name="width">Largura</string>
     <string name="height">Altura</string>
     <string name="old">Antigo</string>
-    <string name="_new">Novo</string>
     <string name="task_manager">Gerenciador de Tarefas</string>
     <string name="process_name">Nome do Processo</string>
     <string name="memory">Memória</string>
@@ -144,8 +141,6 @@
     <string name="downloading_file">Baixando Arquivo...</string>
     <string name="a_network_error_occurred">Ocorreu um erro de rede</string>
     <string name="copy">Copiar</string>
-    <string name="installed_version">Versão Instalada</string>
-    <string name="unable_to_download_file">Não foi possível baixar o arquivo</string>
     <string name="stability">Estabilidade</string>
     <string name="conservative">Conservador</string>
     <string name="intermediate">Intermediário</string>
@@ -276,11 +271,9 @@
     <string name="startup_selection_normal">Normal (Carregar todos os serviços)</string>
     <string name="startup_selection_essential">Essencial (Carregar apenas serviços essenciais)</string>
     <string name="startup_selection_aggressive">Agressivo (Carregar serviços mínimos)</string>
-    <string name="both">Ambos</string>
     <string name="low_latency">Baixa Latência</string>
     <string name="power_saving">Economia de Energia</string>
     <string name="player">Player</string>
-    <string name="gamepad">Gamepad</string>
     <string name="enable_vibration">Habilitar Vibração</string>
     <string name="mode">Modo</string>
     <string name="external_controller">Controle Externo</string>

@@ -34,12 +34,10 @@ android {
         targetSdkVersion 28
         versionCode 48
         versionName "11.2-NVDA-input-speech-launch-fix"
-        // Keep package and versionCode stable for same-signer update comparisons.
     }
 
     signingConfigs {
         debug {
-            // Fixed public test key; preserves update compatibility with earlier APKs.
             storeFile file('accessibility-test.keystore')
             storePassword 'android'
             keyAlias 'androiddebugkey'
@@ -58,7 +56,6 @@ android {
             }
         }
         release {
-            // Optimized Release comparison build, not private production signing.
             signingConfig signingConfigs.debug
             debuggable false
             jniDebuggable false
@@ -78,8 +75,6 @@ android {
 
     testOptions {
         unitTests.includeAndroidResources = true
-        // CI prefetches the exact instrumented SDKs; Robolectric must not
-        // download a large Android image separately for each test.
         unitTests.all {
             def sdkDir = System.getenv('WINLATOR_ROBOLECTRIC_SDK_DIR')
             if (sdkDir) {

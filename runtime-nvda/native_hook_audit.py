@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Source audit only; actual receipt is required by test_native_hook_delivery."""
 import json
 from pathlib import Path
 

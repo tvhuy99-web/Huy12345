@@ -453,7 +453,6 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(!allowed)rescue(activity.getString(R.string.nvda_cancelled_risky_notice));
         return allowed;
     }
-    // X Shift, Control, Mod1 (Alt) and Mod4 (Windows). Lock keys are harmless.
     private static final int CHORD_MODIFIERS=1|4|8|64;
     private boolean deferMovement(int fingers,String reason) {
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.deferred",
@@ -486,7 +485,6 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             beginGesture(fingers,direction);
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.early",
                 "fingers="+fingers+"; direct="+direct+"; hold="+hold+"; quickSwipe="+touchSettings.quickMode()+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
-            // Keep the selected route and normal menu speech even before lift.
             if(!hold)sendShortcut(NvdaShortcut.parse(key),false);
         }
         return true;
@@ -541,7 +539,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "keyboard":mode=Mode.KEYBOARD;virtualKeyboard.reset();speakKeyboard(virtualKeyboard.announceCurrent());return;
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
             case "create_shortcut":createShortcut(manual);return;
-            case "gesture_diagnostics":copyDiagnostics();return;
+            case "gesture_diagnostics":
             case "export_diagnostics":exportDiagnostics();return;
             case "nvda_accessibility":openNvdaAccessibility();return;
             case "machine_probe":normal(false);announce("Đang kiểm tra thông tin Windows.",manual);activity.getMachineProbe().start(text->announce(text,manual));return;
@@ -806,7 +804,6 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         NvdaDialogReader.show(activity,dialog);
         AccessibilitySupport.focusDialog(box);
     }
-    public void copyDiagnostics() {exportDiagnostics();}
     private void keyboardOverlay(int fingers,String kind) {
         if(fingers==1) {
             switch(kind) {

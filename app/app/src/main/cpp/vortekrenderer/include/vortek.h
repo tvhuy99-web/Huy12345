@@ -1,7 +1,7 @@
 #define HEADER_SIZE 8
 #define DEVICE_NAME "Vortek (%s)"
-#define ENABLE_VALIDATION_LAYER 0 // FIXME set to 0 and remove libVkLayer from jniLibs
-#define DEBUG_MODE 0 // FIXME set to 0
+#define ENABLE_VALIDATION_LAYER 0
+#define DEBUG_MODE 0
 #define MEMORY_POOL_MAX_SIZE 65536
 #define SERVER_RING_BUFFER_SIZE 4194304
 #define CLIENT_RING_BUFFER_SIZE 262144
@@ -117,7 +117,7 @@ typedef struct JMethods {
     jmethodID updateWindowContent;
 } JMethods;
 
-#else // VT_SERVER
+#else
 
 typedef struct MappedMemory {
     void* data;

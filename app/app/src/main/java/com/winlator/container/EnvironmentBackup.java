@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Environment;
 import androidx.preference.PreferenceManager;
-import com.winlator.box64.Box64PresetManager;
 import com.winlator.accessibility.NvdaSettingsBackup;
 import com.winlator.core.EnvVars;
 import com.winlator.core.WineRegistryEditor;
@@ -21,7 +20,6 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.zip.*;
 
-/** Portable settings archive, deliberately not a Wine prefix or game backup. */
 public final class EnvironmentBackup {
     static final long MAX_FILE=8L*1024*1024, MAX_TOTAL=32L*1024*1024;
     static final int MAX_ENTRIES=2048;
@@ -403,7 +401,6 @@ public final class EnvironmentBackup {
     }
     private static String restoreParsed(Context context,Container container,Map<String,byte[]> entries,JSONObject manifest,JSONObject config) throws Exception {
         config.put("id",container.id);
-        // Parse using production rules before touching existing files.
         Container candidate=new Container(container.id);candidate.setRootDir(container.getRootDir());candidate.loadData(new JSONObject(config.toString()));
         JSONObject savedPresets=manifest.getJSONObject("presets");
         Map<String,String> sourcePresets=new LinkedHashMap<>();
@@ -436,7 +433,6 @@ public final class EnvironmentBackup {
             if(!key.equals(EXTERNAL+i)||!refs.contains(rel)||!restored.add(rel))throw problem("Tệp ngoài không thuộc cấu hình.");
             writes.put(inside(shared,rel),required(entries,key));used.add(key);
         }
-        // Overwrite only shortcuts, not other Desktop contents.
         Map<String,byte[]> previousDesktop=new LinkedHashMap<>();
         collectDesktop(desktop(container),"",previousDesktop,0);
         for(String key:previousDesktop.keySet())writes.put(inside(desktop(container),key.substring(DESKTOP.length())),null);

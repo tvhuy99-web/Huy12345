@@ -1,24 +1,9 @@
 #!/usr/bin/env python3
-"""Unified Win32 Common Controls & Delphi/VCL control classifier, reader, and speech formatter.
-
-Supports:
-- Standard Win32 / ComCtl32 Common Controls:
-  SysTabControl32, ToolbarWindow32, msctls_statusbar32, msctls_progress32,
-  msctls_trackbar32, msctls_updown32, SysLink, ComboBoxEx32,
-  SysDateTimePick32, SysHeader32, ScrollBar, Button (PushButton, CheckBox,
-  RadioButton, GroupBox), Edit/RichEdit, ListBox/ComboBox, SysListView32,
-  SysTreeView32.
-- Delphi/VCL & TTnt Unicode variants:
-  TButton, TBitBtn, TSpeedButton, TCheckBox, TRadioButton, TEdit, TMaskEdit,
-  TMemo, TRichEdit, TListBox, TCheckListBox, TComboBox, TListView, TTreeView,
-  TPageControl, TTabControl, TGroupBox, TStaticText, TTrackBar, TProgressBar,
-  TStatusBar (and TTnt* equivalents).
-"""
 from __future__ import annotations
 
 import ctypes
 import re
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from win32_listview import format_listview_speech, read_listview_focus
 from win32_treeview import format_treeview_speech, read_treeview_focus
@@ -218,7 +203,6 @@ ALLOWED_MESSAGES_BY_FAMILY: Dict[str, FrozenSet[int]] = {
 
 
 def _normalize_vcl_name(lower_name: str) -> str:
-    """Normalize TTnt* Unicode VCL class names and Delphi dot-suffixes."""
     base = lower_name.split(".", 1)[0]
     if base.startswith("ttnt") and len(base) > 4:
         return "t" + base[4:]
@@ -226,7 +210,6 @@ def _normalize_vcl_name(lower_name: str) -> str:
 
 
 def classify_control_family(class_name: Optional[str], style: int = 0) -> str:
-    """Normalize a Win32 Common Control or Delphi/VCL class name into a canonical family."""
     if not class_name:
         return "unknown"
     cleaned = class_name.strip().rstrip("\x00")
@@ -266,12 +249,10 @@ def _to_signed_int16(value: int) -> int:
 
 
 def _strip_accelerator(text: str) -> str:
-    """Remove single '&' Win32 mnemonic markers while preserving '&&'."""
     return re.sub(r"&(.)", r"\1", text).strip()
 
 
 def _strip_syslink_markup(text: str) -> Tuple[str, Optional[str]]:
-    """Extract clean visible text and first href (if any) from SysLink HTML markup."""
     href_match = re.search(r'href\s*=\s*["\']([^"\']+)["\']', text, flags=re.IGNORECASE)
     href = href_match.group(1) if href_match else None
     clean = re.sub(r"</?a\b[^>]*>", "", text, flags=re.IGNORECASE).strip()
@@ -287,7 +268,6 @@ def send_family_message(
     lparam: int = 0,
     timeout_ms: int = 2000,
 ) -> int:
-    """Send a scalar Win32 message ONLY after verifying it is allowed for `family`."""
     allowed = ALLOWED_MESSAGES_BY_FAMILY.get(family)
     if allowed is None or msg not in allowed:
         raise ValueError(
@@ -380,7 +360,6 @@ def _read_statusbar_part_text(
     pid: int,
     max_chars: int = DEFAULT_MAX_CHARS,
 ) -> str:
-    """Read StatusBar part text safely across processes via RemoteMemoryGuard."""
     text_bytes = max_chars * 2
     with RemoteMemoryGuard(pid, text_bytes, api=reader._api) as guard:
         guard.write(b"\x00\x00", offset=0)
@@ -394,7 +373,6 @@ def _read_scrollbar_info(
     hwnd: int,
     pid: int,
 ) -> Optional[Tuple[int, int, int]]:
-    """Read (pos, min, max) from ScrollBar using SBM_GETSCROLLINFO."""
     size = ctypes.sizeof(SCROLLINFO)
     with RemoteMemoryGuard(pid, size, api=reader._api) as guard:
         si = SCROLLINFO()
@@ -413,7 +391,6 @@ def _read_datetime_systemtime(
     hwnd: int,
     pid: int,
 ) -> Tuple[int, Optional[SYSTEMTIME]]:
-    """Read SYSTEMTIME from SysDateTimePick32 via DTM_GETSYSTEMTIME."""
     size = ctypes.sizeof(SYSTEMTIME)
     with RemoteMemoryGuard(pid, size, api=reader._api) as guard:
         guard.write(b"\x00" * size, offset=0)
@@ -999,7 +976,6 @@ def read_common_control(
     api: Optional[Win32API] = None,
     timeout_ms: Optional[int] = None,
 ) -> Win32ControlInfo:
-    """Verify window class via IsWindow + GetClassNameW and read control state safely."""
     if not hwnd or hwnd <= 0:
         raise ValueError(f"Invalid window handle: {hwnd}")
 
@@ -1092,7 +1068,6 @@ def _extract_range(states: List[str]) -> Tuple[Optional[str], Optional[str]]:
 
 
 def format_common_control_speech(info: Win32ControlInfo) -> str:
-    """Format a Win32ControlInfo into concise, consistent Vietnamese speech."""
     role = info.role
     states = set(info.states)
     pos = _extract_pos(info)

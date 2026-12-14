@@ -1,6 +1,5 @@
 package com.winlator.xenvironment;
 
-/** Diagnostics for trusted bundled assets only, not typed text or guest documents. */
 final class RootFSFailureDetails {
     static String describe(String stage, Throwable error, long availableBytes) {
         StringBuilder result = new StringBuilder("stage=").append(stage)

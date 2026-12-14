@@ -9,7 +9,6 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.FileAlreadyExistsException;
 import java.util.Locale;
 
-/** Creates a desktop entry for an existing executable, never changes the executable. */
 public final class ShortcutCreator {
     public enum Result { CREATED, EXISTS, INVALID_NAME, UNAVAILABLE }
     private ShortcutCreator() {}
@@ -39,7 +38,6 @@ public final class ShortcutCreator {
         File desktop=new File(container.getUserDir(),"Desktop");
         if(!desktop.isDirectory()&&!desktop.mkdirs())return Result.UNAVAILABLE;
         File entry=new File(desktop,name+".desktop");
-        // Existing Wine-created entries may have paired .lnk files. Never overwrite either.
         File[] existing=desktop.listFiles();
         if(existing==null)return Result.UNAVAILABLE;
         for(File file:existing)if(file.getName().equalsIgnoreCase(entry.getName())||

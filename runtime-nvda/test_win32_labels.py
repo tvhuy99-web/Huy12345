@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_labels.py."""
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import unittest
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 import win32_labels as wl
 from winlator_safe_query import MASKED_VALUE, Win32ControlInfo
@@ -25,7 +24,6 @@ class _FakeWindow:
 
 
 class _FakeUser32:
-    """In-memory mock of user32.dll for Z-order/GW_HWNDPREV and state tests."""
 
     def __init__(
         self,

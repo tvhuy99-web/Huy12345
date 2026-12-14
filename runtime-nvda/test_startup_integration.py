@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Integration unit tests for runtime-nvda/winlatorStartup.py (Section 3.2) without Wine/NVDA."""
 import ast
 from collections import deque
 import ctypes
@@ -14,7 +13,7 @@ import types
 import unittest
 
 from nvda_focus_speech import FocusSyncCoordinator, SpeechCoordinator
-from nvda_native_overlay import BrowseModeNavigator, BrowseNavResult, UIAConfigGuard
+from nvda_native_overlay import BrowseModeNavigator, UIAConfigGuard
 from winlator_safe_query import SafeQueryExecutor, Win32ControlInfo
 from nvda_object_browser import ObjectBrowser, activate_browsed_object, BM_CLICK
 from test_nvda_object_browser import _FakeBrowserUser32, _FakeWindow

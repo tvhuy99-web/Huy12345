@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Build the actual startup file manager, with a pinned source and reviewable patch."""
 import hashlib
 import json
 from pathlib import Path

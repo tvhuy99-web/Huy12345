@@ -189,7 +189,6 @@ public class XServer {
         }
     }
 
-    /** Confirms an X target accepted routing; it does not claim the application changed its UI. */
     public boolean injectVerifiedKeyPress(XKeycode xKeycode) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
             long before=inputDeviceManager.getKeyDispatchSerial();

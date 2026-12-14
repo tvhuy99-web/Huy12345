@@ -3,7 +3,6 @@ package com.winlator.accessibility;
 
 final class NvdaSwipePath {
     private static final int MAX_POINTS = 512;
-    // Reuse trace storage between strokes, allocating only up to the longest path seen.
     private final float[][] samples=new float[MAX_POINTS][];
     private int size;
     private boolean overflow;
@@ -46,9 +45,6 @@ final class NvdaSwipePath {
         }
     }
 
-    // Activation distance and accuracy are different constraints. A long stroke
-    // can bow naturally even on the shortest preset. Keep the reversal check
-    // independent, cap curvature and resolve intentional corners first.
     private static float tolerance(float length,float distance,boolean turn) {
         float drift=turn?length*.28f:Math.min(length*.12f,distance*2f);
         return Math.max(distance*.75f,drift);

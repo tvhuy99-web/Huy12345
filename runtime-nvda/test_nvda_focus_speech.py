@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/nvda_focus_speech.py."""
 from __future__ import annotations
 
 import unittest

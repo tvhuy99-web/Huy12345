@@ -1,13 +1,3 @@
-/*
- * Winlator Accessible Desktop Launcher (winlator-launcher.exe)
- *
- * Native Win32 high-contrast, NVDA-accessible desktop shell for Wine/Winlator:
- * - Shows "Máy tính (Trình quản lý tệp)" (launches or focuses wfm.exe)
- * - Shows all user-created Winlator shortcuts (.desktop) and Windows shortcuts (.lnk)
- *   directly on the main screen, launching executables with their parent working directory
- * - Provides Start Menu (Programs) browsing with nested folders and System Tools
- * - Refuses Alt+F4 at root level so blind users are never stranded on an empty Wine desktop
- */
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef UNICODE
@@ -99,7 +89,7 @@ static LauncherItem g_items[MAX_ITEMS];
 static int g_item_count = 0;
 
 static NavFrame g_nav[MAX_NAV_DEPTH];
-static int g_nav_depth = 0; /* current view is g_nav[g_nav_depth] */
+static int g_nav_depth = 0;
 
 static void trim_wstr(wchar_t *s) {
     if (!s) return;
@@ -127,7 +117,7 @@ static void extract_parent_dir(const wchar_t *path, wchar_t *out, size_t out_cap
     if (fslash && (!slash || fslash > slash)) slash = fslash;
     if (!slash) return;
     size_t len = (size_t)(slash - path);
-    if (len == 2 && path[1] == L':') len = 3; /* keep C:\ */
+    if (len == 2 && path[1] == L':') len = 3;
     if (len >= out_cap) len = out_cap - 1;
     wcsncpy(out, path, len);
     out[len] = L'\0';
@@ -290,7 +280,6 @@ static void scan_desktop_shortcuts_dir(const wchar_t *dir_path, int dedup_start)
     HANDLE hfind = FindFirstFileW(pattern, &fd);
     if (hfind == INVALID_HANDLE_VALUE) return;
 
-    /* Pass 1: .desktop files (Winlator shortcuts take precedence over paired .lnk) */
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         if (fd.cFileName[0] == L'.') continue;
@@ -316,7 +305,6 @@ static void scan_desktop_shortcuts_dir(const wchar_t *dir_path, int dedup_start)
     } while (FindNextFileW(hfind, &fd));
     FindClose(hfind);
 
-    /* Pass 2: .lnk, .exe, .bat, .cmd files */
     hfind = FindFirstFileW(pattern, &fd);
     if (hfind == INVALID_HANDLE_VALUE) return;
     do {
@@ -865,7 +853,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_APP_NAV_ACTION:
             return handle_nav_action(wp);
         case WM_APP_FOCUS:
-            /* NVDA owns orphan recovery. Never steal focus from a live application. */
             if (GetForegroundWindow() == hwnd &&
                 (!g_run_dlg || !IsWindow(g_run_dlg)) && g_listbox)
                 SetFocus(g_listbox);
@@ -889,7 +876,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 1;
         }
         case WM_CLOSE:
-            /* Never close root Launcher on Alt+F4 so blind users are never stranded. */
             if (g_nav_depth > 0) {
                 g_nav_depth = 0;
                 populate_current_view(NULL, g_nav[0].saved_index);

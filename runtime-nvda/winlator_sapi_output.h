@@ -2,8 +2,6 @@
 #define WINLATOR_SAPI_OUTPUT_H
 #include "winlator_pcm.h"
 
-// Register IStream, whose standard COM proxy can be used on the speech worker.
-// Never dereference the caller's apartment-bound stream from that worker.
 typedef struct SapiOutput {
     volatile LONG refs;
     IGlobalInterfaceTable *table;

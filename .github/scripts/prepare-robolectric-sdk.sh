@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Robolectric 4.14.1: test runtime API 28 and resource loading API 35.
-# Use official Maven Central endpoints or Google's Maven Central mirror.
 set -euo pipefail
 dir="${WINLATOR_ROBOLECTRIC_SDK_DIR:?Missing SDK directory}"
 mkdir -p "$dir"
@@ -16,7 +14,6 @@ for version in 9-robolectric-4913185-2-i7 15-robolectric-12650502-i7; do
   verified=false
   for repository in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2 https://repo1.maven.org/maven2; do
     echo "Preparing $name from $repository"
-    # Get the publisher checksum first, then the jar from the same source.
     if curl --fail --silent --show-error --location --retry 2 --retry-delay 5 --retry-max-time 45 --connect-timeout 15 --max-time 30 "$repository/$relative.sha1" -o "$target.sha1.part" &&
        curl --fail --silent --show-error --location --retry 2 --retry-delay 10 --retry-max-time 90 --connect-timeout 15 --max-time 180 "$repository/$relative" -o "$target.part"; then
       expected="$(awk 'NR==1 {print $1}' "$target.sha1.part" | tr -d '\r')"

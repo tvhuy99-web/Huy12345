@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Real NVDA synth driver, with a test host in place of Android's device-only TTS engine."""
 import json
-from pathlib import Path
 import secrets
 import socket
 import struct

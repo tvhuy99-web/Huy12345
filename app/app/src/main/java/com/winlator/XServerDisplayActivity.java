@@ -403,7 +403,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (nvdaTouch != null) nvdaTouch.onWindowFocused();
             if (capturePointerOnExternalMouse && (nvdaTouch == null || !nvdaTouch.isEnabled())
                     && (guestAccessibilityManager == null || !guestAccessibilityManager.isTouchExplorationEnabled())) {
-                // Captured events are delivered to the focused view.
                 View captureView = inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView;
                 if (captureView.requestFocus()) captureView.requestPointerCapture();
             }
@@ -676,8 +675,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             containerDataChanged = true;
         }
 
-        // Install the keyboard-capable startup manager before Wine opens its first window.
-        // Keep the original wfm.exe and all user files/configuration in place.
         File nvdaFileManager = new File(container.getRootDir(), ".wine/drive_c/winlator-nvda/filemanager");
         FileUtils.copy(this, "nvda/wfm.exe", new File(nvdaFileManager, "wfm.exe"));
         File nvdaLauncherDir = new File(container.getRootDir(), ".wine/drive_c/winlator-nvda/launcher");
@@ -781,7 +778,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         graphicsDriver = null;
         dxwrapperConfig = null;
         graphicsDriverConfig = null;
-        // Keep the effective settings (including shortcut overrides) for live queries.
         componentsStarted=true;
         if(NvdaDiagnosticLog.isEnabled())refreshAudioDiagnostics();
     }
@@ -881,7 +877,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public void showNvdaGestureActions() { if (nvdaTouch != null) nvdaTouch.showManualActions(); }
     public void showNvdaAssignedGestures() { if (nvdaTouch != null) nvdaTouch.showAssignedGestures(); }
 
-    /** Temporary display switch; maximum mode must restart to load omitted drivers. */
     public String toggleGuestDisplay() {
         if (graphicsPerformanceMode.isMaximum() || xServerView == null)
             return getString(R.string.graphics_mode_restart_required);
@@ -909,8 +904,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
     public void closeAutoTextInput() {if(nvdaTouch!=null)nvdaTouch.closeAutoTextInput();}
     public void exportNvdaDiagnostics() { if (nvdaTouch != null) nvdaTouch.exportDiagnostics(); }
-    public void copyNvdaGestureDiagnostics() { if (nvdaTouch != null) nvdaTouch.copyDiagnostics(); }
-
     private void showInputControlsDialog() {
         final ContentDialog dialog = new ContentDialog(this, R.layout.input_controls_dialog);
         dialog.setTitle(R.string.input_controls);
@@ -1304,10 +1297,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     public Container getContainer() {
         return container;
-    }
-
-    public RootFS getRootFs() {
-        return rootFS;
     }
 
     public EnvVars getOverrideEnvVars() {

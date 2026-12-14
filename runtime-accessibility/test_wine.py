@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise the actual Windows executable in Wine, not a simulated Android tree."""
 import json
 import os
 from pathlib import Path

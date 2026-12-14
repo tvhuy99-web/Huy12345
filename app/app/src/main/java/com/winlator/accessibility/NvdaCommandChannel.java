@@ -10,8 +10,6 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 public final class NvdaCommandChannel implements AutoCloseable {
-    // One waiter per mailbox. An event is only a wakeup: the JSON session
-    // and request id remain authoritative even when a delayed event arrives.
     static final class ReplySignal {
         private final Semaphore signal=new Semaphore(0);
         private volatile boolean seen;
@@ -25,7 +23,7 @@ public final class NvdaCommandChannel implements AutoCloseable {
     private FileObserver observer;
     private volatile boolean closed;
 
-    @SuppressWarnings("deprecation") // String constructor supports Android 8 and 9.
+    @SuppressWarnings("deprecation")
     private synchronized void watchReplies() {
         if(observer!=null||closed)return;
         try {
@@ -37,7 +35,7 @@ public final class NvdaCommandChannel implements AutoCloseable {
             };
             observer.startWatching();
         } catch(RuntimeException|LinkageError unavailable) {
-            observer=null; // The bounded poll still works without inotify.
+            observer=null;
         }
     }
     @Override public synchronized void close() {
@@ -49,7 +47,7 @@ public final class NvdaCommandChannel implements AutoCloseable {
         }
     }
     private final File config;
-    private String unavailableSlotSession; // accessed under keyLock
+    private String unavailableSlotSession;
     private final Object controlLock=new Object(),keyLock=new Object();
     public NvdaCommandChannel(File config) {this.config=config;}
     public boolean send(String action,String text) throws Exception {
@@ -102,8 +100,6 @@ public final class NvdaCommandChannel implements AutoCloseable {
                 } catch(IOException|SecurityException unavailable) {
                     if(closed||!current.getAsBoolean())return null;
                 }
-                // Mapping unsupported or not coherent under this Wine build.
-                // Never replay the token. The normal shortcut path still runs.
                 unavailableSlotSession=session;
                 if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("swipe.slot.fallback","unavailable");
                 return null;
@@ -111,8 +107,6 @@ public final class NvdaCommandChannel implements AutoCloseable {
             return transact(action,text,state,fast,current,began,id,queuedNs);
         }
     }
-    // Android uses positional file I/O against NVDA's session-specific
-    // mapping. No mapped memory survives a runtime restart on the app side.
     private JSONObject prepareSlot(String session,String id,BooleanSupplier current,long queuedNs) throws Exception {
         File path=new File(config,"winlator-swipe-"+session+".bin");
         if(path.length()!=160)return null;
@@ -145,9 +139,6 @@ public final class NvdaCommandChannel implements AutoCloseable {
         for(int i=0;i<36;i++)if(answer[i+1]!=token[i]||answer[i+38]!=token[i])return false;
         return true;
     }
-    public boolean isFresh() {
-        try {return fresh(read(new File(config,"winlator-status.json")));}catch(Exception e) {return false;}
-    }
     private static boolean fresh(JSONObject state) {
         if(state==null)return false;
         long age=System.currentTimeMillis()-state.optLong("heartbeat")*1000;
@@ -177,7 +168,6 @@ public final class NvdaCommandChannel implements AutoCloseable {
         try {
             while(System.nanoTime()<deadline) {
                 if(closed||!current.getAsBoolean()||Thread.currentThread().isInterrupted()) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("command.cancelled","id="+id+"; lifecycle changed");return null;}
-                // A missing acknowledgement is normal. Avoid allocating an exception on every poll.
                 if(replyFile.isFile())try {
                     JSONObject reply=read(replyFile);
                     if(id.equals(reply.optString("id"))&&session.equals(reply.optString("session"))) {

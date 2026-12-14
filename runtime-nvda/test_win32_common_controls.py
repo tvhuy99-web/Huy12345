@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_common_controls.py."""
 from __future__ import annotations
 
 import ctypes
@@ -7,11 +6,10 @@ import unittest
 
 import win32_common_controls as cc
 import win32_xproc as xproc
-from winlator_safe_query import MASKED_VALUE, Win32ControlInfo
+from winlator_safe_query import MASKED_VALUE
 
 
 class _FakeKernel32:
-    """In-memory mock of kernel32.dll supporting RemoteMemoryGuard."""
 
     def __init__(self) -> None:
         self.last_error = 0
@@ -69,7 +67,6 @@ class _FakeKernel32:
 
 
 class _FakeControlUser32:
-    """In-memory mock of user32.dll for Common Controls and Delphi/VCL."""
 
     def __init__(
         self,
@@ -362,7 +359,6 @@ def _make_reader(user32: _FakeControlUser32, k32: _FakeKernel32, arch: str = "x6
 
 
 class TestClassifyControlFamily(unittest.TestCase):
-    """Tests for classify_control_family covering Win32 Common Controls & Delphi/VCL."""
 
     def test_common_controls_classification(self) -> None:
         cases = [
@@ -437,7 +433,6 @@ class TestClassifyControlFamily(unittest.TestCase):
 
 
 class TestReadCommonControls(unittest.TestCase):
-    """Tests for read_common_control and format_common_control_speech."""
 
     def test_tabcontrol_and_vcl_pagecontrol(self) -> None:
         for cls in ("SysTabControl32", "TPageControl", "TTntTabControl"):
@@ -733,7 +728,6 @@ class TestReadCommonControls(unittest.TestCase):
 
 
 class TestVerificationAndMessageRejection(unittest.TestCase):
-    """Tests for IsWindow/GetClassNameW verification and rejecting wrong control messages."""
 
     def test_invalid_hwnd_rejected_without_messages(self) -> None:
         k32 = _FakeKernel32()

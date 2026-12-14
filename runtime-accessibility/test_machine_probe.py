@@ -1,4 +1,3 @@
-"""Exercise the packaged x86 read-only probe under a real Wine prefix."""
 import os
 from pathlib import Path
 import re

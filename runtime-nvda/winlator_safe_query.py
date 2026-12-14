@@ -1,18 +1,8 @@
-"""Safe accessibility query executor, TTL cache, and canonical Win32 control model.
-
-Provides:
-- Win32ControlInfo: normalized control metadata across Win32, MSAA, UIA, and WFM.
-- QueryCache: thread-safe TTL cache keyed by (hwnd, child_id, pid, session) with
-  automatic invalidation on invalid hwnd or foreground/focus changes.
-- SafeQueryExecutor: isolated worker-thread execution with per-query timeout,
-  survey-wide total budget, bounded pending queue, and focus-token cancellation.
-"""
-
 from collections import deque
 from dataclasses import dataclass, field
 import threading
 import time
-from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple, Union
 
 
 VALID_CONTROL_SOURCES = ("win32", "msaa", "uia", "wfm")
@@ -21,7 +11,6 @@ MASKED_VALUE = "***"
 
 @dataclass
 class Win32ControlInfo:
-    """Canonical representation of a Win32/MSAA/UIA/WFM UI control."""
 
     name: str = ""
     role: str = ""
@@ -49,7 +38,6 @@ class Win32ControlInfo:
         self.protected = bool(self.protected)
 
     def redact(self, mask: str = MASKED_VALUE) -> "Win32ControlInfo":
-        """Return a copy with name and value masked when protected=True."""
         if not self.protected:
             return Win32ControlInfo(
                 name=self.name,
@@ -101,7 +89,6 @@ class Win32ControlInfo:
         raise ValueError(f"Invalid position format: {self.position!r}")
 
     def to_dict(self, redact_protected: bool = True) -> Dict[str, Any]:
-        """Serialize control info to a plain dictionary, masking protected fields by default."""
         info = self.redact() if (redact_protected and self.protected) else self
         return {
             "name": info.name,
@@ -131,13 +118,6 @@ class _CacheEntry:
 
 
 class QueryCache:
-    """Thread-safe TTL cache keyed by (hwnd, child_id, pid, session).
-
-    Automatically invalidates entries when:
-    - TTL expires (default 0.3s)
-    - hwnd is no longer valid (via hwnd_valid arg or is_hwnd_valid callback)
-    - foreground_hwnd or focus_hwnd has changed since the entry was stored
-    """
 
     def __init__(
         self,
@@ -278,7 +258,6 @@ class QueryCache:
 
 @dataclass(frozen=True)
 class FocusToken:
-    """Identifies the current foreground/focus/session context."""
 
     foreground_hwnd: Optional[int] = None
     focus_hwnd: Optional[int] = None
@@ -297,7 +276,6 @@ class QueryStatus:
 
 @dataclass(frozen=True)
 class QueryResult:
-    """Result envelope returned by SafeQueryExecutor."""
 
     status: str
     value: Any = None
@@ -314,7 +292,6 @@ class QueryResult:
 
 
 class QueryBudget:
-    """Tracks remaining wall-clock time across a multi-query survey pass."""
 
     def __init__(
         self,
@@ -350,7 +327,6 @@ class _QueryTask:
 
 
 class _WorkerHandle:
-    """Represents a single isolated daemon worker thread."""
 
     def __init__(
         self,
@@ -438,15 +414,6 @@ class _WorkerHandle:
 
 
 class SafeQueryExecutor:
-    """Executes potentially blocking accessibility queries on an isolated worker thread.
-
-    Features:
-    - Per-query timeout (default 0.15s) and survey-level total budget (default 0.5s).
-    - Bounded pending queue (default max 2 waiting tasks).
-    - Automatic cancellation/discarding of stale tasks when FocusToken changes.
-    - Quarantines hung workers within a strict per-executor limit (default 3).
-    - Rejects immediately when all slots are quarantined; recovers on worker exit.
-    """
 
     def __init__(
         self,
@@ -506,7 +473,6 @@ class SafeQueryExecutor:
         return token != current
 
     def update_focus_token(self, token: Optional[FocusToken]) -> int:
-        """Update the active focus token and cancel any queued tasks with older tokens."""
         cancelled_count = 0
         with self._cond:
             self._current_focus_token = token
@@ -585,7 +551,6 @@ class SafeQueryExecutor:
         focus_token: Optional[FocusToken] = None,
         **kwargs: Any,
     ) -> QueryResult:
-        """Run a callable on the isolated worker thread with timeout, budget, and focus checks."""
         started_at = self._clock()
         query_timeout = self.per_query_timeout if timeout is None else float(timeout)
         if query_timeout <= 0:
@@ -671,7 +636,6 @@ class SafeQueryExecutor:
         focus_token: Optional[FocusToken] = None,
         **kwargs: Any,
     ) -> Optional[Any]:
-        """Convenience wrapper returning the value on success or None on timeout/stale/error."""
         res = self.execute(
             fn,
             *args,
@@ -691,7 +655,6 @@ class SafeQueryExecutor:
         per_query_timeout: Optional[float] = None,
         focus_token: Optional[FocusToken] = None,
     ) -> List[QueryResult]:
-        """Execute a sequence of queries bounded by a shared total_budget."""
         budget = QueryBudget(
             total_budget=self.total_budget if total_budget is None else total_budget,
             clock=self._clock,

@@ -6,8 +6,6 @@
 
 #define ROUND_UP(N, S) ((((N) + (S) - 1) / (S)) * (S))
 
-/* Return an identifier for an shared memory segment of at least size SIZE
-   which is associated with KEY.  */
 
 int shmget(key_t key, size_t size, int flags) {
     if (key != IPC_PRIVATE) return -1;

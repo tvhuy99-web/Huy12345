@@ -54,7 +54,6 @@
             android:exported="false"
             android:screenOrientation="sensor" />
 
-        <!-- Needed for keep the container alive when in background or the device is locked. -->
         <service
             android:name="com.winlator.services.ForegroundService"
             android:enabled="true"

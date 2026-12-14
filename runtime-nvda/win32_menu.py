@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Win32 Menu detection, state reading, Vietnamese speech formatting, and safe navigation.
-
-Implements:
-- 2.1: Real menu context detection via GetGUIThreadInfo (GUI_INMENUMODE,
-  GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE), GetMenuBarInfo (OBJID_MENU),
-  MN_GETHMENU on #32768 popup windows, and GetMenu(hwnd), with owner/foreground
-  verification.
-- 2.2: Full menu item state reading via GetMenuItemInfoW with fallback to
-  GetMenuState / GetMenuStringW and optional MSAA fallback for MFT_OWNERDRAW
-  menus (never guessing names when no data exists).
-- 2.3: Safe menu navigation (up, down, left, right, enter, escape, home, end,
-  context_menu) with pre- and post-action context verification and no blind
-  key repeats.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -20,7 +6,7 @@ from dataclasses import dataclass
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from win32_xproc import ERROR_TIMEOUT, SMTO_ABORTIFHUNG, Win32API, _decode_utf16_z
+from win32_xproc import SMTO_ABORTIFHUNG, Win32API, _decode_utf16_z
 from winlator_safe_query import Win32ControlInfo
 
 
@@ -142,7 +128,6 @@ class MENUITEMINFOW(ctypes.Structure):
 
 @dataclass(frozen=True)
 class MenuContext:
-    """Verified Win32 menu context for the active foreground window."""
 
     active: bool
     kind: str
@@ -155,7 +140,6 @@ class MenuContext:
 
 @dataclass(frozen=True)
 class MenuNavigationResult:
-    """Outcome of a menu navigation action with before/after context."""
 
     ok: bool
     action: str
@@ -199,7 +183,6 @@ def _strip_accelerator(text: str) -> str:
 
 
 def _split_menu_text(raw: str) -> Tuple[str, Optional[str]]:
-    """Split menu caption and accelerator shortcut (after '\\t')."""
     if not raw:
         return "", None
     if "\t" in raw:
@@ -227,11 +210,6 @@ def detect_menu_context(
     hwnd: Optional[int] = None,
     timeout_ms: int = 2000,
 ) -> MenuContext:
-    """Detect and verify the currently active Win32 menu context.
-
-    Checks GetGUIThreadInfo (GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE),
-    #32768 popup window + MN_GETHMENU, GetMenuBarInfo (OBJID_MENU), and GetMenu(hwnd).
-    """
     u32 = _resolve_user32(user32)
     fg_hwnd = int(hwnd) if hwnd is not None else int(u32.GetForegroundWindow() or 0)
     if not fg_hwnd or not u32.IsWindow(fg_hwnd):
@@ -323,7 +301,6 @@ def detect_menu_context(
 def _read_item_via_menuiteminfo(
     u32: Any, hmenu: int, idx: int, max_chars: int = DEFAULT_MAX_CHARS
 ) -> Optional[Tuple[str, int, int, int]]:
-    """Return (raw_text, fType, fState, hSubMenu) via GetMenuItemInfoW, or None."""
     if not hasattr(u32, "GetMenuItemInfoW"):
         return None
 
@@ -359,7 +336,6 @@ def _read_item_via_menuiteminfo(
 def _read_item_via_fallback(
     u32: Any, hmenu: int, idx: int, max_chars: int = DEFAULT_MAX_CHARS
 ) -> Optional[Tuple[str, int, int, int]]:
-    """Fallback using GetMenuState + GetMenuStringW."""
     if not hasattr(u32, "GetMenuState"):
         return None
     state_flags = int(u32.GetMenuState(hmenu, idx, MF_BYPOSITION))
@@ -415,7 +391,6 @@ def read_active_menu(
     hwnd: Optional[int] = None,
     timeout_ms: int = 2000,
 ) -> Optional[Win32ControlInfo]:
-    """Read the currently highlighted item in the active Win32 menu."""
     u32 = _resolve_user32(user32)
     ctx = detect_menu_context(u32, hwnd=hwnd, timeout_ms=timeout_ms)
     if not ctx.active or not ctx.verified or not ctx.hmenu:
@@ -517,7 +492,6 @@ def read_active_menu(
 
 
 def format_menu_speech(menu_info: Optional[Win32ControlInfo]) -> str:
-    """Format a menu Win32ControlInfo into concise, clear Vietnamese speech."""
     if menu_info is None:
         return ""
 
@@ -581,11 +555,6 @@ def navigate_menu(
     msaa_fallback: Any = None,
     timeout_ms: int = 2000,
 ) -> MenuNavigationResult:
-    """Safely navigate an active Win32 menu or open a context menu.
-
-    Verifies menu context before and after sending a single keystroke/message,
-    never repeating keys when no result occurs or when the menu closes.
-    """
     act = (action or "").strip().lower()
     u32 = _resolve_user32(user32)
 

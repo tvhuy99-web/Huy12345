@@ -34,53 +34,33 @@ public class NotificationUtils {
     }
 
     public NotificationUtils(Context context) {
-        // Apply the chosen app language to an application-based context without
-        // retaining an Activity in this long-lived helper.
         Context applicationContext = context == null ? null : context.getApplicationContext();
         this.context = applicationContext == null ? null : LocaleHelper.setSystemLocale(applicationContext);
         this.notificationManager = (NotificationManager) (this.context == null ? null : this.context.getSystemService(Context.NOTIFICATION_SERVICE));
         createNotificationChannel();
     }
 
-    /**
-     * Sends or updates a notification with default title, services class, and exit action.
-     */
     public void notify(int id, String content) {
         notify(id, content, context.getString(R.string.app_name));
     }
 
-    /**
-     * Sends or updates a notification with services class and exit action as null.
-     */
     public void notify(int id, String content, String title) {
         notify(id, content, title, null, null);
     }
 
-    /**
-     * Sends or updates a notification with all parameters.
-     */
     public void notify(int id, String content, String title, Class<?> serviceClass, String exitAction) {
         Notification notification = createForegroundNotification(content, title, serviceClass, exitAction, MainActivity.class);
         notificationManager.notify(id, notification);
     }
 
-    /**
-     * Overload to notify using a pre-built Notification object.
-     */
     public void notify(int id, Notification notification) {
         notificationManager.notify(id, notification);
     }
 
-    /**
-     * Cancels a notification.
-     */
     public void cancel(int id) {
         notificationManager.cancel(id);
     }
 
-    /**
-     * Creates a foreground notification.
-     */
     public Notification createForegroundNotification(String content, String title, Class<?> serviceClass, String exitAction, Class<?> targetActivity) {
         Intent intent = new Intent(context, targetActivity);
         intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -99,7 +79,6 @@ public class NotificationUtils {
                 .setOngoing(true)
                 .setContentIntent(pendingIntent);
 
-        // Add "Exit" button only if services and action are provided
         if (serviceClass != null && exitAction != null) {
             Intent stopIntent = new Intent(context, serviceClass);
             stopIntent.setAction(exitAction);
@@ -112,29 +91,14 @@ public class NotificationUtils {
         return builder.build();
     }
 
-    /**
-     * Overload of createForegroundNotification() with default target activity.
-     */
     public Notification createForegroundNotification(String content, String title, Class<?> serviceClass, String exitAction) {
         return createForegroundNotification(content, title, serviceClass, exitAction, MainActivity.class);
     }
 
-    /**
-     * Overload of createForegroundNotification() with default title and target activity.
-     */
     public Notification createForegroundNotification(String content, String title) {
         return createForegroundNotification(content, title, null, null, MainActivity.class);
     }
 
-    /**
-     * Create a notification channel.
-     *
-     * @param context   The context of the app.
-     * @param channelId Unique channel identifier.
-     * @param name      Visible channel name for the user.
-     * @param importance Importance level (e.g., NotificationManager.IMPORTANCE_LOW).
-     * @param desc      Channel description (optional).
-     */
     public void createNotificationChannel(Context context, String channelId, String name, int importance, String desc) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
@@ -152,16 +116,10 @@ public class NotificationUtils {
         }
     }
 
-    /**
-     * Overload of createNotificationChannel() without description.
-     */
     public void createNotificationChannel(Context context, String channelId, String name, int importance) {
         createNotificationChannel(context, channelId, name, importance, "");
     }
 
-    /**
-     * Overload of createNotificationChannel() using default values.
-     */
     public void createNotificationChannel() {
         createNotificationChannel(
                 context,
@@ -172,18 +130,9 @@ public class NotificationUtils {
         );
     }
 
-    /**
-     * Generate a unique ID based on the package name and the given string
-     * to avoid conflicts with other forks/flavors.
-     *
-     * @param context             The context of the app for getting the package name.
-     * @param notificationIDName A string that identifies the notification and is used
-     *                           to generate a unique ID.
-     * @return A unique integer identifier.
-     */
     public static int generateNotificationId(Context context, String notificationIDName) {
         String contextKey = context.getPackageName() + notificationIDName;
-        return contextKey.hashCode() & 0x7FFFFFFF; // Avoid negative IDs
+        return contextKey.hashCode() & 0x7FFFFFFF;
     }
 }
 

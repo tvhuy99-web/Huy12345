@@ -69,7 +69,7 @@ int main(int argc,char **argv) {
         BOOL disabled=hook_kill_switch_active();
         if(np!=pid || nt!=tid || disabled || (installed_pid && target_paused(pauses,installed_pid))
            || (!ch && installed_pid)) {
-            if(!detach())continue; /* Do not acknowledge a hook that could still be installed. */
+            if(!detach())continue;
             installed_pid=0;
             if(ch)UnmapViewOfFile(ch);
             if(mapping)CloseHandle(mapping);
@@ -87,7 +87,7 @@ int main(int argc,char **argv) {
             if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(mapping);mapping=NULL;continue;}
             ch=(WinlatorHookChannel *)MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(*ch));
             if(ch){memset(ch,0,sizeof(*ch));ch->magic=WINLATOR_HOOK_MAGIC;ch->pid=pid;ch->tid=tid;}
-            if(ch)installed_pid=pid; /* Even a partial install must be detached. */
+            if(ch)installed_pid=pid;
             if(!ch || !install(tid)) {
                 if(ch)UnmapViewOfFile(ch);
                 CloseHandle(mapping);ch=NULL;mapping=NULL;continue;

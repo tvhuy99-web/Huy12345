@@ -11,7 +11,6 @@ public final class NvdaDiagnosticLog {
     private long cachedSecond=-1;
     private String secondText;
     private static final java.util.regex.Pattern UNSAFE_CATEGORY=java.util.regex.Pattern.compile("[^a-zA-Z0-9_.-]");
-    // Several events usually share a timestamp. Format the date just once per second.
     private String timestamp() {
         long now=System.currentTimeMillis();
         if(now/1000!=cachedSecond) {
@@ -37,8 +36,6 @@ public final class NvdaDiagnosticLog {
     public static boolean current(String expected) {
         return expected!=null && INSTANCE.enabled && expected.equals(INSTANCE.epoch);
     }
-    // Same-thread CPU excludes scheduling and blocking. The difference also
-    // includes I/O and clock granularity, not a measurement of hardware limits.
     static String cost(long elapsedNs,long cpuNs) {
         String wall="; wallUs="+elapsedNs/1000;
         return cpuNs<0||cpuNs>elapsedNs?wall:wall+"; cpuUs="+cpuNs/1000+"; nonCpuUs="+(elapsedNs-cpuNs)/1000;

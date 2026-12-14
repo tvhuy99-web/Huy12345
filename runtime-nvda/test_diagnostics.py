@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise production diagnostic methods without requiring NVDA/Wine for these unit checks."""
 import ast
 from collections import deque
 from pathlib import Path

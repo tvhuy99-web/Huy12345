@@ -19,7 +19,6 @@ public class MainActivityStartupPermissionTest {
         int installs;
         @Override boolean requestAppPermissions() { return pendingPermission; }
         @Override void installSystemFilesIfNeeded() { installs++; }
-        // Isolate permission handling from unrelated container list rendering.
         @Override public void showFragment(Fragment fragment) {}
     }
 

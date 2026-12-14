@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Win32 system dialog reader, classifier, speech formatter, and multi-page wizard tracker.
-
-Implements sections 2.4 and 2.5:
-- classify_dialog(hwnd, class_name, title, controls)
-- read_dialog_snapshot(hwnd, user32=None, ...)
-- format_dialog_speech(snapshot)
-- WizardPageTracker
-"""
 from __future__ import annotations
 
 import ctypes
@@ -14,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 import hashlib
 import re
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from win32_labels import (
     BS_DEFPUSHBUTTON,
@@ -23,7 +15,6 @@ from win32_labels import (
     ES_PASSWORD,
     GWL_STYLE,
     SMTO_ABORTIFHUNG,
-    WS_VISIBLE,
     extract_control_states,
     resolve_control_label,
 )
@@ -176,7 +167,6 @@ _LINK_CLASSES = frozenset({"syslink"})
 
 @dataclass
 class DialogSnapshot:
-    """Bounded, privacy-safe snapshot of a Win32 system dialog."""
 
     hwnd: int
     class_name: str = ""
@@ -199,7 +189,6 @@ class DialogSnapshot:
 
 @dataclass
 class WizardPageUpdate:
-    """Result of tracking a multi-page wizard/installer dialog update."""
 
     hwnd: int
     is_first_page: bool
@@ -391,10 +380,6 @@ def classify_dialog(
     title: str,
     controls: Sequence[Any],
 ) -> str:
-    """Classify a dialog into one of:
-    'messagebox', 'open_save', 'property_sheet', 'installer',
-    'confirm_error_dialog', or 'generic_dialog'.
-    """
     cls_low = _clean_text(class_name).lower()
     title_low = _clean_text(title).lower()
 
@@ -522,7 +507,6 @@ def read_dialog_snapshot(
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
     clock: Callable[[], float] = time.monotonic,
 ) -> DialogSnapshot:
-    """Safely collect bounded dialog metadata without reading Edit/password values."""
     u32 = _get_user32(user32)
     if not u32 or not hwnd:
         return DialogSnapshot(hwnd=int(hwnd or 0))
@@ -631,8 +615,6 @@ def read_dialog_snapshot(
             })
             continue
 
-        # Only known labels, links and buttons expose safe descriptive text.
-        # Never query an unknown owner-drawn/custom input for its contents.
         text_classes = _STATIC_CLASSES | _LINK_CLASSES | {"button", "tbutton", "tbitbtn", "tcheckbox", "tradiobutton", "tgroupbox"}
         remaining_ms = max(1, min(80, int((deadline - clock()) * 1000)))
         raw_text = (_get_window_text(u32, child, max_chars=min(512, char_budget), timeout_ms=remaining_ms)
@@ -724,7 +706,6 @@ def read_dialog_snapshot(
 
 
 def format_dialog_speech(snapshot: DialogSnapshot) -> str:
-    """Format a DialogSnapshot into concise, clear Vietnamese speech."""
     parts: List[str] = []
 
     type_prefix = {
@@ -773,7 +754,6 @@ def format_dialog_speech(snapshot: DialogSnapshot) -> str:
 
 
 def _compute_page_signature(snapshot: DialogSnapshot) -> str:
-    """Compute a stable page content hash excluding focus-only changes."""
     payload_parts: List[str] = [
         f"title:{snapshot.title.strip()}",
         f"type:{snapshot.dialog_type}",
@@ -795,12 +775,6 @@ def _compute_page_signature(snapshot: DialogSnapshot) -> str:
 
 
 class WizardPageTracker:
-    """Tracks multi-page wizard/installer dialogs keyed by HWND.
-
-    Detects Next/Back page transitions even when the `#32770` HWND stays
-    identical, returns only newly added content on page changes, and suppresses
-    re-reading when only focus moves between controls on the same page.
-    """
 
     def __init__(self) -> None:
         self._pages: Dict[int, Tuple[str, DialogSnapshot]] = {}

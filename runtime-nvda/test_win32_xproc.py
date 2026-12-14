@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_xproc.py."""
 from __future__ import annotations
 
 import ctypes
@@ -12,7 +11,6 @@ import win32_xproc as xproc
 
 
 class _FakeKernel32:
-    """In-memory mock of kernel32.dll for Linux/unit-test execution."""
 
     def __init__(
         self,
@@ -121,7 +119,6 @@ class _FakeKernel32:
 
 
 class _FakeUser32:
-    """In-memory mock of user32.dll for SendMessageTimeoutW tests."""
 
     def __init__(self, k32: _FakeKernel32, *, pid: int = 4242, timeout: bool = False) -> None:
         self.k32 = k32
@@ -182,7 +179,6 @@ class _FakeUser32:
 
 
 class TestStructABISizes(unittest.TestCase):
-    """Verify exact Windows x86 (32-bit) and x64 (64-bit) ABI struct sizes."""
 
     def test_32bit_struct_sizes(self) -> None:
         self.assertEqual(ctypes.sizeof(xproc.LVITEMW_32), 60)
@@ -208,7 +204,6 @@ class TestStructABISizes(unittest.TestCase):
 
 
 class TestDetectProcessArch(unittest.TestCase):
-    """Verify IsWow64Process2 and Wine IsWow64Process fallback."""
 
     def test_is_wow64_process2_wow64_x86_on_x64(self) -> None:
         k32 = _FakeKernel32(
@@ -271,7 +266,6 @@ class TestDetectProcessArch(unittest.TestCase):
 
 
 class TestRemoteMemoryGuard(unittest.TestCase):
-    """Verify minimal rights, 64KB cap, normal free, and leak-on-timeout."""
 
     def setUp(self) -> None:
         xproc.RemoteMemoryGuard.clear_stats()
@@ -353,7 +347,6 @@ class TestRemoteMemoryGuard(unittest.TestCase):
 
 
 class TestCrossProcessReader(unittest.TestCase):
-    """Verify helper routing on arch mismatch and direct read on arch match."""
 
     def setUp(self) -> None:
         xproc.RemoteMemoryGuard.clear_stats()

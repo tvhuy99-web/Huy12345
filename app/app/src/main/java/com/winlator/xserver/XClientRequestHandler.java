@@ -20,8 +20,6 @@ import com.winlator.xserver.requests.SelectionRequests;
 import com.winlator.xserver.requests.WindowRequests;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 
 public class XClientRequestHandler implements RequestHandler {
     public static final byte RESPONSE_CODE_ERROR = 0;

@@ -76,8 +76,6 @@ public final class NvdaGestureBindings {
             default:return true;
         }
     }
-    // Reserve the entire stroke for a mapped turn unless the player
-    // opted in and the recognizer confirmed a fast straight stroke.
     boolean canPredict(int fingers,String direction) {
         return movementKey(fingers,direction,true,true)!=null;
     }
@@ -87,8 +85,6 @@ public final class NvdaGestureBindings {
     String liveMovement(int fingers,String direction,NvdaGesturePreferences settings,boolean direct,boolean quickStroke) {
         if(settings.speed==NvdaGesturePreferences.STANDARD)return null;
         boolean game=settings.speed==NvdaGesturePreferences.GAME;
-        // A tap can start the normal NVDA round trip while the finger is moving.
-        // A held key needs a synchronous press/release on the selected window.
         if(game&&settings.slide&&!direct)return null;
         boolean quick=quickStroke&&settings.quickMode();
         return movementKey(fingers,direction,game,quick);
@@ -110,8 +106,6 @@ public final class NvdaGestureBindings {
         String value=shortcutFor(action(id(fingers,direction)));
         if(value==null)return null;
         String key=value.toLowerCase(Locale.ROOT);
-        // Explicit straight strokes may use custom game letters or digits.
-        // Never accelerate chords, commands, holds or destructive shortcuts.
         if(quick&&key.length()==1&&"abcdefghijklmnopqrstuvwxyz0123456789".contains(key))return key;
         switch(key) {
             case "up":case "down":case "left":case "right":return key;

@@ -2,8 +2,6 @@
 #define WINLATOR_SPEECH_XML_H
 #include <wctype.h>
 
-// Keep the existing local plain-text path for basic XML, long messages and
-// mark callbacks. Never split an XML document between transport frames.
 static inline BOOL ws_rich_xml(const wchar_t *text) {
     if(wcslen(text)>3000)return FALSE;
     for(const wchar_t *p=text;(p=wcschr(p,L'<'))!=NULL;p++) {
@@ -94,8 +92,6 @@ static inline size_t shim_decode_xml_entity(const wchar_t *src, size_t len, size
     return 0;
 }
 
-// Extract spoken text without expanding external entities. Preserve literal
-// comparisons in game messages and keep adjacent paragraphs apart.
 static inline wchar_t *ws_xml_text(const wchar_t *src) {
     size_t len=wcslen(src),j=0;
     wchar_t *out=malloc((len+1)*sizeof(*out));

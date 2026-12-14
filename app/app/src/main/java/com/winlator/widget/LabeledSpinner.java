@@ -6,7 +6,6 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.appcompat.widget.AppCompatSpinner;
 
-/** Preserve both a compact field label and its current selection for screen readers. */
 public class LabeledSpinner extends AppCompatSpinner {
     public LabeledSpinner(Context context) { this(context, null); }
     public LabeledSpinner(Context context, AttributeSet attrs) { super(context, attrs); }

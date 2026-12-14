@@ -2,8 +2,6 @@
 #define WINLATOR_PCM_H
 #include "winlator_speech_common.h"
 
-// The synthesizer may take several seconds. A purge or shutdown should
-// also interrupt a render that has not delivered its first sample yet.
 static inline BOOL ws_pcm_read(SOCKET sock,char *dst,int length,HANDLE cancel,ULONGLONG deadline) {
     if(!cancel)return ws_recv_all(sock,dst,length);
     while(length>0) {
@@ -40,7 +38,6 @@ static inline void *ws_render_pcm(HANDLE cancel,int rate,int pitch,int volume,in
     if (g_ws_lock_ready) LeaveCriticalSection(&g_ws_lock);
     if (!ready) return NULL;
 
-    // Independent connection so a synchronous render never stalls stop or live speech.
     SOCKET sock=ws_open_authenticated(port,token);
     if (sock==INVALID_SOCKET) return NULL;
     DWORD timeout=15000;
@@ -75,7 +72,6 @@ static inline void *ws_render_pcm(HANDLE cancel,int rate,int pitch,int volume,in
         pcm=NULL;
         goto done;
     }
-    // PCM is returned to the game mixer. Apply only an explicit game gain.
     if(volume>=0 && volume<100) {
         if(bits==16) {
             int16_t *samples=(int16_t *)pcm;
@@ -95,8 +91,6 @@ done:
     return pcm;
 }
 
-// Convert whole interleaved PCM frames with linear interpolation and a
-// bounded output buffer. 8-bit PCM is unsigned, 16-bit PCM is signed.
 static inline int ws_sample(const unsigned char *p,int bits,int channels,int out_channels,int c) {
     int a=bits==8?((int)p[0]-128)*256:((const int16_t *)p)[0];
     if(channels==1)return a;

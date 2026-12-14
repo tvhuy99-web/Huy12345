@@ -90,9 +90,6 @@ jobs:
           sources="$RUNNER_TEMP/wine-apt.sources.list"
           apt_opts=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o "Dir::Cache::archives=$cache" -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60)
           packages=(gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-posix wine wine64 wine32:i386 xvfb xauth fonts-wine p7zip-full pulseaudio xdotool)
-          # Use a dedicated source list rather than editing runner-managed files.
-          # apt verifies the signed Ubuntu indexes and package hashes, including
-          # restored .deb files. Keep completed downloads across mirror attempts.
           download_packages() {
             local mirror="$1"
             printf 'deb [arch=amd64,i386] %s noble main universe restricted multiverse\ndeb [arch=amd64,i386] %s noble-updates main universe restricted multiverse\ndeb [arch=amd64,i386] https://security.ubuntu.com/ubuntu/ noble-security main universe restricted multiverse\n' "$mirror" "$mirror" > "$sources"
@@ -166,9 +163,6 @@ jobs:
         if: steps.tested-runtime.outputs.cache-hit != 'true'
         run: |
           pulseaudio --start --exit-idle-time=-1
-          # A known intermittent Wine heap abort in the Cancel fixture has
-          # occurred even on previously passing commits. Require a complete
-          # clean probe in a fresh prefix; never accept the failed attempt.
           set -o pipefail
           for attempt in 1 2; do
             log="$RUNNER_TEMP/nvda-probe-attempt-${attempt}.log"
@@ -233,8 +227,6 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          # This workflow runs on trusted pushes/dispatches, not pull requests.
-          # Allow the preview branch to retain downloaded dependencies.
           cache-read-only: false
       - name: Restore predownloaded Robolectric SDKs
         id: robolectric-sdk
@@ -264,8 +256,6 @@ jobs:
         working-directory: app
         shell: bash
         run: |
-          # Retry only temporary HTTP dependency-download failures, not test
-          # failures or compilation errors. A successful full run is required.
           for attempt in 1 2 3; do
             log="$RUNNER_TEMP/android-gradle-attempt-${attempt}.log"
             if bash gradlew --no-daemon --stacktrace testReleaseUnitTest assembleRelease 2>&1 | tee "$log"; then
@@ -328,8 +318,6 @@ jobs:
               assert not any('winlatorTestGuard' in name or 'test_no_injection_plugin' in name or 'wfm-delayed-test' in name for name in apk.namelist())
               assert b'class SynthDriver' in apk.read('assets/nvda/winlatorAndroid.py')
               assert apk.read('assets/nvda/winlatorStartup.py') == pathlib.Path('runtime-nvda/winlatorStartup.py').read_bytes()
-              # Every tested NVDA runtime asset must be present byte-for-byte,
-              # not just the launcher and ZIP checked above.
               for row in pathlib.Path('.ci-tested-runtime/sha256.txt').read_text().splitlines():
                   expected, filename = row.split('  ', 1)
                   asset = pathlib.Path(filename).relative_to('app/app/src/main/assets').as_posix()

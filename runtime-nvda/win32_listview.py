@@ -1,14 +1,8 @@
 #!/usr/bin/env python3
-"""Shared SysListView32 cross-process reader and Vietnamese speech formatter.
-
-Uses CrossProcessReader (from win32_xproc.py) for pointer-bearing messages
-(LVM_GETITEMTEXTW, HDM_GETITEMW) across 32-bit and 64-bit processes, and
-SendMessageTimeoutW / GetWindowLongW for scalar queries.
-"""
 from __future__ import annotations
 
 import ctypes
-from typing import Any, List, Optional
+from typing import List, Optional
 
 from win32_xproc import (
     CrossProcessReader,
@@ -56,7 +50,6 @@ MAX_COLUMNS = 16
 
 
 def _to_signed_int32(value: int) -> int:
-    """Convert an unsigned LRESULT/DWORD to a signed 32-bit integer."""
     return ctypes.c_int32(int(value) & 0xFFFFFFFF).value
 
 
@@ -68,7 +61,6 @@ def _send_message_timeout(
     lparam: int = 0,
     timeout_ms: int = 2000,
 ) -> int:
-    """Send a scalar window message via SendMessageTimeoutW."""
     result = ctypes.c_size_t(0)
     ok = api.user32.SendMessageTimeoutW(
         hwnd,
@@ -97,7 +89,6 @@ def _detect_view_mode(
     style: int,
     timeout_ms: int,
 ) -> str:
-    """Determine ListView view mode ('details', 'list', 'icon', 'small_icon', 'tile')."""
     style_type = style & LVS_TYPEMASK
     style_map = {
         LVS_ICON: "icon",
@@ -131,7 +122,6 @@ def _read_report_columns(
     pid: int,
     timeout_ms: int,
 ) -> tuple[str, Optional[str]]:
-    """Read primary item text and up to MAX_COLUMNS report columns with headers."""
     primary_text = reader.read_listview_item_text(hwnd, item_index, subitem=0, pid=pid)
 
     header_hwnd = _send_message_timeout(api, hwnd, LVM_GETHEADER, 0, 0, timeout_ms=timeout_ms)
@@ -168,7 +158,6 @@ def read_listview_focus(
     api: Optional[Win32API] = None,
     timeout_ms: Optional[int] = None,
 ) -> Win32ControlInfo:
-    """Read the focused/selected item and metadata from a SysListView32 control."""
     if hwnd <= 0:
         raise ValueError(f"Invalid window handle: {hwnd}")
 
@@ -324,7 +313,6 @@ def _extract_selected_count(states: List[str]) -> int:
 
 
 def format_listview_speech(info: Win32ControlInfo) -> str:
-    """Format a Win32ControlInfo from read_listview_focus into concise Vietnamese speech."""
     if info.child_count == 0 or "empty" in info.states:
         return "Danh sách trống"
 

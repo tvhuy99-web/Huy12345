@@ -53,8 +53,6 @@ __declspec(dllexport) BOOL WINAPI winlator_native_hooks_install(void);
 __declspec(dllexport) void WINAPI winlator_native_hooks_uninstall(void);
 __declspec(dllexport) BOOL WINAPI winlator_native_hooks_uninstall_checked(void);
 
-/* A per-NVDA-process suspension table, identical in x86 and x64.
- * Each slot is published with pid last; ack fields contain its generation. */
 #define WINLATOR_HOOK_PAUSE_SLOTS 8
 typedef struct {
     volatile LONG pid, generation, ack_x86, ack_x64;

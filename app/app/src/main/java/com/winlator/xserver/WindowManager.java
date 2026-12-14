@@ -32,7 +32,6 @@ public class WindowManager extends XResourceManager {
     private void changeFocus(Window next) {
         if(next==focusedWindow)return;
         Runnable release=beforeFocusChange;
-        // Release while the previous window is still the key event target.
         if(release!=null)release.run();
         focusedWindow=next;
     }

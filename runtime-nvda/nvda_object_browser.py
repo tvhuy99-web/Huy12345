@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Bounded multi-level MSAA/UIA + Win32 object browser and standard activator.
-
-Implements:
-- 3.1: ObjectBrowser with nested Win32 + MSAA/UIA traversal bounded by
-  max_items=96, max_depth=6, and time_budget=0.25s with incremental continuation,
-  visibility/interactivity prioritization, deduplication by (hwnd, child_id,
-  role, name), password protection, and automatic refresh on (root_hwnd, pid,
-  structure_sig) changes.
-- 3.2: activate_browsed_object with pre-action re-verification (GetAncestor,
-  IsWindowVisible, IsWindowEnabled, GetDlgCtrlID, class/role) and standard
-  per-control activation without fabricating success.
-- 3.5: Automatic Win32 fallback (via win32_common_controls) when MSAA/UIA data
-  is missing, without changing focus or triggering actions during browsing.
-"""
 from __future__ import annotations
 
 from collections import deque
@@ -50,7 +36,6 @@ DEFAULT_TIME_BUDGET = 0.25
 
 @dataclass
 class BrowsedObject:
-    """Normalized entry discovered by ObjectBrowser."""
 
     hwnd: int
     child_id: int = 0
@@ -85,7 +70,6 @@ class BrowsedObject:
 
 @dataclass
 class BrowseResult:
-    """Result of a bounded ObjectBrowser pass."""
 
     items: List[BrowsedObject]
     has_more: bool
@@ -98,7 +82,6 @@ class BrowseResult:
 
 @dataclass
 class ActivationResult:
-    """Outcome of activate_browsed_object."""
 
     ok: bool
     reason: str
@@ -146,7 +129,6 @@ def _send_msg(
 
 
 def _iter_child_hwnds(u32: Any, parent_hwnd: int) -> List[int]:
-    """Enumerate direct child HWNDs without changing focus."""
     if not hasattr(u32, "GetWindow"):
         return []
     children: List[int] = []
@@ -170,7 +152,6 @@ def _is_protected_node(role: str, states: Sequence[str], style: int) -> bool:
 
 
 class ObjectBrowser:
-    """Bounded, incremental multi-level browser across Win32 and MSAA/UIA trees."""
 
     def __init__(
         self,
@@ -375,7 +356,6 @@ class ObjectBrowser:
         continue_existing: bool = False,
         force_refresh: bool = False,
     ) -> BrowseResult:
-        """Browse Win32 + MSAA/UIA hierarchy within bounded items, depth, and time."""
         session = (int(root_hwnd), int(pid), structure_sig)
         refreshed = False
 
@@ -451,7 +431,6 @@ class ObjectBrowser:
 def _verify_entry_target(
     u32: Any, entry: BrowsedObject, root_hwnd: int
 ) -> Optional[str]:
-    """Return None if valid, or an error reason string if stale/invalid."""
     hwnd = int(entry.hwnd)
     if hwnd <= 0:
         if entry.do_action is not None:
@@ -501,7 +480,6 @@ def activate_browsed_object(
     user32: Any = None,
     focus_fn: Optional[Callable[[int], bool]] = None,
 ) -> ActivationResult:
-    """Re-verify target validity and execute standard activation for its control role."""
     u32 = _resolve_user32(user32)
     err = _verify_entry_target(u32, entry, root_hwnd)
     if err is not None:

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_listview.py."""
 from __future__ import annotations
 
 import ctypes
@@ -13,7 +12,6 @@ from winlator_safe_query import Win32ControlInfo
 
 
 class _FakeKernel32:
-    """In-memory mock of kernel32.dll supporting RemoteMemoryGuard."""
 
     def __init__(self) -> None:
         self.last_error = 0
@@ -71,7 +69,6 @@ class _FakeKernel32:
 
 
 class _FakeListViewUser32:
-    """In-memory mock of user32.dll for SysListView32 + SysHeader32."""
 
     def __init__(
         self,

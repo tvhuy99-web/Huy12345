@@ -4,7 +4,6 @@ import android.content.SharedPreferences;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Settings only. A direct-input window is valid in its original session only. */
 public final class NvdaSettingsBackup {
     private NvdaSettingsBackup() {}
 
@@ -44,7 +43,6 @@ public final class NvdaSettingsBackup {
         return n;
     }
 
-    // Only stage writes. EnvironmentBackup commits once all settings and files are valid.
     public static void restore(SharedPreferences.Editor editor,JSONObject data) throws JSONException {
         for(String key:new String[]{NvdaController.AUTO_START,NvdaController.TOUCH_MODE,NvdaController.AUTO_EDIT_DIALOG,
                 NvdaGesturePreferences.RISKY_RECOVERY,NvdaAndroidSpeech.PREF_CUSTOM_PARAMS})
@@ -58,7 +56,6 @@ public final class NvdaSettingsBackup {
         for(String key:new String[]{NvdaAndroidSpeech.PREF_ENGINE,NvdaAndroidSpeech.PREF_LANGUAGE,NvdaAndroidSpeech.PREF_VOICE})
             editor.putString(key,data.getString(key));
 
-        // Missing fields in older archives must leave the user's current choices alone.
         String hold=NvdaKeySender.PREF_KEY_HOLD_MS,speed=NvdaGesturePreferences.SPEED;
         if(data.has(hold))editor.putInt(hold,level(data,hold,100));
         if(data.has(speed))editor.putInt(speed,level(data,speed,NvdaGesturePreferences.GAME));

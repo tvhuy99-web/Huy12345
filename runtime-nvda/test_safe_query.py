@@ -1,5 +1,3 @@
-"""Unit tests for winlator_safe_query."""
-
 import json
 import threading
 import time
@@ -8,7 +6,6 @@ import unittest
 from winlator_safe_query import (
     FocusToken,
     MASKED_VALUE,
-    QueryBudget,
     QueryCache,
     QueryStatus,
     SafeQueryExecutor,

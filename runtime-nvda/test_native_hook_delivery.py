@@ -1,4 +1,3 @@
-"""Require an actual native event received by bundled NVDA across processes."""
 import json
 from pathlib import Path
 import subprocess

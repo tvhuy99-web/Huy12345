@@ -263,8 +263,6 @@ static inline BOOL hook_is_excluded_process(void) {
     DWORD len=GetModuleFileNameW(NULL,path,MAX_PATH);
     return len==0 || len>=MAX_PATH || hook_is_excluded_path(path);
 }
-/* Nested owner-disabled modal loops are sensitive to injected callbacks
- * in Wine. Native NVDA/Win32 dialog reading remains available. */
 static inline BOOL hook_is_owned_modal(HWND hwnd) {
     if (!hwnd) return FALSE;
     HWND owner = GetWindow(hwnd, GW_OWNER);

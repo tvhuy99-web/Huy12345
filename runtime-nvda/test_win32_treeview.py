@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_treeview.py."""
 from __future__ import annotations
 
 import ctypes
@@ -23,7 +22,6 @@ class _Node:
 
 
 class _FakeKernel32:
-    """In-memory mock of kernel32.dll for same-arch and timeout tests."""
 
     def __init__(self) -> None:
         self.last_error = 0
@@ -85,7 +83,6 @@ class _FakeKernel32:
 
 
 class _FakeTreeUser32:
-    """In-memory mock of user32.dll for SysTreeView32 messages."""
 
     def __init__(
         self,

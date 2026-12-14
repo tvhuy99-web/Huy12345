@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Send the same protocol as Android, assert actual Windows state and NVDA speech."""
 import json
 import os
 from pathlib import Path

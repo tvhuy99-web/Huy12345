@@ -43,10 +43,8 @@
     <string name="cancel">Cancel</string>
     <string name="untitled">Untitled</string>
     <string name="no_profile_selected">No profile selected</string>
-    <string name="no_profile_found">No profile found</string>
     <string name="do_you_want_to_remove_this_profile">Do you want to remove this profile?</string>
     <string name="do_you_want_to_duplicate_this_profile">Do you want to duplicate this profile?</string>
-    <string name="do_you_want_to_duplicate_this_preset">Do you want to duplicate this preset?</string>
     <string name="do_you_want_to_remove_this_container">Do you want to remove this container?</string>
     <string name="do_you_want_to_duplicate_this_container">Do you want to duplicate this container?</string>
     <string name="do_you_want_to_remove_this_file">Do you want to remove this file?</string>
@@ -60,7 +58,6 @@
     <string name="disabled">Disabled</string>
     <string name="container">Container</string>
     <string name="screen_size">Screen Size</string>
-    <string name="skip_graphics_rendering">Skip graphics rendering (Performance mode)</string>
     <string name="graphics_performance_mode">Display and performance mode</string>
     <string name="graphics_mode_normal">Normal display</string>
     <string name="graphics_mode_compatible">Hidden display – High compatibility</string>
@@ -161,7 +158,6 @@
     <string name="width">Width</string>
     <string name="height">Height</string>
     <string name="old">old</string>
-    <string name="_new">new</string>
     <string name="task_manager">Task Manager</string>
     <string name="process_name">Process Name</string>
     <string name="pid" translatable="false">PID</string>
@@ -179,8 +175,6 @@
     <string name="downloading_file">Downloading File...</string>
     <string name="a_network_error_occurred">A network error occurred</string>
     <string name="copy">Copy</string>
-    <string name="installed_version">Installed Version</string>
-    <string name="unable_to_download_file">Unable to download file</string>
     <string name="stability">Stability</string>
     <string name="conservative">Conservative</string>
     <string name="intermediate">Intermediate</string>
@@ -353,11 +347,9 @@
     <string name="startup_selection_normal">Normal (Load all services)</string>
     <string name="startup_selection_essential">Essential (Load only essential services)</string>
     <string name="startup_selection_aggressive">Aggressive (Load minimal services)</string>
-    <string name="both">Both</string>
     <string name="low_latency">Low Latency</string>
     <string name="power_saving">Power Saving</string>
     <string name="player">Player</string>
-    <string name="gamepad">Gamepad</string>
     <string name="enable_vibration">Enable Vibration</string>
     <string name="mode">Mode</string>
     <string name="external_controller">External Controller</string>
@@ -376,7 +368,6 @@
     <string name="fgs_notification_content_else">Winlator is running in the background</string>
     <string name="save_mem_on_run_from_steam">Save memory on run from Steam</string>
     <string name="present_mode">Present Mode</string>
-    <!-- Localized notification and credits labels. -->
     <string name="foreground_service_channel_name">Winlator Foreground Service</string>
     <string name="credit_glibc"><![CDATA[GLIBC Patches by (<a href="https://github.com/termux-pacman/glibc-packages">Termux Pacman</a>)]]></string>
     <string name="credit_wine"><![CDATA[Wine (<a href="https://www.winehq.org">winehq.org</a>)]]></string>

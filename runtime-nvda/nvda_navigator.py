@@ -1,25 +1,14 @@
 #!/usr/bin/env python3
-"""Standard NVDA object navigation (3.3) and screen-reading utilities (3.4).
-
-Provides:
-- Section 3.3 (Object Navigation):
-  nav_current, nav_next, nav_previous, nav_parent, nav_first_child,
-  nav_to_focus, focus_to_nav, nav_activate
-- Section 3.4 (Screen Reading Utilities):
-  read_status_bar, read_current_window, say_all, toggle_browse_mode,
-  read_current_line, read_current_word, read_current_char
-"""
 from __future__ import annotations
 
 import ctypes
 from dataclasses import dataclass
 import importlib
-from typing import Any, Optional
+from typing import Any
 
 
 @dataclass
 class NavigatorResult:
-    """Structured result of an NVDA navigation or screen-reading command."""
 
     ok: bool
     message: str
@@ -162,7 +151,6 @@ def nav_current(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Read the current navigator object (name, role, states, and non-protected value)."""
     api = _load_module("api", api_mod)
     if api is None or not hasattr(api, "getNavigatorObject"):
         msg = "Không thể truy cập đối tượng điều hướng NVDA."
@@ -243,7 +231,6 @@ def nav_next(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Move navigator object to `obj.next`."""
     return _nav_move(
         "next",
         "Không có đối tượng tiếp theo.",
@@ -261,7 +248,6 @@ def nav_previous(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Move navigator object to `obj.previous`."""
     return _nav_move(
         "previous",
         "Không có đối tượng trước đó.",
@@ -279,7 +265,6 @@ def nav_parent(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Move navigator object to `obj.parent`."""
     return _nav_move(
         "parent",
         "Không có đối tượng cha.",
@@ -297,7 +282,6 @@ def nav_first_child(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Move navigator object to `obj.firstChild`."""
     return _nav_move(
         "firstChild",
         "Không có đối tượng con.",
@@ -315,7 +299,6 @@ def nav_to_focus(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Move navigator object to the current focus object (`api.getFocusObject()`)."""
     api = _load_module("api", api_mod)
     if api is None or not hasattr(api, "getFocusObject") or not hasattr(api, "setNavigatorObject"):
         msg = "Không thể truy cập tiêu điểm NVDA."
@@ -353,7 +336,6 @@ def focus_to_nav(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Move keyboard focus to the current navigator object (`nav.setFocus()`)."""
     api = _load_module("api", api_mod)
     if api is None or not hasattr(api, "getNavigatorObject"):
         msg = "Không thể truy cập đối tượng điều hướng NVDA."
@@ -408,7 +390,6 @@ def nav_activate(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Activate the current navigator object (`nav.doAction()`)."""
     api = _load_module("api", api_mod)
     if api is None or not hasattr(api, "getNavigatorObject"):
         msg = "Không thể truy cập đối tượng điều hướng NVDA."
@@ -499,7 +480,6 @@ def read_status_bar(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Read the status bar via NVDA `reportStatusLine` or fallback to `msctls_statusbar32`."""
     gc = _load_module("globalCommands", global_commands_mod)
     commands = getattr(gc, "commands", None) if gc is not None else None
     if commands is not None and hasattr(commands, "script_reportStatusLine"):
@@ -542,7 +522,6 @@ def read_current_window(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Read the current foreground window title/summary."""
     gc = _load_module("globalCommands", global_commands_mod)
     commands = getattr(gc, "commands", None) if gc is not None else None
     if commands is not None and hasattr(commands, "script_title"):
@@ -578,7 +557,6 @@ def say_all(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Start continuous reading via NVDA `sayAll`, protecting password fields."""
     api = _load_module("api", api_mod)
     focus = None
     if api is not None and hasattr(api, "getFocusObject"):
@@ -634,7 +612,6 @@ def toggle_browse_mode(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Toggle between browse mode and focus mode (`treeInterceptor.passThrough`)."""
     api = _load_module("api", api_mod)
     target = None
     ti = None
@@ -758,7 +735,6 @@ def read_current_line(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Read the current line via `TextInfo` (`UNIT_LINE`), blocking protected password fields."""
     return _read_text_unit(
         "UNIT_LINE",
         api_mod=api_mod,
@@ -777,7 +753,6 @@ def read_current_word(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Read the current word via `TextInfo` (`UNIT_WORD`), blocking protected password fields."""
     return _read_text_unit(
         "UNIT_WORD",
         api_mod=api_mod,
@@ -796,7 +771,6 @@ def read_current_char(
     ui_mod: Any = None,
     speak: bool = True,
 ) -> NavigatorResult:
-    """Read the current character via `TextInfo` (`UNIT_CHARACTER`), blocking protected password fields."""
     return _read_text_unit(
         "UNIT_CHARACTER",
         api_mod=api_mod,

@@ -1,24 +1,9 @@
 #!/usr/bin/env python3
-"""NVDA native object overlay, per-app UIA timeout guard, and Browse Mode navigator.
-
-Implements:
-- 4.1: WinlatorNativeOverlay & should_apply_overlay(obj, cls_list, role_fn=...)
-  to supplement missing/unknown NVDA object attributes without overwriting valid
-  NVDA data, without replacing IAccessibleChildID != 0 children with HWND data,
-  without exposing ES_PASSWORD/PROTECTED values, and without heavy VirtualAllocEx
-  calls inside frequent property getters.
-- 4.2: UIAConfigGuard tracking consecutive UIA timeouts/errors per
-  (process_name, window_class) and isolating only the hanging target to MSAA/Win32
-  fallback.
-- 4.5: BrowseModeNavigator validating active treeInterceptor (VirtualBuffer /
-  Browse Mode) and navigating headings, links, buttons, form fields, lists,
-  tables, and paragraphs forward/backward.
-"""
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from win32_common_controls import (
     BM_GETCHECK,
@@ -33,7 +18,7 @@ from win32_common_controls import (
     WS_DISABLED,
     classify_control_family,
 )
-from win32_xproc import SMTO_ABORTIFHUNG, Win32API, _decode_utf16_z
+from win32_xproc import SMTO_ABORTIFHUNG, _decode_utf16_z
 from winlator_safe_query import MASKED_VALUE
 
 
@@ -120,7 +105,6 @@ def should_apply_overlay(
     cls_list: Sequence[type],
     role_fn: Optional[Callable[[Any], Any]] = None,
 ) -> bool:
-    """Return True only when NVDA's native object is missing role/name on an HWND root."""
     if WinlatorNativeOverlay in cls_list:
         return False
 
@@ -142,12 +126,6 @@ def should_apply_overlay(
 
 
 class WinlatorNativeOverlay:
-    """Lightweight NVDAObject overlay supplementing missing Win32 metadata safely.
-
-    Never overwrites valid NVDA attributes, never uses HWND data for
-    IAccessibleChildID != 0, never exposes ES_PASSWORD/PROTECTED values,
-    and never performs VirtualAllocEx cross-process allocations.
-    """
 
     def __init__(
         self,
@@ -179,7 +157,6 @@ class WinlatorNativeOverlay:
         return 0
 
     def _light_win32_snapshot(self) -> Dict[str, Any]:
-        """Collect lightweight in-process/marshaled Win32 info (no VirtualAllocEx)."""
         if self._is_child_iaccessible():
             return {}
         hwnd = self._hwnd()
@@ -323,7 +300,6 @@ class UIATargetHealth:
 
 
 class UIAConfigGuard:
-    """Tracks UIA timeouts/errors per (process_name, window_class) and isolates hangs."""
 
     def __init__(self, threshold: int = DEFAULT_UIA_TIMEOUT_THRESHOLD) -> None:
         if threshold <= 0:
@@ -381,7 +357,6 @@ class UIAConfigGuard:
 
 @dataclass(frozen=True)
 class BrowseNavResult:
-    """Outcome of a BrowseModeNavigator movement."""
 
     ok: bool
     element_type: str
@@ -392,7 +367,6 @@ class BrowseNavResult:
 
 
 class BrowseModeNavigator:
-    """Validates active treeInterceptor (Browse Mode) and navigates document elements."""
 
     def has_valid_browse_mode(self, focus_obj: Any) -> Tuple[bool, str]:
         if focus_obj is None:

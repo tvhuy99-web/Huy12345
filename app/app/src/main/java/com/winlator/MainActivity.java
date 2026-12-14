@@ -34,7 +34,7 @@ import com.winlator.core.PreloaderDialog;
 import com.winlator.xenvironment.RootFSInstaller;
 
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
-    public static final boolean DEBUG_MODE = false; // FIXME change to false
+    public static final boolean DEBUG_MODE = false;
     public static final @IntRange(from = 1, to = 19) byte CONTAINER_PATTERN_COMPRESSION_LEVEL = 9;
     public static final byte PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE = 1;
     public static final byte OPEN_FILE_REQUEST_CODE = 2;
@@ -83,8 +83,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             actionBar.setHomeActionContentDescription(R.string.touchpad_help_main_menu_title);
             onNavigationItemSelected(navigationView.getMenu().findItem(menuItemId));
             navigationView.setCheckedItem(menuItemId);
-            // RootFS is private storage; a missing permission callback must never
-            // leave startup blocked. Wait for the first usable window focus.
             requestAppPermissions();
 
             int containerId = intent.getIntExtra("container_id", 0);
@@ -104,8 +102,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
-            // Legacy storage permissions may be denied, partially granted or
-            // returned empty on newer Android versions. RootFS is app-private.
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.permissions.result",
                 "returned="+grantResults.length+"; "+storagePermissionStatus());
             if (hasWindowFocus()) startSystemSetup();
@@ -178,7 +174,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return true;
         }
         catch (RuntimeException error) {
-            // A permission dialog failure must not prevent private system setup.
             NvdaDiagnosticLog.error("startup.permissions.error", error);
             return false;
         }

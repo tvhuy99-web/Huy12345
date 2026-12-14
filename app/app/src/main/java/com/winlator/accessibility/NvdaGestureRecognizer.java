@@ -23,7 +23,6 @@ public final class NvdaGestureRecognizer {
     private boolean sliding,earlyChecked;
     private int ambiguousMoves;
     private static final int JOIN_GRACE_MS=24, QUICK_MAX_MS=180;
-    // All distances are in dp, velocities in dp per millisecond.
     private static final float ARM_DP=14, ARM_SPEED=.22f, COMMIT_SPEED=.35f;
     private String shadowEpoch,shadowDirection;
     private int shadowFingers;
@@ -40,8 +39,6 @@ public final class NvdaGestureRecognizer {
         float x,y,maximumMovement,anchorX,anchorY;
         String heading;
         boolean rejected;
-        // Only arm a prediction here. Even a batched MOVE must be checked
-        // in full before sending an irreversible key.
         void sample(long elapsed,float density,int delay) {
             if(rejected)return;
             float dx=x-startX,dy=y-startY;
@@ -244,8 +241,6 @@ public final class NvdaGestureRecognizer {
         if(still()) {
             long tapLimit=fingers==1?TAP_MAX:MULTI_TAP_MAX;
             if(duration<=tapLimit)return "tap";
-            // Match the live timer even if the UI thread only processes UP
-            // after a delay. Count only time with all fingers down together.
             if(firstLift-lastJoin<LIVE_HOLD_MS) {noteReject("chưa_đủ_một_giây");return null;}
             if(duration<=HOLD_MAX&&fingers<=3)return "hold";
             noteReject(fingers>3?"giữ_4_ngón_chưa_hỗ_trợ":"giữ_quá_lâu");
@@ -290,8 +285,6 @@ public final class NvdaGestureRecognizer {
     private boolean sameContext() {
         return sessionOwner!=null&&sessionOwner.equals(tapContext.get());
     }
-    // An earlier tap can open a menu, change the active window or arm a modifier.
-    // Never reinterpret a stroke already in progress in that new context.
     private boolean flushBeforeGesture() {
         if(pending==null)return true;
         flushPending();
@@ -351,8 +344,6 @@ public final class NvdaGestureRecognizer {
             if(triple)reason="tripleMapped";
             else if(!swipeSettings.smartDouble)reason="smartDisabled";
             else {
-                // CANCEL can be followed by system UI stealing focus.
-                // Recheck ownership and the risky-action policy after settling.
                 delay=RECOVERY_SETTLE_MS;reason="recovery";
             }
         } else {
@@ -390,8 +381,6 @@ public final class NvdaGestureRecognizer {
         if(reason!=null) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recovery.rejected","reason="+reason+"; flags="+event.getFlags());return false;}
 
         float threshold=Math.min(32*density,distance*.6f);
-        // A short three-finger system interception can include slight
-        // placement drift. Keep the limit below the shortest swipe.
         if(fingers==3&&elapsed<=90&&swipeSettings.speed==NvdaGesturePreferences.GAME)
             threshold=Math.max(threshold,slop);
         for(int i=0;i<event.getPointerCount();i++) {
@@ -415,14 +404,11 @@ public final class NvdaGestureRecognizer {
         return shadowEpoch!=null&&shadowDirection==null&&NvdaDiagnosticLog.current(shadowEpoch);
     }
     private void tryLiveSwipe(long time) {
-        // After a deferred normal binding, diagnostics can still observe
-        // a later qualifying MOVE, but must never call start() twice.
         boolean predictionOnly=earlyChecked;
         boolean shadow=shadowPending();
         if(turning||(predictionOnly&&!shadow)||liveSwipe==null||swipeSettings.speed==NvdaGesturePreferences.STANDARD
                 ||invalid||released||splitLateJoin||fingers>2||holdFired||pending!=null
                 ||time<downTime||time-downTime>swipeMax)return;
-        // Give the other finger time to join before committing a single key.
         boolean quick=swipeSettings.quickMode();
         long elapsed=time-downTime;
         boolean window=elapsed<=QUICK_MAX_MS&&(fingers==2||elapsed>=JOIN_GRACE_MS);
@@ -435,8 +421,6 @@ public final class NvdaGestureRecognizer {
         boolean pair=fingers==2;
         Trace other=pair?traces.get(splitId):null;
         if(pair) {
-            // Both fingers must travel in parallel. A pinch, stationary finger
-            // or late split tap must never start a movement key on MOVE.
             float sx=other.x-other.startX,sy=other.y-other.startY;
             if(Math.max(Math.abs(sx),Math.abs(sy))<distance)return;
             if(!dir.equals(direction(sx,sy))||Math.hypot(dx-sx,dy-sy)>.45*Math.hypot(dx+sx,dy+sy))return;
@@ -445,8 +429,6 @@ public final class NvdaGestureRecognizer {
                 &&(!pair||other.confident(dir,elapsed,density));
         if((quick||predictionOnly)&&!confident)return;
         String shape=(pair?twoPath:singlePath).resolve(distance,axisRatio);
-        // A short noisy start can straighten out. Bound retries and never
-        // reinterpret a recognized corner as a live straight movement.
         if(shape==null&&!predictionOnly&&++ambiguousMoves<4)return;
         earlyChecked=true;
         if(!dir.equals(shape)) {
@@ -474,15 +456,12 @@ public final class NvdaGestureRecognizer {
         record("MOVE",hold?"giữ_hướng":"vuốt_sớm",time);
     }
 
-    // After committing, no later UP, additional finger or timer can emit a second command.
     private void continueLiveSwipe(MotionEvent event,int action) {
         if(action!=MotionEvent.ACTION_MOVE||!matchesActive(event)) {
             resetSession();return;
         }
         if(!sliding)return;
         if(!sameContext()){resetSession();return;}
-        // Track each pointer independently even if Android reorders them.
-        // One finger drifting sideways must not steer a two-finger slide.
         Trace first=traces.get(primaryId);
         int index=event.getPointerId(0)==primaryId?0:1;
         String next=slideTurn(first,event.getX(index),event.getY(index));
@@ -527,8 +506,6 @@ public final class NvdaGestureRecognizer {
             axisRatio=swipeSettings.axisRatio();
             downTime=lastRefresh=event.getEventTime();
             scheduleCue();
-            // With quick swipes off, diagnostics may compare a prediction
-            // with the final gesture. This never changes the live binding.
             if(swipeSettings.speed==NvdaGesturePreferences.GAME&&!swipeSettings.slide&&!swipeSettings.quickSwipe)
                 shadowEpoch=NvdaDiagnosticLog.activeEpoch();
             joins="";moveFrames=multiMoveFrames=0;

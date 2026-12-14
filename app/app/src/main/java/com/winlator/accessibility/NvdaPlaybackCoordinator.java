@@ -12,7 +12,6 @@ final class NvdaPlaybackCoordinator {
         default void range(int start) {}
     }
     interface Scheduler {
-        // Schedule on the coordinator thread and return a cancellation action.
         Runnable schedule(Runnable task,int delayMs);
     }
     interface Output {
@@ -79,7 +78,6 @@ final class NvdaPlaybackCoordinator {
     boolean enqueueParts(Object owner,List<Part> chunks,boolean interrupt,Listener listener,
                          int delayMs,Scheduler scheduler) {
         if (resetting || chunks.isEmpty() || (delayMs>0 && scheduler==null)) return false;
-        // An interrupt replaces only this stream's speech. Other speakers keep their place.
         if (interrupt) cancelInternal(owner, false);
         if (pending.size()+(current==null?0:1)>=capacity) {
             pump();
@@ -136,7 +134,7 @@ final class NvdaPlaybackCoordinator {
         if (!paused.add(owner) || current == null || current.owner != owner) return;
         Job job = current;
         current = null;
-        job.id = null; // Any late stop callback from the old TTS request must be ignored.
+        job.id = null;
         job.offset = job.lastRange;
         pending.addFirst(job);
         output.stop();
@@ -149,8 +147,6 @@ final class NvdaPlaybackCoordinator {
         if (paused.remove(owner)) pump();
     }
 
-    // Skip within the submitted line using actual UTF-16 range callbacks.
-    // A paused or pending line retains its position relative to other owners.
     int skipSentences(Object owner,int amount,java.util.Locale locale) {
         Job job=current!=null && current.owner==owner?current:null;
         if(job==null)for(Job candidate:pending)if(candidate.owner==owner){job=candidate;break;}

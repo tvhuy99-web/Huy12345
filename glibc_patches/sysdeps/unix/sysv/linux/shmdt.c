@@ -4,8 +4,6 @@
 #include <sys/mman.h>
 #include <android_sysvshm.h>
 
-/* Detach shared memory segment starting at address specified by SHMADDR
-   from the caller's data segment.  */
 
 int shmdt(void const* shmaddr) {
     pthread_mutex_lock(&sysvshm_mutex);

@@ -13,7 +13,6 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 
-/** A small SSML and SAPI XML subset. Never open external documents or audio. */
 final class NvdaGameMarkup extends DefaultHandler {
     private static final class Style {
         int rate,pitch,volume;

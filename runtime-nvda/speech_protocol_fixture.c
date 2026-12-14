@@ -32,8 +32,6 @@ static double elapsed_us(LARGE_INTEGER begin) {
     LARGE_INTEGER end,freq;QueryPerformanceCounter(&end);QueryPerformanceFrequency(&freq);
     return (double)(end.QuadPart-begin.QuadPart)*1000000.0/(double)freq.QuadPart;
 }
-// Delegate IStream to a real COM memory stream. The format wrapper lives
-// until the test releases the voice's output.
 static IStream *memory;
 static const GUID streamFormatId={0xbed530be,0x2606,0x4f4d,{0xa1,0xc0,0x54,0xc5,0xcd,0xa5,0x56,0x6f}};
 static HRESULT STDMETHODCALLTYPE format_query(ISpStreamFormat *self,REFIID iid,void **out) {

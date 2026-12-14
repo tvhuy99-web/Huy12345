@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Package an unchanged, checksum-pinned NVDA portable tree from NV Access."""
 import argparse
 import hashlib
 import json

@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Defer missing kernel32/user32 export errors until the API is requested.
-
-The fallback raises an explicit unsupported-operation error if called. It does
-not synthesize accessibility data or change MSAA/UIA implementation.
-The patched NVDA source is redistributed inside the portable bundle.
-"""
 import hashlib
 import concurrent.futures
 import importlib.util

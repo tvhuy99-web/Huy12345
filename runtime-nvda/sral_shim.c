@@ -70,7 +70,6 @@ static SralStream streams[]={
 };
 #define SRAL_AVAILABLE (SRAL_ENGINE_NVDA|SRAL_ENGINE_SAPI|SRAL_ENGINE_UIA)
 
-// Exclusion applies only to auto-selection. Named Ex calls remain usable.
 static SralStream *sral_stream(int engine) {
     if(!g_sral_initialized)return NULL;
     int exclude=g_sral_exclude;

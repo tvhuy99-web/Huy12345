@@ -26,7 +26,6 @@ public final class NvdaRuntimeDiagnostics {
         }
         else log.appendIfCurrent(current,"diagnostic.policy","published=true; enabled=true; epoch="+current);
     }
-    // Only delete files owned by this bridge. Never touch Wine, Box64, user files or the key mailbox.
     public synchronized void purge(File config) {
         session=epoch="";imported=null;
         last=launcherOffset=faultOffset=0;
@@ -95,8 +94,6 @@ public final class NvdaRuntimeDiagnostics {
             }
             if(!"ready".equals(status.optString("state")))return;
             File frame=new File(config,"winlator-diagnostics.json");
-            // The NVDA writer publishes frames by atomic replacement. Compare the
-            // inode too, as two frames can share length and timestamp.
             BasicFileAttributes attrs=Files.readAttributes(frame.toPath(),BasicFileAttributes.class);
             String live=status.getString("session");
             if(imported!=null&&live.equals(session)&&attrs.fileKey()!=null&&attrs.fileKey().equals(imported.fileKey())

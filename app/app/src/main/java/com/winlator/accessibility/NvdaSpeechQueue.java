@@ -55,7 +55,6 @@ public final class NvdaSpeechQueue {
                 additions.add(new Part(text.substring(at,end),end==text.length()?index:-1,rate,pitch,volume));at=end;
             }
         }
-        // Do not discard speech that is still playing for a malformed new message.
         if(next>epoch)cancel(next);
         if(pending.size()+pausedParts.size()+additions.size()>128) {
             cancel(epoch);output.event("error",epoch,-1);output.event("done",epoch,-1);return;

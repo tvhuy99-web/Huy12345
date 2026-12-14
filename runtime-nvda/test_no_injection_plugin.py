@@ -1,4 +1,3 @@
-"""CI-only NVDA add-on. Never copied to APK assets or the portable package."""
 import ctypes
 import os
 import globalVars
@@ -9,7 +8,6 @@ import traceback
 import time
 import sys
 import wx
-from ctypes import wintypes
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):

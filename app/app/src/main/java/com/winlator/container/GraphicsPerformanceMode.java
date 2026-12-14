@@ -1,6 +1,5 @@
 package com.winlator.container;
 
-/** Separate guest graphics compatibility from Android presentation. */
 public enum GraphicsPerformanceMode {
     NORMAL("normal"), COMPATIBLE("compatible"), MAXIMUM("maximum");
 
@@ -15,7 +14,6 @@ public enum GraphicsPerformanceMode {
         return legacyHidden ? COMPATIBLE : NORMAL;
     }
 
-    /** Preserve orientation, never increase smaller user-selected resolutions. */
     public int[] limitSize(int width, int height) {
         if (!isMaximum()) return new int[]{width,height};
         boolean portrait = height > width;

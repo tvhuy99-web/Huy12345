@@ -159,7 +159,6 @@ public abstract class TarCompressorUtils {
         }
     }
 
-    /** Only for the trusted, bundled system archive. Preserve the actual IO failure for startup diagnostics. */
     public static void extractBundledSystemArchive(Context context, String assetFile, File destination,
                                                    OnExtractFileListener listener) throws IOException {
         extractOrThrow(Type.ZSTD, context.getAssets().open(assetFile), destination, listener, true);

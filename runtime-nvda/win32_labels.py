@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Win32/MSAA/UIA control label resolution, state extraction, and enrichment.
-
-Implements section 1.5:
-- resolve_control_label(hwnd, msaa_name="", uia_name="", user32=None) -> tuple[str, str]
-- extract_control_states(hwnd, role, user32=None, msaa_states=None) -> list[str]
-- enrich_control_info(info, msaa_name="", uia_name="", msaa_states=None, ...) -> Win32ControlInfo
-"""
 from __future__ import annotations
 
 import ctypes
@@ -220,7 +213,6 @@ def _get_groupbox_context(
     target_parent: int,
     start_prev_hwnd: int,
 ) -> str:
-    """Find enclosing GroupBox text via parent HWND or preceding GroupBox sibling."""
     if target_parent:
         parent_cls = _get_class_name(user32, target_parent)
         parent_style = _get_window_style(user32, target_parent)
@@ -259,19 +251,6 @@ def resolve_control_label(
     uia_name: str = "",
     user32: Any = None,
 ) -> Tuple[str, str]:
-    """Resolve a control's accessible label and source.
-
-    Priority:
-    1. Non-empty, valid `uia_name` -> `(label, "uia")`
-    2. Non-empty, valid `msaa_name` -> `(label, "msaa")`
-    3. Win32 fallback -> `(label, "win32")`:
-       - For controls with intrinsic label text (Button/CheckBox/RadioButton/Static),
-         uses `GetWindowTextW(hwnd)` and preserves GroupBox context if present.
-       - Otherwise walks `GW_HWNDPREV` within the same parent HWND to find an
-         immediately preceding valid `Static`/`TStaticText` not separated by any
-         other interactive control, preserving GroupBox context if present.
-       - Never matches labels by coordinate distance.
-    """
     cleaned_uia = _clean_label(uia_name)
     if _is_valid_label(cleaned_uia):
         return cleaned_uia, "uia"
@@ -344,16 +323,6 @@ def extract_control_states(
     user32: Any = None,
     msaa_states: Any = None,
 ) -> List[str]:
-    """Extract normalized control states from Win32 and/or MSAA state flags.
-
-    Supported states:
-    - enabled / unavailable
-    - readonly
-    - checked / unchecked / indeterminate
-    - focused
-    - selected
-    - protected
-    """
     u32 = _get_user32(user32)
     norm_role = (role or "").strip().lower()
     cls_name = _get_class_name(u32, hwnd) if (u32 and hwnd) else ""
@@ -467,7 +436,6 @@ def enrich_control_info(
     hwnd: int = 0,
     user32: Any = None,
 ) -> Win32ControlInfo:
-    """Enrich a Win32ControlInfo with resolved label, normalized states, and protection masking."""
     label, label_source = resolve_control_label(
         hwnd,
         msaa_name=msaa_name,

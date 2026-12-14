@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Broad, evidence-based audit. These inspection hooks exist only in the CI add-on."""
 import json
 import os
 from pathlib import Path
 import subprocess
-import time
 import uuid
 
 

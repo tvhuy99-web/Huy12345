@@ -174,7 +174,7 @@ public class WinHandler {
             sendData.putShort((short)dx);
             sendData.putShort((short)dy);
             sendData.putShort((short)wheelDelta);
-            sendData.put((byte)((flags & MouseEventFlags.MOVE) != 0 ? 1 : 0)); // cursor pos feedback
+            sendData.put((byte)((flags & MouseEventFlags.MOVE) != 0 ? 1 : 0));
             sendPacket(CLIENT_PORT);
         });
     }

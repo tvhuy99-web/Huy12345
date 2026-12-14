@@ -348,7 +348,7 @@ static inline WsState ws_wait_ticket(WsTicket ticket,HANDLE cancel_event,DWORD t
 }
 
 typedef struct {
-    int pitch, symbols; // -1 leaves the Android settings unchanged
+    int pitch, symbols;
     BOOL spell, descriptions;
     LONG delay_ms;
     const char *voice;
@@ -420,11 +420,6 @@ static inline BOOL ws_submit_wide_ex(const wchar_t *text,int count,BOOL interrup
     free(utf8);
     return ok;
 }
-static inline BOOL ws_submit_wide(const wchar_t *text,int count,BOOL interrupt,const char *api,
-                                  uint64_t owner,int rate,int volume,WsTicket *ticket) {
-    return ws_submit_wide_ex(text,count,interrupt,api,owner,rate,volume,ticket,NULL);
-}
-
 static inline BOOL ws_speak_w_ex(const wchar_t *text,BOOL interrupt,uint64_t owner,int rate,int volume,
                                  const WsSpeechOptions *options) {
     if(!text)return FALSE;

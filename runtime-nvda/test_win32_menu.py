@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_menu.py."""
 from __future__ import annotations
 
 import ctypes
@@ -7,7 +6,6 @@ from dataclasses import dataclass
 import unittest
 
 import win32_menu as wm
-from winlator_safe_query import Win32ControlInfo
 
 
 @dataclass
@@ -20,7 +18,6 @@ class _FakeMenuItem:
 
 
 class _FakeMenuUser32:
-    """In-memory mock of user32.dll for Win32 menu detection, reading, and navigation."""
 
     def __init__(
         self,
@@ -183,7 +180,6 @@ class _FakeMenuUser32:
 
 
 class TestDetectMenuContext(unittest.TestCase):
-    """Tests for 2.1: Real menu context detection and owner verification."""
 
     def test_popup_menu_detected_via_mn_gethmenu(self) -> None:
         u32 = _FakeMenuUser32(
@@ -247,7 +243,6 @@ class TestDetectMenuContext(unittest.TestCase):
 
 
 class TestReadActiveMenuAndSpeech(unittest.TestCase):
-    """Tests for 2.2: Full menu state reading and Vietnamese speech formatting."""
 
     def test_reads_item_with_accelerator_shortcut_checked_submenu_and_position(self) -> None:
         hmenu = 0x5000
@@ -353,7 +348,6 @@ class TestReadActiveMenuAndSpeech(unittest.TestCase):
 
 
 class TestNavigateMenu(unittest.TestCase):
-    """Tests for 2.3: Safe menu navigation with pre/post verification."""
 
     def test_navigation_down_up_home_end_and_escape(self) -> None:
         hmenu = 0x5000

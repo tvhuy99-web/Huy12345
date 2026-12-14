@@ -144,7 +144,7 @@ public abstract class MSBitmap {
         
         ByteBuffer buffer = ByteBuffer.allocate(dataOffset + imageSize).order(ByteOrder.LITTLE_ENDIAN);
 
-        buffer.putShort((short)0x4d42); // "BM"
+        buffer.putShort((short)0x4d42);
         buffer.putInt(dataOffset + imageSize);
         buffer.putInt(0);
         buffer.putInt(dataOffset);

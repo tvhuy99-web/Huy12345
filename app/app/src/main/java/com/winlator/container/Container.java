@@ -223,7 +223,6 @@ public class Container {
         return graphicsPerformanceMode.hidesDisplay();
     }
 
-    // Compatibility with old callers and container files.
     public void setSkipGraphicsRendering(boolean hidden) {
         setGraphicsPerformanceMode(hidden ? GraphicsPerformanceMode.COMPATIBLE : GraphicsPerformanceMode.NORMAL);
     }

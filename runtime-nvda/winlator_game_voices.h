@@ -2,8 +2,6 @@
 #define WINLATOR_GAME_VOICES_H
 #include "winlator_speech_common.h"
 
-// Immutable for the lifetime of a loaded DLL. Old games retain string pointers
-// and integer indices. Send the exact name, never a possibly reordered index.
 #define WS_MAX_VOICES 128
 typedef struct {
     char name[241],language[64];

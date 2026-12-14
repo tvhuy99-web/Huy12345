@@ -70,7 +70,6 @@ int __cdecl speechStop(void) {
     return 1;
 }
 
-// A language selects the first matching installed voice.
 static int us_language(int wanted,int voice) {
     int count=ws_voice_count(),index=0;
     for(int i=0;i<count;i++) {

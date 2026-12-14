@@ -18,7 +18,6 @@ import android.view.accessibility.AccessibilityEvent;
 import com.winlator.accessibility.AccessibilitySupport;
 
 import androidx.appcompat.widget.AppCompatImageView;
-import androidx.core.content.ContextCompat;
 
 import com.winlator.R;
 import com.winlator.core.AppUtils;

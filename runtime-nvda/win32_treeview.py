@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Shared SysTreeView32 cross-process reader and Vietnamese speech formatter.
-
-Provides:
-- read_treeview_focus(hwnd, reader=None): Reads the focused/selected node of a
-  SysTreeView32 control safely across 32-bit and 64-bit processes using
-  CrossProcessReader (TVM_GETITEMW) and SendMessageTimeoutW (TVM_GETCOUNT,
-  TVM_GETNEXTITEM with TVGN_CARET/TVGN_PARENT/TVGN_CHILD, TVM_GETITEMSTATE),
-  returning a canonical Win32ControlInfo.
-- format_treeview_speech(info): Formats Win32ControlInfo into concise, clear
-  Vietnamese speech output.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -56,7 +45,6 @@ DEFAULT_MAX_CHARS = 512
 
 @dataclass(frozen=True)
 class TreeViewItemData:
-    """Raw Win32 attributes read from a single SysTreeView32 item."""
 
     text: str
     state: int
@@ -70,7 +58,6 @@ def _send_message_timeout_value(
     wparam: int = 0,
     lparam: int = 0,
 ) -> int:
-    """Send a Win32 message with SendMessageTimeoutW and return LRESULT as int."""
     result = ctypes.c_size_t(0)
     ok = reader._api.user32.SendMessageTimeoutW(
         hwnd,
@@ -101,7 +88,6 @@ def _read_treeview_item(
     pid: int,
     max_chars: int = DEFAULT_MAX_CHARS,
 ) -> TreeViewItemData:
-    """Read TVM_GETITEMW (text, state, cChildren) safely across 32/64-bit."""
     current_arch = reader._current_arch_fn()
     target_arch = reader._target_arch_fn(pid)
 
@@ -154,10 +140,6 @@ def _walk_parent_chain(
     *,
     max_depth: int = MAX_TREE_DEPTH,
 ) -> tuple[int, int]:
-    """Walk TVGN_PARENT up to `max_depth` steps to compute 1-based level and direct parent.
-
-    Returns (level_1_based, direct_parent_hitem).
-    """
     depth = 0
     direct_parent = 0
     cur = hitem
@@ -185,11 +167,6 @@ def read_treeview_focus(
     pid: Optional[int] = None,
     max_chars: int = DEFAULT_MAX_CHARS,
 ) -> Win32ControlInfo:
-    """Read the focused/selected node of a SysTreeView32 control into Win32ControlInfo.
-
-    Level is 1-based (root items = level 1, direct children of root = level 2, ...).
-    `value` holds the direct parent node's name when a parent exists, else None.
-    """
     if not hwnd or hwnd <= 0:
         raise ValueError(f"Invalid window handle: {hwnd}")
 
@@ -301,7 +278,6 @@ def _extract_level(info: Win32ControlInfo) -> Optional[int]:
 
 
 def format_treeview_speech(info: Win32ControlInfo) -> str:
-    """Format a TreeView Win32ControlInfo into concise, clear Vietnamese speech."""
     states = set(info.states)
     if "empty" in states:
         return "Danh sách cây trống."

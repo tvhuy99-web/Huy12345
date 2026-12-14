@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/nvda_native_overlay.py."""
 from __future__ import annotations
 
 import ctypes
@@ -28,7 +27,6 @@ class _FakeNVDAObject:
 
 
 class _FakeOverlayUser32:
-    """Lightweight user32 mock (no VirtualAllocEx)."""
 
     def __init__(
         self,
@@ -146,7 +144,6 @@ class _FakeTreeInterceptor:
 
 
 class TestWinlatorNativeOverlay(unittest.TestCase):
-    """Tests for 4.1: should_apply_overlay and WinlatorNativeOverlay."""
 
     def test_should_apply_overlay_gating(self) -> None:
         self.assertTrue(no.should_apply_overlay(_FakeNVDAObject(role="unknown", name="OK"), []))
@@ -236,7 +233,6 @@ class TestWinlatorNativeOverlay(unittest.TestCase):
 
 
 class TestUIAConfigGuard(unittest.TestCase):
-    """Tests for 4.2: per-(process_name, window_class) UIA timeout isolation."""
 
     def test_isolates_hanging_target_without_affecting_other_apps(self) -> None:
         guard = no.UIAConfigGuard(threshold=2)
@@ -259,7 +255,6 @@ class TestUIAConfigGuard(unittest.TestCase):
 
 
 class TestBrowseModeNavigator(unittest.TestCase):
-    """Tests for 4.5: BrowseModeNavigator element navigation & validation."""
 
     def test_reports_unsupported_when_no_valid_tree_interceptor(self) -> None:
         nav = no.BrowseModeNavigator()

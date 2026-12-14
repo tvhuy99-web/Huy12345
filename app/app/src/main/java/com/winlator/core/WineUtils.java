@@ -129,9 +129,6 @@ public abstract class WineUtils {
             }
         }
     }
-    /** Configure speech in this Wine prefix without replacing system sapi.dll.
-     * Back up the previous server and threading model so disable is reversible.
-     */
     public static void applySapiBridgeRegistry(Container container, boolean enabled,String language) {
         if(container==null)return;
         File prefix=new File(container.getRootDir(), ".wine");
@@ -152,8 +149,6 @@ public abstract class WineUtils {
                 String key=clsidRoot+"\\InprocServer32";
                 String bridge="C:\\winlator-nvda\\shim\\"+arch+"\\winlator-sapi.dll";
                 boolean installed=new File(prefix,"drive_c/winlator-nvda/shim/"+arch+"/winlator-sapi.dll").isFile();
-                // Native clients enumerate the Windows voice category before
-                // asking SpVoice for a format. Only own our dedicated token.
                 String token="Software\\"+("x86".equals(arch)?"Wow6432Node\\":"")+
                         "Microsoft\\Speech\\Voices\\Tokens\\WinlatorAndroidTTS";
                 String attrs=token+"\\Attributes";
@@ -288,7 +283,6 @@ public abstract class WineUtils {
         }
     }
 
-    /** Save only the values we change, including absent values. */
     public static boolean applyVisualPerformanceTweaks(Container container, boolean maximum, boolean refresh) {
         if (container == null) return false;
         File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
@@ -322,7 +316,6 @@ public abstract class WineUtils {
                 container.saveData();
             }
             for (int i=0; i<names.length; i++) {
-                // Preserve changes made by the user after our optimization.
                 if (!maximum && !"0".equals(current[i])) continue;
                 String target = maximum ? "0" : backup.isNull(names[i]) ? null : backup.getString(names[i]);
                 if (target == null) registryEditor.removeValue(keys[i], names[i]);

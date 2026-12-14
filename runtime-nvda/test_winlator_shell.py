@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/winlator_shell.py."""
 from __future__ import annotations
 
 import ctypes
@@ -87,7 +86,6 @@ class _FakeShellUser32:
 
 
 class TestFolderAndDriveResolution(unittest.TestCase):
-    """Tests for 5.1 / 5.5: SHGetFolderPathW and env-var fallback."""
 
     def test_shgetfolderpathw_and_env_fallback(self) -> None:
         sh32 = _FakeShell32(
@@ -128,7 +126,6 @@ class TestFolderAndDriveResolution(unittest.TestCase):
 
 
 class TestStartMenuController(unittest.TestCase):
-    """Tests for 5.2: Start Menu detection, fallback, nested nav, and .lnk launch."""
 
     def test_detect_native_start_menu(self) -> None:
         u32_none = _FakeShellUser32(native_start_hwnd=0)
@@ -194,7 +191,6 @@ class TestStartMenuController(unittest.TestCase):
 
 
 class TestDesktopController(unittest.TestCase):
-    """Tests for 5.3: Desktop detection, drives/Downloads/items fallback, and nav."""
 
     def test_detect_native_desktop(self) -> None:
         u32_none = _FakeShellUser32(native_desktop_lv=0)

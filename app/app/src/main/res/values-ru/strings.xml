@@ -40,10 +40,8 @@
     <string name="cancel">Отмена</string>
     <string name="untitled">Без названия</string>
     <string name="no_profile_selected">Профиль не выбран</string>
-    <string name="no_profile_found">Профиль не найден</string>
     <string name="do_you_want_to_remove_this_profile">Вы хотите удалить профиль?</string>
     <string name="do_you_want_to_duplicate_this_profile">Вы хотите дублировать профиль?</string>
-    <string name="do_you_want_to_duplicate_this_preset">Вы хотите дублировать предустановку?</string>
     <string name="do_you_want_to_remove_this_container">Вы хотите удалить контейнер?</string>
     <string name="do_you_want_to_duplicate_this_container">Вы хотите дублировать контейнер?</string>
     <string name="do_you_want_to_remove_this_file">Вы хотите удалить этот файл?</string>
@@ -127,7 +125,6 @@
     <string name="width">Ширина</string>
     <string name="height">Высота</string>
     <string name="old">старый</string>
-    <string name="_new">новый</string>
     <string name="task_manager">Диспетчер задач</string>
     <string name="process_name">Имя процесса</string>
     <string name="memory">Память</string>
@@ -144,8 +141,6 @@
     <string name="downloading_file">Загрузка файла...</string>
     <string name="a_network_error_occurred">Произошла сетевая ошибка</string>
     <string name="copy">Копировать</string>
-    <string name="installed_version">Установленная версия</string>
-    <string name="unable_to_download_file">Невозможно загрузить файл</string>
     <string name="stability">Стабильность</string>
     <string name="conservative">Консервативный</string>
     <string name="intermediate">Средний</string>
@@ -276,11 +271,9 @@
     <string name="startup_selection_normal">Нормальный (Загрузить все службы)</string>
     <string name="startup_selection_essential">Основной (Загрузить только основные службы)</string>
     <string name="startup_selection_aggressive">Агрессивный (Загрузите минимальное количество сервисов)</string>
-    <string name="both">Оба</string>
     <string name="low_latency">Низкая задержка</string>
     <string name="power_saving">Энергосбережение</string>
     <string name="player">Игрок:</string>
-    <string name="gamepad">Геймпад</string>
     <string name="enable_vibration">Включить вибрацию</string>
     <string name="mode">Режим</string>
     <string name="external_controller">Внешний контроллер</string>

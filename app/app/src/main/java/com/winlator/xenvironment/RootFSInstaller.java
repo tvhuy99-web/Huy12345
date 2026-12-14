@@ -27,8 +27,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 public abstract class RootFSInstaller {
-    public static final byte LATEST_VERSION = 23; // TODO increment it on rootfs update
-    public static final byte UPDATE_WINEPREFIX_VERSION = 16; // set it if main wine version change
+    public static final byte LATEST_VERSION = 23;
+    public static final byte UPDATE_WINEPREFIX_VERSION = 16;
     public static final String FILENAME = "rootfs.tzst";
     private static final java.util.concurrent.atomic.AtomicBoolean INSTALLING =
         new java.util.concurrent.atomic.AtomicBoolean();
@@ -72,7 +72,6 @@ public abstract class RootFSInstaller {
                     String stage = "archive-read";
                     String failure = null;
                     try {
-                        // Check the bundled archive before changing the existing root directory.
                         final long contentLength = TarCompressorUtils.getBundledSystemContentLength(activity, FILENAME, rootDir);
                         if (contentLength <= 0) throw new java.io.IOException("Missing or unreadable system archive");
                         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("startup.rootfs.install", "Archive contentBytes="+contentLength);

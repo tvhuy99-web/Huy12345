@@ -16,7 +16,6 @@ import com.winlator.xserver.XServer;
 import com.winlator.XServerDisplayActivity;
 import org.json.JSONObject;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -157,7 +156,6 @@ public final class NvdaController implements AutoCloseable {
     }
 
     private void wakeDiagnosticWriter(String expected) {
-        // The guest has no polling worker while disabled. Use the existing command mailbox once.
         try {
             channel.exchange("diagnostic_policy","",()->!closed&&NvdaDiagnosticLog.current(expected),0);
         } catch(Exception error) {
@@ -664,8 +662,6 @@ public final class NvdaController implements AutoCloseable {
     void prepareSwipe(long down) {
         prepareSwipe(down,down);
     }
-    // A deliberate corner can last longer than the lifetime of the first
-    // sample. Refresh while moving, without extending a stale sample's TTL.
     void refreshSwipe(long down,long event) {
         if(swipe==null||swipe.down!=down||swipe.cancelled||event-swipe.requestedAt<240
                 ||swipe.focusVersion!=focusVersion||swipe.generation!=generation||swipe.epoch!=inputEpoch
@@ -697,7 +693,6 @@ public final class NvdaController implements AutoCloseable {
         commandReply(action,text,null,callback);
     }
     private void commandReply(String action,String text,NvdaSwipePreparation sample,ReplyResult callback) {
-        // Already ready: no second file exchange, executor hop or UI post.
         if(sample!=null&&sample.ready()!=null&&current(sample)) {
             callback.done(sample.ready());return;
         }
@@ -721,8 +716,6 @@ public final class NvdaController implements AutoCloseable {
                 try {
                     if(!closed&&active&&session==generation&&epoch==inputEpoch&&started-queued<(key?1500:4000)) {
                         long recovery=Math.max(0,Math.min(key?1500:6000,resumeGrace-started));
-                        // The single key worker serializes an in-flight preparation
-                        // before this resolution. Misses take the original route once.
                         if(sample!=null&&current(sample))result=sample.ready();
                         if(result==null)result=channel.exchange(action,text,()->!closed&&active&&session==generation&&epoch==inputEpoch
                             &&(!replaceable||speechTicket==speechEpoch)
@@ -746,7 +739,6 @@ public final class NvdaController implements AutoCloseable {
         long now=android.os.SystemClock.elapsedRealtime();
         if(now-lastFocusRecoveryMs<500)return;
         lastFocusRecoveryMs=now;
-        // A failed X delivery must never be replayed: the target may have changed.
         command("recover_focus","",null);
     }
     private com.winlator.xserver.Window directGameWindow;
@@ -803,7 +795,6 @@ public final class NvdaController implements AutoCloseable {
         final String traceEpoch=NvdaDiagnosticLog.activeEpoch();
         final long shortcutStartedNs=traceEpoch!=null?System.nanoTime():0;
         final int speechTicket=speechEpoch;
-        // Direct input is opt-in and bound to the exact window selected by the player.
         boolean direct=directGameKeys() && !shortcut.modifiers.contains("windows")
             && !shortcut.key.equals("windows");
         if(direct&&shortcut.modifiers.contains("alt")) {
@@ -832,8 +823,6 @@ public final class NvdaController implements AutoCloseable {
             }
             return;
         }
-        // A reply can arrive after a menu or another window has taken focus.
-        // Never deliver a pending touch key to the replacement window.
         final com.winlator.xserver.Window origin=down>=0&&activity!=null
             ?activity.getXServer().windowManager.getFocusedWindow():null;
         final int originVersion=focusVersion;

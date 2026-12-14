@@ -1,14 +1,16 @@
-# Generated Windows accessibility helper; CI builds it from source before Gradle.
 /app/app/src/main/assets/accessibility/*.exe
 /runtime-accessibility/*.log
 /.preview-signing/
+/.ci-robolectric-sdk/
+/.ci-tested-runtime/
 /app/app/src/main/assets/nvda/
 /runtime-nvda/probe-results/
+/runtime-nvda/probe-retry-evidence/
+/runtime-nvda/runtime-smoke-results/
 /runtime-nvda/touch-fixture.exe
 /runtime-nvda/wfm/.source/
 /runtime-nvda/wfm/.source.zip
 
-# Local Python and IDE caches are never source files.
 __pycache__/
 *.pyc
 *.pyo

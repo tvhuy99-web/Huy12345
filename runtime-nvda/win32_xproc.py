@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""Cross-process 32/64-bit Win32 control reader and remote memory guard.
-
-Provides:
-- detect_process_arch(pid): Detects target process architecture ('x86' or 'x64')
-  via IsWow64Process2 (when exported by kernel32) with safe fallback to
-  IsWow64Process + GetNativeSystemInfo for Wine compatibility.
-- Exact Windows x86 and x64 ABI ctypes structures:
-  LVITEMW_32/64, TVITEMW_32/64, TCITEMW_32/64, TBBUTTON_32/64, HDITEMW_32/64.
-- RemoteMemoryGuard: Manages VirtualAllocEx/WriteProcessMemory/ReadProcessMemory/
-  VirtualFreeEx with minimal process rights, 64 KB allocation cap, and
-  leak-on-timeout protection to prevent target process crashes.
-- CrossProcessReader: Routes same-arch reads through SendMessageTimeoutW +
-  RemoteMemoryGuard, and cross-arch reads through winlator-xproc-x86.exe or
-  winlator-xproc-x64.exe without a console window.
-"""
 from __future__ import annotations
 
 from collections import deque
@@ -24,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import threading
 import time
 from typing import Any, Callable, ClassVar
@@ -255,7 +239,6 @@ class HDITEMW_64(ctypes.Structure):
 
 
 class Win32API:
-    """Thin wrapper around kernel32 and user32 for Windows/Wine & unit testing."""
 
     def __init__(self, kernel32: Any = None, user32: Any = None) -> None:
         self._kernel32 = kernel32
@@ -289,7 +272,6 @@ _DEFAULT_API = Win32API()
 
 
 def detect_current_arch() -> str:
-    """Return the architecture of the current Python process ('x86' or 'x64')."""
     return "x64" if ctypes.sizeof(ctypes.c_void_p) == 8 else "x86"
 
 
@@ -300,12 +282,6 @@ def _arch_from_machine(machine: int) -> str:
 
 
 def detect_process_arch(pid: int, api: Win32API | None = None) -> str:
-    """Detect whether target process `pid` is 32-bit ('x86') or 64-bit ('x64').
-
-    Uses IsWow64Process2 (resolved via GetProcAddress on kernel32) when
-    available, and falls back safely to IsWow64Process + GetNativeSystemInfo
-    for Wine / older Windows compatibility.
-    """
     if pid <= 0:
         raise ValueError(f"Invalid process ID: {pid}")
 
@@ -357,7 +333,6 @@ def detect_process_arch(pid: int, api: Win32API | None = None) -> str:
 
 
 def _resolve_is_wow64_process2(k32: Any, proc_addr: Any) -> Callable[..., Any]:
-    """Turn a GetProcAddress result into a callable IsWow64Process2."""
     if callable(proc_addr):
         return proc_addr
     win_func_type = getattr(ctypes, "WINFUNCTYPE", None)
@@ -380,14 +355,6 @@ class LeakedAllocation:
 
 
 class RemoteMemoryGuard:
-    """Context manager for safe remote process memory allocation.
-
-    - Opens process with minimal access rights (0x0400 | 0x0008 | 0x0010 | 0x0020).
-    - Enforces a maximum allocation size (default 64 KB).
-    - If mark_timed_out() is called, skips VirtualFreeEx in __exit__ and
-      records the allocation in `leaked_on_timeout` to avoid crashing the target
-      process while it may still be using the buffer.
-    """
 
     leaked_on_timeout: ClassVar[deque[LeakedAllocation]] = deque(
         maxlen=MAX_LEAKED_ALLOCATIONS
@@ -517,7 +484,6 @@ class RemoteMemoryGuard:
                 self.h_process = None
 
     def mark_timed_out(self) -> None:
-        """Mark the remote operation as timed out so memory is not freed."""
         self.timed_out = True
 
     def write(self, data: bytes, offset: int = 0) -> None:
@@ -580,7 +546,6 @@ class _CircuitState:
 
 
 class CrossProcessReader:
-    """Reads Win32 common-control data safely across 32-bit and 64-bit processes."""
 
     def __init__(
         self,
@@ -653,7 +618,6 @@ class CrossProcessReader:
                 RemoteMemoryGuard.clear_pid_tripped(pid)
 
     def reset_circuit_breaker(self, pid: int | None = None) -> None:
-        """Reset circuit breaker state for a specific pid or all pids."""
         with self._circuit_lock:
             if pid is None:
                 for p, state in self._circuits.items():
@@ -668,7 +632,6 @@ class CrossProcessReader:
                 RemoteMemoryGuard.clear_pid_tripped(pid)
 
     def stats(self) -> dict[str, Any]:
-        """Return per-pid and aggregate timeout, leak, and circuit breaker stats."""
         now = self._clock_fn()
         with self._circuit_lock:
             tripped_pids: list[int] = []

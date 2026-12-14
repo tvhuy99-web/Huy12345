@@ -3,10 +3,6 @@ package com.winlator.alsaserver;
 import java.util.concurrent.atomic.AtomicLong;
 import com.winlator.accessibility.NvdaDiagnosticLog;
 
-/**
- * Session-scoped audio telemetry persisted in the exported diagnostic header so it is
- * never evicted by the 2 million character ring buffer during long gameplay sessions.
- */
 public final class AudioDiagnosticState {
     private static volatile String driver = "unknown";
     private static volatile String driverConfig = "";
@@ -23,8 +19,6 @@ public final class AudioDiagnosticState {
     private static final long UNDERRUN_LOG_INTERVAL_MS = 5000L;
     private static volatile int lastUnderrunCount = 0;
     private static volatile int lastBufferFrames = 0;
-    // Android exposes a cumulative counter per AudioTrack, not per server.
-    // Do not retain a released track or count its historical underruns on enable.
     private static final java.util.WeakHashMap<Object,Stream> streams=new java.util.WeakHashMap<>();
     private static int streamCount,lastStream;
     private static long underrunsSinceEnable;
@@ -120,7 +114,6 @@ public final class AudioDiagnosticState {
         NvdaDiagnosticLog.record("audio.alsa.prepare","ok="+ok+"; "+lastPrepare);
     }
 
-    // Aggregate in memory. No string formatting or individual log entry for each PCM buffer.
     static synchronized void recordPeriod(String epoch,Object track,int bytes,boolean nonZero,long elapsedUs,
                                           int rate,int channels,int underruns,int frames) {
         if(!NvdaDiagnosticLog.current(epoch))return;
@@ -208,10 +201,6 @@ public final class AudioDiagnosticState {
 
     public static int getLastBufferFrames() {
         return lastBufferFrames;
-    }
-
-    public static int getPulseAudioPerformanceMode() {
-        return pulseAudioPerformanceMode;
     }
 
     public static synchronized String formatSummary() {

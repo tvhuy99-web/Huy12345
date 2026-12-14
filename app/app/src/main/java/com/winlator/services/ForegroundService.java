@@ -41,9 +41,6 @@ public class ForegroundService extends Service {
     private static volatile boolean serviceStopping = false;
     private static volatile boolean isSessionInBackground = false;
 
-    // ── App visibility state ──────────────────────────────────────────────
-    // isAppInBackground: true when no Activity is STARTED (ProcessLifecycleOwner).
-    // isScreenLocked: true after ACTION_SCREEN_OFF, cleared by ACTION_USER_PRESENT.
     private static volatile boolean isAppInBackground = false;
     private static volatile boolean isScreenLocked = false;
     private BroadcastReceiver screenStateReceiver;
@@ -65,7 +62,6 @@ public class ForegroundService extends Service {
         super.attachBaseContext(LocaleHelper.setSystemLocale(base));
     }
 
-    // ── Container / game session lifecycle ──────────────────────────────────────────────
     public static void startSession(Context ctx) {
         if (ctx == null) return;
         prefs = PreferenceManager.getDefaultSharedPreferences(ctx.getApplicationContext());
@@ -123,7 +119,6 @@ public class ForegroundService extends Service {
                 Objects.requireNonNull(ctx.getClass().getName()));
     }
 
-    // ── Service validation logic ──────────────────────────────────────────────
     public static boolean isSessionActive() {
         return sessionActive.get();
     }
@@ -197,7 +192,6 @@ public class ForegroundService extends Service {
         }
     }
 
-    // ── Foreground class logic ──────────────────────────────────────────────
     @Override
     public void onCreate() {
         super.onCreate();
@@ -215,7 +209,6 @@ public class ForegroundService extends Service {
 
         instance = this;
 
-        // Seed initial state from current lifecycle rather than assuming foreground.
         isAppInBackground = !androidx.lifecycle.ProcessLifecycleOwner.get()
                 .getLifecycle().getCurrentState()
                 .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED);
@@ -224,14 +217,10 @@ public class ForegroundService extends Service {
                 .getLifecycle()
                 .addObserver(appLifecycleObserver);
 
-        // Dispatch onReceive() on a dedicated background Looper and serializes
-        // SCREEN_OFF / USER_PRESENT / SCREEN_ON handling in arrival order.
         screenReceiverThread = new HandlerThread("ForegroundService-ScreenReceiver");
         screenReceiverThread.start();
         screenReceiverHandler = new Handler(screenReceiverThread.getLooper());
 
-        // Screen-lock detection. ACTION_SCREEN_OFF/USER_PRESENT are protected
-        // broadcasts — dynamic registration only, no manifest entry needed.
         screenStateReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -245,7 +234,6 @@ public class ForegroundService extends Service {
                     Log.d(TAG, "Device unlocked (user present)");
                     releaseWakeLock();
                 } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                    // Screen on but keyguard may still be showing.
                     KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
                     isScreenLocked = km != null && km.isKeyguardLocked();
                 }
@@ -280,24 +268,21 @@ public class ForegroundService extends Service {
     private void ensureForeground() {
         boolean containerActive = sessionActive.get();
 
-        // Determine target activity: Game screen if active, else Main menu
         Class<?> targetActivity = containerActive ? XServerDisplayActivity.class : MainActivity.class;
 
         Notification n = notificationUtils.createForegroundNotification(
                 getNotificationContent(),
                 "Winlator",
-                XServerDisplayActivity.class, // Service class for the 'Exit' action
-                null, // Exit action here, not used because might cause issues
-                targetActivity // Activity class for the 'Open' (notification tap) action
+                XServerDisplayActivity.class,
+                null,
+                targetActivity
         );
 
-        // Generate a custom notification ID if it wasn't set
         if (notificationId == -1) {
             notificationId = NotificationUtils.generateNotificationId(this, NOTIFICATION_ID_NAME);
         }
 
         try {
-            // Only call startForeground the first time. Use notify() for updates.
             if (!serviceRunning.get()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(notificationId, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -322,7 +307,6 @@ public class ForegroundService extends Service {
         }
     }
 
-    // ── Cleaning methods ──────────────────────────────────────────────
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
@@ -373,7 +357,6 @@ public class ForegroundService extends Service {
         return null;
     }
 
-    // ── Utility methods ──────────────────────────────────────────────
     @NonNull
     private String getNotificationContent() {
         if (sessionActive.get()) {

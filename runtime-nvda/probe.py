@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Run the bundled NVDA itself in Wine; save evidence rather than assuming speech."""
 import argparse
 import array
 import json

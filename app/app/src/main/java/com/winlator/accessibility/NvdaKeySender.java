@@ -6,11 +6,9 @@ import java.util.*;
 
 public final class NvdaKeySender {
     public interface Sink {boolean pressed(XKeycode key);void press(XKeycode key);void release(XKeycode key);}
-    // A slide owns one key independently of sticky chords and timed taps.
-    // In production all changes to this slot run under the X window/input locks.
     private volatile XKeycode slideKey;
     boolean slide(XKeycode key,boolean turning) {
-        if(turning && slideKey==null)return false; // Focus loss ended this stroke.
+        if(turning && slideKey==null)return false;
         if(slideKey==key)return true;
         endSlide();
         if(busy||hasHeldKeys()||sink.pressed(key))return false;
@@ -42,7 +40,6 @@ public final class NvdaKeySender {
     private Runnable release;private boolean busy;private int generation;private int keyHoldMs=40;
     public NvdaKeySender(Handler handler,Sink sink) {this.handler=handler;this.sink=sink;}
     public void setKeyHoldMs(int ms) {this.keyHoldMs=Math.max(0,Math.min(100,ms));}
-    public int getKeyHoldMs() {return keyHoldMs;}
     public static int readKeyHoldMs(android.content.SharedPreferences preferences) {
         if(preferences==null)return DEFAULT_KEY_HOLD_MS;
         int value;
@@ -68,7 +65,6 @@ public final class NvdaKeySender {
         if(trace!=null)NvdaDiagnosticLog.record("keys.queued","batch="+queued
             +"; command="+(commandId==null?"direct":commandId)+"; depth="+waiting.size()
             +"; steps="+steps.size()+"; shortcut="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
-        // A failed step invalidates the rest of this sequence, never a later request.
         final class Sequence implements Runnable {
             boolean aborted;
             @Override public void run() {
@@ -116,7 +112,6 @@ public final class NvdaKeySender {
         }
         next();return true;
     }
-    // A chord owns its keys until that exact set is toggled off.
     private final Set<Set<XKeycode>> heldChords = new HashSet<>();
 
     public boolean toggleHold(NvdaShortcut shortcut) {

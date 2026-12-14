@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Real delayed WFM operation, busy keys, launch lifecycle and native close."""
 import json
 import os
 from pathlib import Path

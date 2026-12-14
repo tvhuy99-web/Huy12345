@@ -16,7 +16,6 @@ final class NvdaGesturePreferences {
     private static final int[] INTERVALS={180,220,250};
     private static final int[] DELAYS={100,120,150};
     static final int STANDARD=0, FAST=1, GAME=2;
-    // Preserve the existing preference values for 32, 48 and 72 dp.
     private static final int[] DISTANCES={32,48,72,24};
     static final int MAX_DISTANCE_LEVEL=DISTANCES.length-1;
     static final int[] DISTANCE_ORDER={3,0,1,2};

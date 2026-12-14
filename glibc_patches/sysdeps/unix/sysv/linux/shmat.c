@@ -4,9 +4,6 @@
 #include <sys/mman.h>
 #include <android_sysvshm.h>
 
-/* Attach the shared memory segment associated with SHMID to the data
-   segment of the calling process.  SHMADDR and SHMFLG determine how
-   and where the segment is attached.  */
 
 void* shmat(int shmid, void const* shmaddr, int shmflg)
 {

@@ -16,7 +16,6 @@ public class ALSARequestHandler implements RequestHandler {
     private static final ALSAClient.DataType[] FORMATS=ALSAClient.DataType.values();
 
     static boolean payloadReady(byte code,int length,int available,int sharedBytes) throws IOException {
-        // A shared WRITE carries just a header on the socket. Its length describes PCM in shared memory.
         if(code==RequestCodes.WRITE) {
             if(length<0||length>ALSAClient.MAX_BUFFER_BYTES||(sharedBytes>=0&&length>sharedBytes))
                 throw new IOException("Invalid ALSA write length");

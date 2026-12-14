@@ -3,7 +3,6 @@ package com.winlator.accessibility;
 import java.text.Normalizer;
 import java.util.Locale;
 
-/** Spoken forms of common game controls, coordinates and inventory symbols. */
 final class NvdaGameText {
     private static final String SYMBOLS="+-=<>/%@#*&|\\_^~$!?.,:;()[]{}'\""+(char)96;
     private static final String[] VI={

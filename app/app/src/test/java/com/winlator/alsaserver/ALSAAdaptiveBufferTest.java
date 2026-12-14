@@ -148,12 +148,10 @@ public class ALSAAdaptiveBufferTest {
         ALSAClient.AdaptiveBufferController controller =
             new ALSAClient.AdaptiveBufferController(512, 2048, 256, 2, 4);
 
-        // Single underrun should not trigger step-up immediately
         assertFalse(controller.update(1));
         assertEquals(512, controller.getCurrentFrames());
         assertEquals(1, controller.getConsecutiveUnderrunCycles());
 
-        // Stable next cycle resets consecutive underrun counter
         assertFalse(controller.update(1));
         assertEquals(512, controller.getCurrentFrames());
         assertEquals(0, controller.getConsecutiveUnderrunCycles());
@@ -164,17 +162,14 @@ public class ALSAAdaptiveBufferTest {
         ALSAClient.AdaptiveBufferController controller =
             new ALSAClient.AdaptiveBufferController(512, 1024, 256, 2, 4);
 
-        // First step-up after 2 consecutive underrun cycles: 512 -> 768
         assertFalse(controller.update(1));
         assertTrue(controller.update(2));
         assertEquals(768, controller.getCurrentFrames());
 
-        // Second step-up after 2 more consecutive underrun cycles: 768 -> 1024
         assertFalse(controller.update(3));
         assertTrue(controller.update(4));
         assertEquals(1024, controller.getCurrentFrames());
 
-        // Additional underruns cannot exceed maxFrames (1024)
         assertFalse(controller.update(5));
         assertFalse(controller.update(6));
         assertEquals(1024, controller.getCurrentFrames());
@@ -185,27 +180,23 @@ public class ALSAAdaptiveBufferTest {
         ALSAClient.AdaptiveBufferController controller =
             new ALSAClient.AdaptiveBufferController(512, 1024, 256, 2, 3);
 
-        // Step up twice to reach 1024
         assertFalse(controller.update(1));
         assertTrue(controller.update(2));
         assertFalse(controller.update(3));
         assertTrue(controller.update(4));
         assertEquals(1024, controller.getCurrentFrames());
 
-        // Hold during the first 2 stable cycles, then step down on the 3rd: 1024 -> 768
         assertFalse(controller.update(4));
         assertFalse(controller.update(4));
         assertEquals(1024, controller.getCurrentFrames());
         assertTrue(controller.update(4));
         assertEquals(768, controller.getCurrentFrames());
 
-        // Next 3 stable cycles step down to floor: 768 -> 512
         assertFalse(controller.update(4));
         assertFalse(controller.update(4));
         assertTrue(controller.update(4));
         assertEquals(512, controller.getCurrentFrames());
 
-        // Further stable cycles stay at floor (512)
         for (int i = 0; i < 6; i++) {
             assertFalse(controller.update(4));
         }

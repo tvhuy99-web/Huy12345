@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Safe Win32 Console reader for Wine/Windows console windows (cmd.exe, .bat, CLI games).
-
-Wine's console windows (ConsoleWindowClass / WineConsoleClass) do not expose UIA
-TextPattern to NVDA. This module reads the visible screen buffer via AttachConsole
-+ ReadConsoleOutputCharacterW with strict FreeConsole cleanup so NVDA can read
-current lines, full screen output, and newly printed lines after commands.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -74,7 +67,6 @@ def read_console_screen(
     kernel32: Any = None,
     max_lines: int = 40,
 ) -> Optional[ConsoleSnapshot]:
-    """Attach briefly to a target console process and read its visible text."""
     if not pid or pid <= 0:
         return None
     k32 = _resolve_kernel32(kernel32)
@@ -152,7 +144,6 @@ def read_console_screen(
 
 
 class ConsoleTracker:
-    """Tracks console output per HWND and extracts newly appended lines."""
 
     def __init__(self) -> None:
         self._last_lines: dict[int, Tuple[str, ...]] = {}
@@ -168,7 +159,6 @@ class ConsoleTracker:
         if not previous:
             return "\n".join(current[-max_lines:])
 
-        # Find longest suffix of previous that matches a prefix of current
         overlap = 0
         max_check = min(len(previous), len(current))
         for k in range(max_check, 0, -1):

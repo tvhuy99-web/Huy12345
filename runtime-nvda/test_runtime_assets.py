@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""Require x86/x64 runtime DLL load and export checks; record Wine API baseline.
-This is a loader smoke test, not proof of SAPI/TTS or native hook semantics.
-"""
 import json
 import os
 from pathlib import Path

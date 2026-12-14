@@ -2,8 +2,6 @@ package com.winlator.accessibility;
 
 import org.json.JSONObject;
 
-/** One read-only sample for one stroke. The UI claims it once; the key
- * worker publishes the reply. Never cache a command or a key to replay. */
 final class NvdaSwipePreparation {
     final Object window;
     final String session;

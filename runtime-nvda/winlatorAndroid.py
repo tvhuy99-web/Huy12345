@@ -1,4 +1,3 @@
-"""NVDA synthesizer using the authenticated Android TTS host on this device."""
 import json
 import os
 import queue

@@ -74,7 +74,6 @@ public class Keyboard {
         return modifiersMask;
     }
 
-    /** X KeyPress/KeyRelease state describes the modifiers before this event. */
     public int eventModifierBits(byte keycode,boolean press) {
         int bits=modifiersMask.getBits(),flag=getModifierFlag(keycode);
         if (flag!=0 && isModifierSticky(keycode)) {
@@ -149,7 +148,6 @@ public class Keyboard {
 
     public void setKeyPress(byte keycode, int keysym) {
         if (!pressedKeys.add(keycode)) return;
-        // Lock state persists, but a physical press must still have a matching release.
         int flag = getModifierFlag(keycode);
         if (isModifierSticky(keycode) && (modifiersMask.getBits() & flag) != 0)
             modifiersMask.unset(flag);
@@ -188,8 +186,6 @@ public class Keyboard {
         }
     }
 
-    // With no XServer the keyboard state machine is independently testable;
-    // the production path still takes the normal XServer input locks.
     private void inputPress(XKeycode key,int keysym) {
         if(xServer!=null)xServer.injectKeyPress(key,keysym);
         else setKeyPress(key.id,keysym);
@@ -209,7 +205,7 @@ public class Keyboard {
         int action = event.getAction();
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
             int keyCode = event.getKeyCode();
-            if (keyCode < 0 || keyCode >= keycodeMap.length) return false; // Ignore unmapped key codes
+            if (keyCode < 0 || keyCode >= keycodeMap.length) return false;
             XKeycode xKeycode = keycodeMap[keyCode];
             if (xKeycode == null) return false;
 
@@ -263,8 +259,6 @@ public class Keyboard {
     }
 
     private static XKeycode[] createKeycodeMap() {
-        // NUMPAD_ENTER lies beyond NUMPAD_DOT. Include the highest supported
-        // key even when an older device reports a smaller maximum.
         XKeycode[] keycodeMap = new XKeycode[Math.max(KeyEvent.getMaxKeyCode(), KeyEvent.KEYCODE_NUMPAD_ENTER) + 1];
         keycodeMap[KeyEvent.KEYCODE_ENTER] = XKeycode.KEY_ENTER;
         keycodeMap[KeyEvent.KEYCODE_ESCAPE] = XKeycode.KEY_ESC;

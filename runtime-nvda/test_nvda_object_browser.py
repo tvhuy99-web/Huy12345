@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/nvda_object_browser.py."""
 from __future__ import annotations
 
 import ctypes
@@ -8,7 +7,7 @@ import unittest
 
 import nvda_object_browser as ob
 import win32_common_controls as cc
-from winlator_safe_query import MASKED_VALUE, Win32ControlInfo
+from winlator_safe_query import MASKED_VALUE
 
 
 @dataclass
@@ -27,7 +26,6 @@ class _FakeWindow:
 
 
 class _FakeBrowserUser32:
-    """In-memory mock of user32.dll for ObjectBrowser and activate_browsed_object."""
 
     def __init__(self, root_hwnd: int = 0x1000) -> None:
         self.root_hwnd = root_hwnd
@@ -128,7 +126,6 @@ class _FakeBrowserUser32:
 
 
 class TestObjectBrowser(unittest.TestCase):
-    """Tests for 3.1 and 3.5: bounded browsing, dedup, password safety, Win32 fallback."""
 
     def test_nested_traversal_prioritization_and_dedup(self) -> None:
         u32 = _FakeBrowserUser32(root_hwnd=0x1000)
@@ -246,7 +243,6 @@ class TestObjectBrowser(unittest.TestCase):
 
 
 class TestActivateBrowsedObject(unittest.TestCase):
-    """Tests for 3.2: pre-action re-verification and per-control activation."""
 
     def test_verification_blocks_stale_hidden_disabled_or_changed_controls(self) -> None:
         u32 = _FakeBrowserUser32(root_hwnd=0x4000)

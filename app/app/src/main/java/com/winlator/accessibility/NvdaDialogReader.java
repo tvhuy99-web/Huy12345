@@ -17,8 +17,6 @@ import com.winlator.XServerDisplayActivity;
 import java.util.ArrayList;
 import java.util.function.Consumer;
 
-/** Navigate the actual controls in our own dialogs. Never send these touches
- * to X, synthesize global accessibility events or replace dialog listeners. */
 final class NvdaDialogReader extends WindowCallbackWrapper implements View.OnAttachStateChangeListener {
     static void show(Context context,Dialog dialog) {
         if(context instanceof XServerDisplayActivity)dialog.setOwnerActivity((XServerDisplayActivity)context);
@@ -83,7 +81,6 @@ final class NvdaDialogReader extends WindowCallbackWrapper implements View.OnAtt
         windowFocused=decor.hasWindowFocus();
         gestures=new NvdaGestureRecognizer(new Handler(Looper.getMainLooper()),
                 decor.getResources().getDisplayMetrics().density,this::gesture);
-        // Dialog gestures are independent of the current game's bindings.
         gestures.setSwipeSettings(NvdaGesturePreferences.navigation(NvdaGesturePreferences.DEFAULT_INTERVAL));
         gestures.setTapWaitPolicy(n->n==1);
         gestures.setTripleWaitPolicy(n->false);
@@ -224,7 +221,6 @@ final class NvdaDialogReader extends WindowCallbackWrapper implements View.OnAtt
             return;
         } else if(view.isClickable()) {
             view.performClick();
-            // A preview or manual game action supplies its own speech.
             if(dialog instanceof AlertDialog&&view==((AlertDialog)dialog).getButton(AlertDialog.BUTTON_NEUTRAL)) {
                 for(Item entry:items)if(entry.view instanceof EditText)reportError(dialog,(EditText)entry.view);
                 return;

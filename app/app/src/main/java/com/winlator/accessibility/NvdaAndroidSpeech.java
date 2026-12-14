@@ -47,8 +47,6 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     private String playingVoice="";
     private int appliedRate=-1,appliedPitch=-1;
 
-    // Only change the synthesizer between jobs. The next ordinary line (including
-    // NVDA) always restores the voice selected in accessibility settings.
     private boolean selectPlaybackVoice(String name) {
         if(name.equals(playingVoice))return true;
         Voice selected=name.isEmpty()?voice:gameVoices.get(name);
@@ -429,7 +427,6 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         if(!main.postDelayed(task,ms))return null;
         return ()->main.removeCallbacks(task);
     }
-    // Parse potentially long markup on the connection thread, in request order.
     private List<NvdaPlaybackCoordinator.Part> prepareLine(JSONObject message) {
         String text=message.optString("text","");
         if(text.isEmpty() || text.length()>16000)return Collections.emptyList();
@@ -506,7 +503,6 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
     }
     private final Semaphore pcmSlot=new Semaphore(1);
 
-    // Synchronous PCM requests run on a separate connection and never queue on the live TTS.
     private void renderPcm(Peer client,JSONObject request,String epoch,long received) throws Exception {
         String text=request.optString("text","");
         if(text.length()>16000)throw new IOException("PCM text too long");
@@ -683,7 +679,6 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
                 });
             }
         } catch(Exception e) {
-            // A deliberate pause/stop or replacement of this peer is not a connection failure.
             if(!closed && active && (!attachedToHost || peer==accepted) && !(e instanceof EOFException))
                 NvdaDiagnosticLog.error("tts.connection",e);
         }

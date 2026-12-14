@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_console.py."""
 from __future__ import annotations
 
 import ctypes
@@ -82,7 +81,6 @@ class Win32ConsoleTest(unittest.TestCase):
         self.assertEqual(tracker.diff_new_text(0x50, s1), "C:\\>echo hi\nhi")
         s2 = wc.ConsoleSnapshot(lines=("C:\\>echo hi", "hi", "C:\\>echo bye", "bye"), cursor_row=3, current_line="bye")
         self.assertEqual(tracker.diff_new_text(0x50, s2), "C:\\>echo bye\nbye")
-        # Repeating same snapshot produces empty diff
         self.assertEqual(tracker.diff_new_text(0x50, s2), "")
 
 

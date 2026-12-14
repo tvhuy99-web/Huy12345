@@ -675,8 +675,6 @@ static inline SpVoiceStatusObj *status_from_iface(ISpeechVoiceStatus *iface) {
     return (SpVoiceStatusObj *)((char *)iface - offsetof(SpVoiceStatusObj, status_iface));
 }
 
-// A synchronous caller owns a second reference until its wait ends. A timeout
-// must never close an event that the worker or purge path may still signal.
 static void release_item(SpeakItem *item) {
     if(InterlockedDecrement(&item->refs)!=0)return;
     if(item->finished)CloseHandle(item->finished);
@@ -701,8 +699,6 @@ static void free_queue_locked(SpVoiceObj *obj) {
     obj->queue_tail = NULL;
 }
 
-// Stream boundary events contain no borrowed strings or COM references.
-// Keep the newest events when a client stops draining its queue.
 static void stream_event_locked(SpVoiceObj *obj,ULONG stream,WORD id) {
     ULONGLONG mask=1ULL<<id;
     if(!(obj->interest & mask))return;
@@ -725,7 +721,6 @@ static WsState wait_for_chunk(SpVoiceObj *obj,SpeakItem *item,WsTicket ticket,BO
     for(;;) {
         if(WaitForSingleObject(obj->purge_event,0)==WAIT_OBJECT_0)return WS_CANCELLED;
         WsState state=ws_ticket_status(ticket);
-        // Very short utterances can finish between two status queries.
         if(!*started && (state==WS_SPEAKING || state==WS_DONE)) {
             EnterCriticalSection(&obj->lock);
             if(!obj->shutdown && WaitForSingleObject(obj->purge_event,0)!=WAIT_OBJECT_0) {
@@ -892,8 +887,6 @@ static const wchar_t *vtok_id_str(BOOL is_audio) {
         : L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\WinlatorAndroidTTS";
 }
 
-// Hex-encode the voice name so IDs survive changes in catalog order and
-// never interpret a synthesizer-supplied name as a registry path.
 static BSTR voice_id(int index) {
     const wchar_t *prefix=vtok_id_str(FALSE);
     if(!index)return SysAllocString(prefix);
@@ -1798,7 +1791,7 @@ static HRESULT STDMETHODCALLTYPE sp_GetInfo(ISpVoice *This, SPEVENTSOURCEINFO *i
 }
 
 static HRESULT STDMETHODCALLTYPE sp_SetOutput(ISpVoice *This, IUnknown *pUnkOutput, WINBOOL fAllowFormatChanges) {
-    (void)fAllowFormatChanges; // Preserve the format supplied by the game.
+    (void)fAllowFormatChanges;
     if(pUnkOutput) {
         ISpObjectToken *audio=NULL;
         if(SUCCEEDED(pUnkOutput->lpVtbl->QueryInterface(pUnkOutput,&IID_ISpObjectToken,(void **)&audio))) {
@@ -1916,8 +1909,6 @@ static HRESULT STDMETHODCALLTYPE sp_WaitUntilDone(ISpVoice *This, ULONG msTimeou
 
 static HRESULT STDMETHODCALLTYPE sp_SpeakStream(ISpVoice *,IStream *,DWORD,ULONG *);
 
-// SPF_IS_FILENAME refers to a text file, not a path to pronounce.
-// Use the same bounded decoder for both stream and file input.
 static HRESULT speak_file(ISpVoice *voice,LPCWSTR path,DWORD flags,ULONG *number) {
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     if(file==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
@@ -1973,7 +1964,6 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
         return cancelled?S_OK:E_FAIL;
     }
 
-    // NVGT sets pitch with a stand-alone persistent SAPI XML command.
     if((dwFlags & SPF_PERSIST_XML) && !(dwFlags & SPF_IS_NOT_XML)) {
         const wchar_t *attr=wcsstr(pwcs,L"absmiddle=");
         if(attr && !_wcsnicmp(pwcs,L"<pitch ",7)) {
@@ -2101,7 +2091,6 @@ static HRESULT STDMETHODCALLTYPE sp_Speak(ISpVoice *This, LPCWSTR pwcs, DWORD dw
 static HRESULT STDMETHODCALLTYPE sp_SpeakStream(ISpVoice *This, IStream *pStream, DWORD dwFlags, ULONG *pulStreamNumber) {
     if (pulStreamNumber) *pulStreamNumber = 0;
     if (!pStream) return E_POINTER;
-    // Text streams only. Reject binary audio rather than reading its bytes aloud.
     const ULONG limit=1024*1024;
     unsigned char *bytes=(unsigned char *)malloc(limit+2);
     if (!bytes) return E_OUTOFMEMORY;

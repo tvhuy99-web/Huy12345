@@ -26,7 +26,6 @@ import java.util.List;
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
     private static volatile int pid = -1;
-    /** Linux launcher PID, not an aggregate Wine/Box64 process-tree metric. */
     public static int diagnosticPid() {return pid;}
     private EnvVars envVars;
     private String box64Preset = Box64Preset.CONSERVATIVE;

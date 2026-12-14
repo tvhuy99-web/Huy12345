@@ -1,4 +1,3 @@
-"""Bounded native event receiver for NVDA, not a second screen reader."""
 import collections
 import mmap
 import os
@@ -25,8 +24,6 @@ class NativeHookReceiver:
         self._pause_lock = threading.Lock()
         self._pause_slots = {}
         self._pause_generation = 0
-        # Create the shared table before starting either architecture's host.
-        # No filesystem polling or global disable flag is needed.
         self._pause_map = mmap.mmap(-1, PAUSE_SLOTS * PAUSE_SLOT.size,
                                     tagname='Local\\WinlatorA11yClose-' + str(os.getpid()))
         self._pause_map[:] = bytes(PAUSE_SLOTS * PAUSE_SLOT.size)
@@ -47,7 +44,6 @@ class NativeHookReceiver:
             thread.start()
 
     def suspend_target(self, pid, timeout=.6):
-        """Quiesce injected hooks in just this process before entering a modal loop."""
         if not 0 < pid <= 0xffffffff:
             return False
         with self._pause_lock:
@@ -87,8 +83,6 @@ class NativeHookReceiver:
     def _resume_locked(self, pid):
         entry = self._pause_slots.pop(pid, None)
         if entry is not None:
-            # Clear pid first. A late ack for this generation cannot ack a
-            # later pause because the next request uses a different generation.
             struct.pack_into('<I', self._pause_map, entry[0] * PAUSE_SLOT.size, 0)
 
     def resume_target(self, pid):

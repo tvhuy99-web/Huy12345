@@ -10,11 +10,11 @@ typedef struct ShaderModule {
 } ShaderModule;
 
 typedef struct ShaderInspector {
-    bool checkClipDistance;       /* workaround for vertex explosion on Mali devices */
-    bool convertFormatScaled;     /* workaround for t-pose issue on D3D9 games */
-    bool removeImageBoundCheck;   /* workaround for black screen on Mali devices */
-    bool removePointSizeExport;   /* workaround for graphical glitches on DXVK > 2.3.1 */
-    bool checkInOutVariablesSize; /* workaround for freeze issues on DXVK > 2.3.1 */
+    bool checkClipDistance;
+    bool convertFormatScaled;
+    bool removeImageBoundCheck;
+    bool removePointSizeExport;
+    bool checkInOutVariablesSize;
 } ShaderInspector;
 
 extern ShaderInspector* ShaderInspector_create(VkContext* context, VkPhysicalDevice physicalDevice, VkPhysicalDeviceFeatures* supportedFeatures);

@@ -158,12 +158,9 @@ public class SettingsFragment extends Fragment {
 
             if (isChecked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    // We force a temporary notification channel so that the notification permission request window appears on APIs 33+
                     String tempId = "permission_trigger";
                     NotificationUtils.getInstance(getContext().getApplicationContext()).createNotificationChannel(context, tempId, context.getString(R.string.permission_trigger_channel_name), NotificationManager.IMPORTANCE_LOW);
-//                    NotificationUtils.getInstance(getContext().getApplicationContext()).createNotificationChannel(); // Create the foreground notification channel.
 
-                    // And delete the channel after 1 second.
                     new Handler(Looper.getMainLooper()).postDelayed(() -> {
                         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
                         if (nm != null) nm.deleteNotificationChannel(tempId);

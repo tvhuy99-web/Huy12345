@@ -43,10 +43,8 @@
     <string name="cancel">Hủy</string>
     <string name="untitled">Chưa đặt tên</string>
     <string name="no_profile_selected">Chưa chọn cấu hình</string>
-    <string name="no_profile_found">Không tìm thấy cấu hình</string>
     <string name="do_you_want_to_remove_this_profile">Bạn có muốn xóa cấu hình này không?</string>
     <string name="do_you_want_to_duplicate_this_profile">Bạn có muốn sao chép cấu hình này không?</string>
-    <string name="do_you_want_to_duplicate_this_preset">Bạn có muốn sao chép thiết lập sẵn này không?</string>
     <string name="do_you_want_to_remove_this_container">Bạn có muốn xóa môi trường này không?</string>
     <string name="do_you_want_to_duplicate_this_container">Bạn có muốn sao chép môi trường này không?</string>
     <string name="do_you_want_to_remove_this_file">Bạn có muốn xóa tệp này không?</string>
@@ -60,7 +58,6 @@
     <string name="disabled">Đã tắt</string>
     <string name="container">Môi trường</string>
     <string name="screen_size">Kích thước màn hình</string>
-    <string name="skip_graphics_rendering">Tắt hiển thị hình ảnh (Tối ưu hiệu năng)</string>
     <string name="graphics_performance_mode">Chế độ hiển thị và hiệu năng</string>
     <string name="graphics_mode_normal">Hiển thị bình thường</string>
     <string name="graphics_mode_compatible">Tắt hình ảnh – Tương thích cao</string>
@@ -149,7 +146,6 @@
     <string name="width">Chiều rộng</string>
     <string name="height">Chiều cao</string>
     <string name="old">cũ</string>
-    <string name="_new">mới</string>
     <string name="task_manager">Trình quản lý tác vụ</string>
     <string name="process_name">Tên tiến trình</string>
     <string name="memory">Bộ nhớ</string>
@@ -166,8 +162,6 @@
     <string name="downloading_file">Đang tải tệp xuống...</string>
     <string name="a_network_error_occurred">Đã xảy ra lỗi mạng</string>
     <string name="copy">Sao chép</string>
-    <string name="installed_version">Phiên bản đã cài</string>
-    <string name="unable_to_download_file">Không thể tải tệp xuống</string>
     <string name="stability">Độ ổn định</string>
     <string name="conservative">Ưu tiên ổn định</string>
     <string name="intermediate">Cân bằng</string>
@@ -340,11 +334,9 @@
     <string name="startup_selection_normal">Thông thường (tải mọi dịch vụ)</string>
     <string name="startup_selection_essential">Thiết yếu (chỉ tải dịch vụ cần thiết)</string>
     <string name="startup_selection_aggressive">Tối giản (tải ít dịch vụ nhất)</string>
-    <string name="both">Cả hai</string>
     <string name="low_latency">Độ trễ thấp</string>
     <string name="power_saving">Tiết kiệm pin</string>
     <string name="player">Người chơi</string>
-    <string name="gamepad">Tay cầm chơi game</string>
     <string name="enable_vibration">Bật rung</string>
     <string name="mode">Chế độ</string>
     <string name="external_controller">Bộ điều khiển ngoài</string>

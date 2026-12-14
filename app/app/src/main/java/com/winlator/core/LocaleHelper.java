@@ -153,10 +153,6 @@ public class LocaleHelper {
         return new WineLocaleSpec("en_US.UTF-8", "en_US:en", "1252", "437", "10000", "0409", "00000409", "en-US", "ENU", "United States", "1");
     }
 
-    /**
-     * Converts a POSIX locale identifier such as "zh_CN.UTF-8" to glibc's normalized
-     * directory name ("zh_CN.utf8"). Returns empty string if the locale is not UTF-8.
-     */
     public static String toGlibcUtf8LocaleDirName(String locale) {
         if (locale == null) return "";
         String trimmed = locale.trim();
@@ -172,11 +168,6 @@ public class LocaleHelper {
         return base + ".utf8" + modifier;
     }
 
-    /**
-     * Ensures rootfs /usr/lib/locale contains compiled UTF-8 locale entries (aliased to
-     * en_US.utf8 when missing) so glibc setlocale(LC_ALL, "zh_CN.UTF-8") succeeds with
-     * CODESET="UTF-8" while Wine still receives LC_ALL=zh_CN.UTF-8 for CP936/LCID 0x0804.
-     */
     public static File ensureGlibcUtf8Locales(File rootDir, String requestedLocale) {
         if (rootDir == null) return null;
         File localeDir = new File(rootDir, "usr/lib/locale");

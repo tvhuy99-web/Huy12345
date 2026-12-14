@@ -14,8 +14,6 @@ public final class NvdaFeedbackScheduler {
         if(triggerId==null||triggerId.isEmpty()||triggerId.equals(latest)||triggerId.equals(inFlight))return;
         if(latest!=null&&NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("feedback.superseded","trigger="+latest+"; replacement="+triggerId+"; stage=waiting");
         latest=triggerId;handler.removeCallbacks(start);
-        // Arm game events as soon as X has delivered the key. Coalesce within
-        // this UI turn, without delaying every movement by another 20 ms.
         if(inFlight==null)handler.postDelayed(start,game?0:20);
     }
     private void start() {

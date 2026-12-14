@@ -1,27 +1,11 @@
 #!/usr/bin/env python3
-"""Winlator Start Menu and Desktop controllers (native detection + real-folder fallback).
-
-Implements:
-- 5.1/5.5: Real Windows/Wine folder resolution via SHGetFolderPathW
-  (CSIDL_STARTMENU, CSIDL_COMMON_STARTMENU, CSIDL_DESKTOPDIRECTORY,
-  CSIDL_COMMON_DESKTOPDIRECTORY, CSIDL_PERSONAL) with environment variable
-  fallbacks (APPDATA, PROGRAMDATA, USERPROFILE) — never hardcoding usernames.
-- 5.2: StartMenuController with detect_native_start_menu, fallback Start Menu
-  (real Start Menu folders + system items), nested folder navigation (up, down,
-  enter, left, escape), ShellExecuteExW launching (preserving .lnk args/cwd),
-  and previous foreground HWND restoration on close.
-- 5.3: DesktopController with detect_native_desktop (Progman/WorkerW ->
-  SHELLDLL_DefView -> SysListView32), fallback Desktop (user & common desktop
-  items, Computer/logical drives via GetLogicalDrives, Downloads), and
-  up/down/enter/context_menu/escape navigation with previous HWND preservation.
-"""
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import os
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, List, Mapping, Optional, Tuple
 
 from win32_xproc import Win32API, _decode_utf16_z
 
@@ -61,7 +45,6 @@ class SHELLEXECUTEINFOW(ctypes.Structure):
 
 @dataclass(frozen=True)
 class ShellItem:
-    """An item in the Start Menu or Desktop fallback."""
 
     name: str
     kind: str
@@ -72,7 +55,6 @@ class ShellItem:
 
 @dataclass(frozen=True)
 class ShellActionResult:
-    """Outcome of a StartMenuController / DesktopController operation."""
 
     ok: bool
     action: str
@@ -96,7 +78,6 @@ def resolve_csidl_folder(
     shell32: Any = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> Optional[str]:
-    """Resolve a Windows CSIDL folder via SHGetFolderPathW with env-var fallback."""
     sh32 = _resolve_shell32(shell32)
     if sh32 is not None and hasattr(sh32, "SHGetFolderPathW"):
         buf = (ctypes.c_uint16 * MAX_PATH)()
@@ -130,7 +111,6 @@ def resolve_csidl_folder(
 
 
 def get_logical_drives(*, kernel32: Any = None) -> List[str]:
-    """Return available logical drive roots (e.g. ['C:\\\\', 'D:\\\\'])."""
     k32 = kernel32
     if k32 is None:
         windll = getattr(ctypes, "windll", None)
@@ -152,7 +132,6 @@ def launch_shell_item(
     hwnd: int = 0,
     shell32: Any = None,
 ) -> bool:
-    """Launch a file, folder, or .lnk shortcut via ShellExecuteExW."""
     if not path:
         return False
     sh32 = _resolve_shell32(shell32)
@@ -172,7 +151,6 @@ def launch_shell_item(
 
 
 def _scan_directory_items(dir_path: str) -> List[ShellItem]:
-    """Scan a real directory into sorted ShellItem entries (folders first)."""
     p = Path(dir_path)
     if not p.is_dir():
         return []
@@ -214,7 +192,6 @@ def _restore_foreground(user32: Any, previous_hwnd: int) -> None:
 
 
 def detect_native_start_menu(user32: Any = None) -> Optional[int]:
-    """Return HWND if Wine has a visible, controllable native Start Menu, else None."""
     u32 = user32 or Win32API().user32
     if not hasattr(u32, "FindWindowW"):
         return None
@@ -236,7 +213,6 @@ SYSTEM_START_ITEMS: Tuple[ShellItem, ...] = (
 
 
 class StartMenuController:
-    """Start Menu controller with native detection, real-folder fallback, and nested nav."""
 
     def __init__(
         self,
@@ -395,7 +371,6 @@ class StartMenuController:
 
 
 def detect_native_desktop(user32: Any = None) -> Optional[int]:
-    """Return SysListView32 HWND if Wine has a controllable Desktop, else None."""
     u32 = user32 or Win32API().user32
     if not hasattr(u32, "FindWindowW") or not hasattr(u32, "FindWindowExW"):
         return None
@@ -415,7 +390,6 @@ def detect_native_desktop(user32: Any = None) -> Optional[int]:
 
 
 class DesktopController:
-    """Desktop controller with native detection, real-folder/drives fallback, and nav."""
 
     def __init__(
         self,

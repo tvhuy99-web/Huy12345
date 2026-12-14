@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for runtime-nvda/win32_dialogs.py."""
 from __future__ import annotations
 
 import ctypes
@@ -29,7 +28,6 @@ class _FakeWnd:
 
 
 class _FakeDialogUser32:
-    """In-memory mock of user32.dll for dialog enumeration, messages, and wizard tracking."""
 
     def __init__(
         self,

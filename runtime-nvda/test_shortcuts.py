@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Actual X keyboard events in Wine, plus NVDA clipboard/repeat history isolation."""
 import json
 import os
 from pathlib import Path

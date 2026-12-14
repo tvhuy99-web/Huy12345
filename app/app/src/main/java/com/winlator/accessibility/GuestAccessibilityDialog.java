@@ -3,13 +3,10 @@ package com.winlator.accessibility;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
-import android.os.Bundle;
 import android.text.InputFilter;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -241,7 +238,6 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
         }).setNegativeButton(android.R.string.cancel, null).create());
     }
     public void setActive(boolean active) { bridge.setPolling(active && dialog != null && dialog.isShowing()); }
-    public void dismissForTouch() {if(dialog!=null && dialog.isShowing())dialog.dismiss();}
     @Override public void close() {
         bridge.close(); if (dialog != null && dialog.isShowing()) dialog.dismiss(); rows.clear();
     }

@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Test real x86/x64 shims against an authenticated, deterministic callback host.
-The host deliberately completes only after repeated status queries. This is
-protocol/ABI coverage, not a claim that an Android audio device was exercised.
-"""
 import json
 import os
 from pathlib import Path

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Focus synchronization coordinator (4.3) and natural/supplemental speech coordinator (4.4)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,14 +17,6 @@ def _normalize_text(text: Optional[str]) -> str:
 
 
 class FocusSyncCoordinator:
-    """Coordinates natural NVDA `gainFocus` events and debounced proactive Win32 sync.
-
-    - Prioritizes natural `gainFocus` events.
-    - Deduplicates repeated `(foreground_hwnd, focus_hwnd)` events within `dedup_window_ms`.
-    - Recommends proactive sync (`needs_sync`) only after `sync_delay_ms` (>= 150ms default)
-      without a matching `gainFocus`, while the target window remains foreground.
-    - Prevents event loops and forced focus stealing via `sync_cooldown_ms`.
-    """
 
     def __init__(
         self,
@@ -63,11 +54,6 @@ class FocusSyncCoordinator:
         pid: int = 0,
         timestamp: Optional[float] = None,
     ) -> bool:
-        """Record a natural NVDA `gainFocus` event.
-
-        Returns False if the event is a duplicate `(foreground_hwnd, focus_hwnd)`
-        within `dedup_window_s`, otherwise True.
-        """
         now = float(self._clock() if timestamp is None else timestamp)
         fg = int(foreground_hwnd or 0)
         foc = int(focus_hwnd or 0)
@@ -98,7 +84,6 @@ class FocusSyncCoordinator:
         pid: int = 0,
         timestamp: Optional[float] = None,
     ) -> None:
-        """Observe the current Win32 foreground/focus state for mismatch tracking."""
         now = float(self._clock() if timestamp is None else timestamp)
         fg = int(foreground_hwnd or 0)
         foc = int(focus_hwnd or 0)
@@ -122,7 +107,6 @@ class FocusSyncCoordinator:
         current_foreground_hwnd: Optional[int] = None,
         timestamp: Optional[float] = None,
     ) -> bool:
-        """Return True iff proactive focus sync should be triggered now."""
         now = float(self._clock() if timestamp is None else timestamp)
         fg = int(
             self.observed_foreground_hwnd
@@ -174,7 +158,6 @@ class FocusSyncCoordinator:
         pid: int = 0,
         timestamp: Optional[float] = None,
     ) -> None:
-        """Record that a proactive sync was executed to prevent event loops."""
         now = float(self._clock() if timestamp is None else timestamp)
         fg = int(foreground_hwnd or 0)
         foc = int(focus_hwnd or 0)
@@ -195,15 +178,6 @@ class SpeechDecision:
 
 
 class SpeechCoordinator:
-    """Coordinates NVDA natural speech with supplemental (ListView/TreeView/game) speech.
-
-    - Records natural speech with `(text, focus_hwnd, owner_pid, timestamp)`.
-    - Suppresses stale supplemental speech from previous windows/actions.
-    - Suppresses redundant supplemental speech that duplicates recent natural speech.
-    - Suppresses unchanged or un-updated supplemental data.
-    - Allows valid new content even when `focus_hwnd` does not change (e.g. ListView/TreeView
-      item navigation or slow-updating game text).
-    """
 
     def __init__(
         self,
@@ -233,7 +207,6 @@ class SpeechCoordinator:
         owner_pid: int = 0,
         timestamp: Optional[float] = None,
     ) -> None:
-        """Record natural NVDA speech output for a focus target."""
         now = float(self._clock() if timestamp is None else timestamp)
         foc = int(focus_hwnd or 0)
         pid = int(owner_pid or 0)
@@ -256,7 +229,6 @@ class SpeechCoordinator:
         owner_pid: int = 0,
         timestamp: Optional[float] = None,
     ) -> None:
-        """Update current active focus/process context (e.g. on window switch)."""
         now = float(self._clock() if timestamp is None else timestamp)
         foc = int(focus_hwnd or 0)
         pid = int(owner_pid or 0)
@@ -277,7 +249,6 @@ class SpeechCoordinator:
         content_updated: Optional[bool] = None,
         timestamp: Optional[float] = None,
     ) -> SpeechDecision:
-        """Evaluate whether supplemental speech should be spoken."""
         now = float(self._clock() if timestamp is None else timestamp)
         norm_sup = _normalize_text(supplement_text)
         foc = int(focus_hwnd or 0)
@@ -341,7 +312,6 @@ class SpeechCoordinator:
         content_updated: Optional[bool] = None,
         timestamp: Optional[float] = None,
     ) -> bool:
-        """Return True iff supplemental speech should be spoken."""
         return self.evaluate_supplement(
             supplement_text,
             focus_hwnd,
