@@ -237,6 +237,7 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
             if (snapshot != null) send("key\t" + snapshot.revision + "\t" + commands[i]);
         }).setNegativeButton(android.R.string.cancel, null).create());
     }
+    public boolean ownsPanel(Dialog panel) {return panel==dialog;}
     public void setActive(boolean active) { bridge.setPolling(active && dialog != null && dialog.isShowing()); }
     @Override public void close() {
         bridge.close(); if (dialog != null && dialog.isShowing()) dialog.dismiss(); rows.clear();

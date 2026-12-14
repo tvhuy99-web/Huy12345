@@ -47,6 +47,48 @@ public class NvdaCommandChannelTest {
         sample.cancelled=true;
         assertFalse(sample.current(SESSION,1,2,3,210));
     }
+    @Test public void directFeedbackNeedsBothDeliveryAndPreparationExactlyOnce() throws Exception {
+        Object window=new Object();
+        for(boolean late:new boolean[]{false,true}) {
+            NvdaSwipePreparation sample=new NvdaSwipePreparation(window,SESSION,1,2,3,100);
+            java.util.List<String> events=new java.util.ArrayList<>();
+            assertTrue(sample.claim(window,100,NvdaShortcut.parse("down")));
+            JSONObject reply=new JSONObject().put("session",SESSION).put("id","abc").put("ok",true).put("effect","prepared");
+            if(!late)sample.publish(reply,120);
+            assertTrue(events.isEmpty());
+            sample.afterDelivery("down",170,events::add);
+            if(late)assertTrue(events.isEmpty());
+            sample.publish(reply,185);
+            sample.afterDelivery("down",200,events::add);
+            assertEquals(java.util.List.of(late?"swipe:abc:arrow:0":"swipe:abc:arrow:50"),events);
+        }
+    }
+    @Test public void directFeedbackIgnoresInvalidRepliesAndCancelledTouches() throws Exception {
+        Object window=new Object();
+        NvdaSwipePreparation sample=new NvdaSwipePreparation(window,SESSION,1,2,3,100);
+        java.util.List<String> events=new java.util.ArrayList<>();
+        sample.afterDelivery("up",110,events::add);
+        assertTrue(sample.claim(window,100,NvdaShortcut.parse("enter")));
+        sample.afterDelivery("enter",150,events::add);
+        JSONObject reply=new JSONObject().put("session","old").put("id","abc").put("ok",true).put("effect","prepared");
+        sample.publish(reply,155);
+        sample.publish(reply.put("session",SESSION).put("ok",false),160);
+        sample.cancelled=true;
+        sample.publish(reply.put("ok",true),165);
+        assertTrue(events.isEmpty());
+    }
+    @Test public void directFeedbackCoversMenuKeysWithoutSendingTypedCharacters() throws Exception {
+        Object window=new Object();
+        for(String key:new String[]{"up","down","right","left","enter","escape","space","w"}) {
+            NvdaSwipePreparation sample=new NvdaSwipePreparation(window,SESSION,1,2,3,100);
+            assertTrue(sample.claim(window,100,NvdaShortcut.parse(key)));
+            sample.publish(new JSONObject().put("session",SESSION).put("id","abc").put("ok",true).put("effect","prepared"),120);
+            java.util.List<String> events=new java.util.ArrayList<>();
+            sample.afterDelivery(key,150,events::add);
+            String category=java.util.List.of("up","down","right","left").contains(key)?"arrow":"key";
+            assertEquals(java.util.List.of("swipe:abc:"+category+":30"),events);
+        }
+    }
     @Test public void readOnlyPreparationCannotUseOldControlMailboxOrLeaveCancelMarker() throws Exception {
         File dir=config(System.currentTimeMillis()/1000,1);
         NvdaCommandChannel channel=new NvdaCommandChannel(dir);

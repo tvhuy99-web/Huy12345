@@ -867,6 +867,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (guestAccessibility != null) guestAccessibility.show();
     }
 
+    public boolean ownsWindowsAccessibilityPanel(android.app.Dialog dialog) {
+        return guestAccessibility!=null&&guestAccessibility.ownsPanel(dialog);
+    }
     public void attachNvdaDialog(android.app.Dialog dialog) {
         if(nvdaTouch!=null)nvdaTouch.attachDialog(dialog);
     }

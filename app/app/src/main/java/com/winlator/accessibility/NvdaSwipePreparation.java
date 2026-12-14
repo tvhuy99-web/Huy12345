@@ -8,7 +8,8 @@ final class NvdaSwipePreparation {
     final int focusVersion, generation, epoch;
     final long down,requestedAt;
     volatile boolean cancelled;
-    private boolean claimed;
+    private boolean claimed,delivered;
+    private Runnable onReady;
     private long readyAt;
     private volatile JSONObject reply;
 
@@ -25,22 +26,33 @@ final class NvdaSwipePreparation {
             && this.generation==generation && this.epoch==epoch && requestedAt>=down && now>=requestedAt && now-requestedAt<=300;
     }
     boolean claim(Object target,long stroke,NvdaShortcut shortcut) {
-        if(claimed||cancelled||window!=target||stroke!=down||!shortcut.isSingleKeyTap()
-                ||!shortcut.modifiers.isEmpty())return false;
-        String key=shortcut.key;
-        if(!arrow(key)&&!"enter".equals(key)&&!"escape".equals(key)&&!"space".equals(key)
-                &&!(key.length()==1&&"abcdefghijklmnopqrstuvwxyz0123456789".contains(key)))return false;
+        if(claimed||cancelled||window!=target||stroke!=down||!eligible(shortcut))return false;
         claimed=true;
         return true;
+    }
+    static boolean eligible(NvdaShortcut shortcut) {
+        if(!shortcut.isSingleKeyTap()||!shortcut.modifiers.isEmpty())return false;
+        String key=shortcut.key;
+        return arrow(key)||"enter".equals(key)||"escape".equals(key)||"space".equals(key)
+                ||(key.length()==1&&"abcdefghijklmnopqrstuvwxyz0123456789".contains(key));
     }
     private static boolean arrow(String key) {
         return "up".equals(key)||"down".equals(key)||"left".equals(key)||"right".equals(key);
     }
-    void publish(JSONObject result,long now) {
-        if(result==null||!result.optBoolean("ok")||!"prepared".equals(result.optString("effect"))
+    synchronized void afterDelivery(String key,long now,java.util.function.Consumer<String> observer) {
+        if(!claimed||cancelled||delivered)return;
+        delivered=true;
+        if(reply!=null)observer.accept(feedback(key,now));
+        else onReady=()->observer.accept(feedback(key,now));
+    }
+    synchronized void publish(JSONObject result,long now) {
+        if(cancelled||reply!=null||result==null||!result.optBoolean("ok")||!"prepared".equals(result.optString("effect"))
                 ||!session.equals(result.optString("session"))||result.optString("id").isEmpty())return;
         readyAt=now;
         reply=result;
+        Runnable read=onReady;
+        onReady=null;
+        if(read!=null)read.run();
     }
     JSONObject ready() {return reply;}
     String feedback(String key,long now) {

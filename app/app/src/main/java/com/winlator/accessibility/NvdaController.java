@@ -670,11 +670,14 @@ public final class NvdaController implements AutoCloseable {
     }
     private void prepareSwipe(long down,long requestedAt) {
         cancelSwipe();
-        if(gameWindow==null||gameFocusVersion!=focusVersion||gameSession.isEmpty()||!gameSession.equals(activeSessionId)
-                ||closed||!active||directGameKeys()||!activity.hasWindowFocus()
-                ||gameWindow!=activity.getXServer().windowManager.getFocusedWindow()
-                ||!keyCommands.getQueue().isEmpty())return;
-        NvdaSwipePreparation sample=new NvdaSwipePreparation(gameWindow,gameSession,gameFocusVersion,generation,inputEpoch,down,requestedAt);
+        if(closed||!active||activity==null||!activity.hasWindowFocus()||!keyCommands.getQueue().isEmpty())return;
+        boolean direct=directGameKeys();
+        final int version=direct?focusVersion:gameFocusVersion;
+        final String session=direct?activeSessionId:gameSession;
+        final com.winlator.xserver.Window target=direct?directGameWindow:gameWindow;
+        if(target==null||version!=focusVersion||session.isEmpty()||!session.equals(activeSessionId)
+                ||target!=activity.getXServer().windowManager.getFocusedWindow())return;
+        NvdaSwipePreparation sample=new NvdaSwipePreparation(target,session,version,generation,inputEpoch,down,requestedAt);
         swipe=sample;
         long queuedNs=NvdaDiagnosticLog.isEnabled()?System.nanoTime():0;
         try {
@@ -688,6 +691,28 @@ public final class NvdaController implements AutoCloseable {
                 }catch(Exception error) {if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.error("swipe.prepare",error);}
             });
         }catch(RejectedExecutionException ignored) {cancelSwipe();}
+    }
+    private NvdaSwipePreparation directSample(NvdaShortcut shortcut,long down) {
+        if(down<0||!NvdaSwipePreparation.eligible(shortcut)||!directGameKeys()||!activity.hasWindowFocus())return null;
+        if(swipe==null||!current(swipe)||swipe.window!=directGameWindow||swipe.down!=down)
+            prepareSwipe(down,SystemClock.uptimeMillis());
+        if(swipe==null||!swipe.claim(directGameWindow,down,shortcut))return null;
+        NvdaSwipePreparation sample=swipe;
+        swipe=null;
+        return sample;
+    }
+    private void directFeedback(NvdaSwipePreparation sample,String key,int ticket) {
+        if(sample==null||ticket!=speechEpoch||!current(sample))return;
+        if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("feedback.direct",
+                "delivered=true; prepared="+(sample.ready()!=null));
+        sample.afterDelivery(key,SystemClock.uptimeMillis(),trigger->main.post(()->{
+            if(ticket!=speechEpoch||!current(sample)||sample.window!=directGameWindow
+                    ||!directGameKeys()||!activity.hasWindowFocus())return;
+            feedback.request(trigger,true);
+        }));
+    }
+    void slideFeedback(String key,long down) {
+        directFeedback(directSample(NvdaShortcut.parse(key),down),key,speechEpoch);
     }
     private void commandReply(String action,String text,ReplyResult callback) {
         commandReply(action,text,null,callback);
@@ -807,10 +832,12 @@ public final class NvdaController implements AutoCloseable {
         }:null;
         if (!shortcut.isSingleKeyTap() || direct) {
             final com.winlator.xserver.Window target=direct?directGameWindow:null;
+            final NvdaSwipePreparation observation=direct?directSample(shortcut,down):null;
             int session=generation,epoch=inputEpoch;
             boolean queued=keySender.send(shortcut,()->{
                 if(!closed&&active&&session==generation&&epoch==inputEpoch) {
                     callback.done(true);
+                    directFeedback(observation,shortcut.key,speechTicket);
                 }
             },()->{
                 if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("key.delivery.failed","direct="+NvdaDiagnosticLog.shortcut(shortcut.canonical()));
@@ -1074,6 +1101,7 @@ public final class NvdaController implements AutoCloseable {
         keySender.setKeyHoldMs(ms);
     }
     void onAutoEditPreferenceChanged(boolean enabled) {if(!enabled)clearEditPrompt();}
+    boolean ownsPanel(Dialog panel) {return panel==dialog;}
     public void dismissForTouch() {if(dialog!=null && dialog.isShowing())dialog.dismiss();}
     private Button button(LinearLayout root,int label,Runnable action) {
         Button b=new Button(activity);b.setText(label);b.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));

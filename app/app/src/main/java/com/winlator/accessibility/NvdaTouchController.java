@@ -84,33 +84,48 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         }));
     }
     private final List<NvdaDialogReader> readers=new ArrayList<>();
-    private boolean exploring=true,returningToMenu;
+    private boolean exploring=true,returningToMenu,returningToWindows;
     public void onWindowFocused() {
-        if(!returningToMenu)return;
-        returningToMenu=false;
-        if(isEnabled()&&mode==Mode.NVDA_ACCESSIBILITY&&readers.isEmpty())speakDialog(a11yItemLabel());
+        if(!returningToMenu&&!returningToWindows)return;
+        boolean menu=returningToMenu;
+        returningToMenu=returningToWindows=false;
+        if(!isEnabled()||!readers.isEmpty()||activity.isFinishing())return;
+        if(menu&&mode==Mode.NVDA_ACCESSIBILITY)speakDialog(a11yItemLabel());
+        else if(!menu&&mode==Mode.NORMAL)speakDialog(activity.getString(R.string.nvda_touch_return));
     }
     private void dialogDetached(android.app.Dialog dialog) {
         readers.removeIf(entry->entry.owns(dialog));
         if(!readers.isEmpty())return;
+        stopDialogSpeech();
         pendingRescue=null;
         returningToMenu=isEnabled()&&mode==Mode.NVDA_ACCESSIBILITY;
-        if(returningToMenu&&activity.hasWindowFocus())onWindowFocused();
+        returningToWindows=isEnabled()&&mode==Mode.NORMAL&&(nvda.ownsPanel(dialog)||activity.ownsWindowsAccessibilityPanel(dialog));
+        if((returningToMenu||returningToWindows)&&activity.hasWindowFocus())onWindowFocused();
     }
     public void attachDialog(android.app.Dialog dialog) {
         if(closed||dialog.getWindow()==null||dialog.getWindow().getCallback() instanceof NvdaDialogReader)return;
-        returningToMenu=false;
+        returningToMenu=returningToWindows=false;
         pendingRescue=null;
         voiceGeneration++;
         NvdaDialogReader reader=new NvdaDialogReader(dialog,this::speakDialog,()->dialogDetached(dialog));
         readers.add(reader);
         reader.setEnabled(active&&!exploring);
     }
+    private boolean dialogSpeaking;
+    private void stopDialogSpeech() {
+        if(!dialogSpeaking)return;
+        dialogSpeaking=false;
+        pendingRescue=null;
+        NvdaAndroidSpeech speech=nvda.speech();
+        if(speech!=null)speech.stopDialog();
+        if(rescueUsed){rescueUsed=false;rescueVoice.stop();}
+    }
     private void speakDialog(String text) {
         if(closed||!active||exploring)return;
+        dialogSpeaking=true;
         NvdaAndroidSpeech speech=nvda.speech();
         if(speech!=null&&speech.isReady()) {
-            speech.announce(text);
+            speech.announceDialog(text);
         } else if(rescueReady) {
             rescueUsed=true;
             rescueVoice.speak(text,TextToSpeech.QUEUE_FLUSH,null,"nvda-dialog");
@@ -119,7 +134,12 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     public boolean isEnabled() {return enabled&&active&&!closed;}
     public void update(boolean exploration) {
         exploring=exploration;
-        if(exploring||!active) {returningToMenu=false;pendingRescue=null;}
+        if(exploring||!active) {
+            returningToMenu=returningToWindows=false;
+            stopDialogSpeech();
+            pendingRescue=null;
+            nvda.discardSpeechFeedback();
+        }
         for(NvdaDialogReader reader:new ArrayList<>(readers))reader.setEnabled(active&&!exploration&&!closed);
         boolean next=active&&!exploration&&activity.getPreferences().getBoolean(NvdaController.TOUCH_MODE,true);
         if(next==enabled)return;
@@ -144,10 +164,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 NvdaDiagnosticLog.shared().appendIfCurrent(settingsEpoch,"gesture.initial",
                     touchSettings.diagnostics()+"; direct="+nvda.directGameKeys());
             }
-            if(mode==Mode.NORMAL&&touchSettings.speed!=NvdaGesturePreferences.STANDARD
-                    &&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
-                surface.requestUnbufferedDispatch(event);
-                if(touchSettings.speed==NvdaGesturePreferences.GAME&&!touchSettings.slide&&!holdMode
+            if(mode==Mode.NORMAL&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+                if(touchSettings.speed!=NvdaGesturePreferences.STANDARD)surface.requestUnbufferedDispatch(event);
+                if((touchSettings.speed==NvdaGesturePreferences.GAME||nvda.directGameKeys())&&!holdMode
                         &&pendingComboRemaining==0&&!modifiers.isHeld()&&!nvda.hasHeldKeys()
                         &&!activity.getXServer().keyboard.getModifiersMask().isSet(CHORD_MODIFIERS))
                     nvda.prepareSwipe(event.getEventTime());
@@ -160,10 +179,11 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             nvda.cancelSwipe();
         return consumed;
     }
-    public void cancelTouchInput() {nvda.cancelSwipe();touchInput.cancel();if(manualActions==null||!manualActions.isShowing()){modifiers.clear();clearHoldAndCombo(true);}}
+    public void cancelTouchInput() {nvda.discardSpeechFeedback();nvda.cancelSwipe();touchInput.cancel();if(manualActions==null||!manualActions.isShowing()){modifiers.clear();clearHoldAndCombo(true);}}
     public void openMenu() {openMenu("nút Quay lại");}
     private void openMenu(String source) {
         if(!isEnabled())return;
+        stopDialogSpeech();
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("touch.menu",source);
         if(NvdaDiagnosticLog.isEnabled()) {if(menuSources.size()==4)menuSources.removeFirst();menuSources.addLast(source);}
         gestures.cancel();modifiers.interruptSequence();mode=Mode.MENU;menuStack.clear();selection=0;
@@ -487,14 +507,19 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 "fingers="+fingers+"; direct="+direct+"; hold="+hold+"; quickSwipe="+touchSettings.quickMode()+"; downToMoveMs="+(gestures.eventMs()-gestures.downMs()));
             if(!hold)sendShortcut(NvdaShortcut.parse(key),false);
         }
+        if(hold) {
+            if(turn)nvda.discardSpeechFeedback();
+            nvda.slideFeedback(key,gestures.downMs());
+        }
         return true;
     }
     private void beginGesture(int fingers,String kind) {
+        stopDialogSpeech();
         voiceGeneration++;pendingRescue=null;
         if(rescueUsed) {rescueUsed=false;rescueVoice.stop();}
         nvda.discardSpeechFeedback();
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("gesture.recognized","fingers="+fingers+"; kind="+kind+"; mode="+mode);
-        if(!(kind.startsWith("up")||kind.startsWith("down")||kind.startsWith("left")||kind.startsWith("right")))
+        if(!nvda.directGameKeys()&&!(kind.startsWith("up")||kind.startsWith("down")||kind.startsWith("left")||kind.startsWith("right")))
             nvda.cancelSwipe();
         currentGesture=NvdaGestureBindings.id(fingers,kind);
     }

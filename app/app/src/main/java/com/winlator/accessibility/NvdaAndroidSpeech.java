@@ -97,7 +97,7 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         out.flush();
     }
     private final NvdaSpeechQueue speech;
-    private final Object nvdaOwner=new Object(), systemOwner=new Object();
+    private final Object nvdaOwner=new Object(), systemOwner=new Object(),dialogOwner=new Object();
     private final NvdaSpeechTiming timing=new NvdaSpeechTiming();
     void clearDiagnosticTiming(){timing.clear();}
     private final NvdaPlaybackCoordinator playback=new NvdaPlaybackCoordinator(new NvdaPlaybackCoordinator.Output() {
@@ -409,13 +409,13 @@ public final class NvdaAndroidSpeech implements AutoCloseable {
         changed.run();
     }
     public void stop() {speech.reset();Peer old=peer;peer=null;if(old!=null)old.close();failed=false;changed.run();}
-    public void announce(String text) {
-        if(text==null || text.trim().isEmpty())return;
-        main.post(()->{
-            if(closed || !ready || !active)return;
-            playback.enqueue(systemOwner,NvdaPlaybackCoordinator.chunks(text,Math.min(4000,TextToSpeech.getMaxSpeechInputLength())),
+    public void announce(String text) {main.post(()->announce(systemOwner,text));}
+    void announceDialog(String text) {announce(dialogOwner,text);}
+    void stopDialog() {if(!closed&&playback.busy(dialogOwner))playback.cancel(dialogOwner);}
+    private void announce(Object owner,String text) {
+        if(closed||!ready||!active||text==null||text.trim().isEmpty())return;
+        playback.enqueue(owner,NvdaPlaybackCoordinator.chunks(text,Math.min(4000,TextToSpeech.getMaxSpeechInputLength())),
                 getSavedRate(),getSavedPitch(),getSavedVolume(),true,state->{});
-        });
     }
     static String diagnosticApi(String value) {
         switch(value) {
