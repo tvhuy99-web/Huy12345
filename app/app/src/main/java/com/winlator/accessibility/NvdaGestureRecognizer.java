@@ -33,7 +33,7 @@ public final class NvdaGestureRecognizer {
     long downMs() {return downTime;}
     long eventMs() {return lastEventTime;}
     public interface CancelledTapPolicy { boolean allow(int fingers,String kind); }
-    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, LIVE_HOLD_MS=550, HOLD_MAX=3000, JOIN_MAX=300, MULTI_JOIN_MAX=400, SPLIT_HOLD_MIN=140;
+    private static final long TAP_MAX=320, MULTI_TAP_MAX=520, LIVE_HOLD_MS=1000, HOLD_MAX=3000, JOIN_MAX=300, MULTI_JOIN_MAX=400, SPLIT_HOLD_MIN=140;
     private static final float AGREEMENT=.72f;
     private static final class Trace {
         final float startX,startY;
@@ -89,6 +89,7 @@ public final class NvdaGestureRecognizer {
     private Runnable pending,liveHold,turnCue;
     private boolean turning;
     private long lastRefresh,pendingGap;
+    private long lastJoin,firstLift;
     private static final long RECOVERY_SETTLE_MS=48;
     private final NvdaSwipePath singlePath=new NvdaSwipePath();
     private final NvdaSwipePath twoPath=new NvdaSwipePath();
@@ -243,6 +244,9 @@ public final class NvdaGestureRecognizer {
         if(still()) {
             long tapLimit=fingers==1?TAP_MAX:MULTI_TAP_MAX;
             if(duration<=tapLimit)return "tap";
+            // Match the live timer even if the UI thread only processes UP
+            // after a delay. Count only time with all fingers down together.
+            if(firstLift-lastJoin<LIVE_HOLD_MS) {noteReject("chưa_đủ_một_giây");return null;}
             if(duration<=HOLD_MAX&&fingers<=3)return "hold";
             noteReject(fingers>3?"giữ_4_ngón_chưa_hỗ_trợ":"giữ_quá_lâu");
             return null;
@@ -551,6 +555,7 @@ public final class NvdaGestureRecognizer {
                 if(active.size()==2&&elapsed<=MULTI_JOIN_MAX&&still())splitLateJoin=false;
                 else invalid=true;
             }
+            lastJoin=lastEventTime;
             traces.put(id,new Trace(event.getX(index),event.getY(index)));active.add(id);
             fingers=Math.max(fingers,active.size());
             if(NvdaDiagnosticLog.isEnabled()) {
@@ -576,6 +581,7 @@ public final class NvdaGestureRecognizer {
         }
         if(action==MotionEvent.ACTION_POINTER_UP||action==MotionEvent.ACTION_UP) {
             cancelLiveHold();
+            if(!released)firstLift=lastEventTime;
             int upId=event.getPointerId(event.getActionIndex());
             if(action==MotionEvent.ACTION_POINTER_UP&&upId==splitId&&active.contains(primaryId)&&!splitTapDone) {
                 splitUpTime=event.getEventTime();

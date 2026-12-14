@@ -338,25 +338,43 @@ public class NvdaGestureRecognizerTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
         assertTrue(commands.isEmpty());assertTrue(detector.diagnostics().contains("POINTER_CANCEL"));
     }
+    @Test public void earlyReleaseCannotBecomeAHoldOrTap() {
+        int[] id={7};
+        for(int duration:new int[]{321,500,550,800,999}) {
+            event(0,MotionEvent.ACTION_DOWN,id,100,100);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(duration));
+            assertTrue(commands.isEmpty());
+            event(duration,MotionEvent.ACTION_UP,id,100,100);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+            assertTrue(commands.isEmpty());
+        }
+    }
+    @Test public void multiHoldOnlyCountsTimeWithAllFingersDown() {
+        event(0,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(100,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(1099,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},100,100,200,100);
+        event(1300,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        assertTrue(commands.isEmpty());
+    }
     @Test public void longPressAndDoubleHoldWorkForOneTwoThreeFingers() {
         event(0,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
-        event(500,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        event(1000,MotionEvent.ACTION_UP,new int[]{1},100,100);
         assertEquals(List.of("1:hold"),commands);
 
         commands.clear();
         tap(1000);
         event(1150,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
-        event(1650,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        event(2150,MotionEvent.ACTION_UP,new int[]{1},100,100);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
         assertEquals(List.of("1:double_hold"),commands);
 
         commands.clear();
-        event(2000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
-        event(2020,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
-        event(2040,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
-        event(2700,MotionEvent.ACTION_POINTER_UP|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
-        event(2710,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},100,100,200,100);
-        event(2720,MotionEvent.ACTION_UP,new int[]{1},100,100);
+        event(3000,MotionEvent.ACTION_DOWN,new int[]{1},100,100);
+        event(3020,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{1,2},100,100,200,100);
+        event(3040,MotionEvent.ACTION_POINTER_DOWN|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        event(4100,MotionEvent.ACTION_POINTER_UP|(2<<8),new int[]{1,2,3},100,100,200,100,300,100);
+        event(4110,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{1,2},100,100,200,100);
+        event(4120,MotionEvent.ACTION_UP,new int[]{1},100,100);
         assertEquals(List.of("3:hold"),commands);
     }
     @Test public void twoFingerTurnAndSplitTapAndImmediateSingleTapWork() {
@@ -713,19 +731,19 @@ public class NvdaGestureRecognizerTest {
 
     @Test public void liveHoldFiresImmediatelyForOneAndTwoFingersWithoutRepeatingOnUp() {
         event(0,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(550));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
         assertEquals(List.of("1:hold"),commands);
-        event(600,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        event(1100,MotionEvent.ACTION_UP,new int[]{7},100,100);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
         assertEquals(List.of("1:hold"),commands);
 
         commands.clear();
         event(1200,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
         event(1210,MotionEvent.ACTION_POINTER_DOWN|(1<<8),new int[]{7,19},100,100,180,100);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(550));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
         assertEquals(List.of("2:hold"),commands);
-        event(1800,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},100,100,180,100);
-        event(1820,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        event(2300,MotionEvent.ACTION_POINTER_UP|(1<<8),new int[]{7,19},100,100,180,100);
+        event(2320,MotionEvent.ACTION_UP,new int[]{7},100,100);
         assertEquals(List.of("2:hold"),commands);
     }
 
@@ -1038,8 +1056,8 @@ public class NvdaGestureRecognizerTest {
         assertTrue(NvdaDiagnosticLog.shared().snapshot("").contains("waitMs=250; reason=tripleMapped"));
         tap(800);assertEquals(List.of("1:double","1:triple"),commands);
         tap(1200);event(1300,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
-        event(2000,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
+        event(2400,MotionEvent.ACTION_UP,new int[]{7},100,100);
         assertEquals(List.of("1:double","1:triple","1:double_hold"),commands);
     }
     @Test public void recoveredDoubleWithoutTripleSettlesOnceAndStillChecksOwner() {
@@ -1124,8 +1142,8 @@ public class NvdaGestureRecognizerTest {
         tap(500);tap(750);tap(1000);
         assertEquals(List.of("1:tap","1:triple"),commands);
         tap(1500);event(1750,MotionEvent.ACTION_DOWN,new int[]{7},100,100);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(560));
-        event(2310,MotionEvent.ACTION_UP,new int[]{7},100,100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
+        event(2760,MotionEvent.ACTION_UP,new int[]{7},100,100);
         assertEquals(List.of("1:tap","1:triple","1:double_hold"),commands);
     }
     @Test public void smartDoubleCanBeDisabled() {
@@ -1231,17 +1249,17 @@ public class NvdaGestureRecognizerTest {
         enableLive(false,new NvdaGestureBindings(""));
         int[] p={7};
         event(0,MotionEvent.ACTION_DOWN,p,0,0);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
-        event(610,MotionEvent.ACTION_MOVE,p,60,0);
-        event(630,MotionEvent.ACTION_UP,p,90,0);
-        event(900,MotionEvent.ACTION_DOWN,p,0,0);
-        event(920,MotionEvent.ACTION_MOVE,p,70,70);
-        event(940,MotionEvent.ACTION_UP,p,90,90);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
+        event(1010,MotionEvent.ACTION_MOVE,p,60,0);
+        event(1030,MotionEvent.ACTION_UP,p,90,0);
+        event(1900,MotionEvent.ACTION_DOWN,p,0,0);
+        event(1920,MotionEvent.ACTION_MOVE,p,70,70);
+        event(1940,MotionEvent.ACTION_UP,p,90,90);
         detector.setSwipeSettings(NvdaGesturePreferences.defaults());
-        event(1000,MotionEvent.ACTION_DOWN,p,0,0);
-        event(1020,MotionEvent.ACTION_MOVE,p,70,0);
+        event(2000,MotionEvent.ACTION_DOWN,p,0,0);
+        event(2020,MotionEvent.ACTION_MOVE,p,70,0);
         assertEquals(List.of("1:hold"),commands);
-        event(1040,MotionEvent.ACTION_UP,p,100,0);
+        event(2040,MotionEvent.ACTION_UP,p,100,0);
         assertEquals(List.of("1:hold","1:right"),commands);
     }
 

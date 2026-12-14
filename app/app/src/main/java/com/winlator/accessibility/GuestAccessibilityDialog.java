@@ -78,7 +78,7 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
         dialog.setOnDismissListener(d -> {
             bridge.setPolling(false); AccessibilitySupport.restoreFocus(returnFocus);
         });
-        dialog.show();
+        NvdaDialogReader.show(activity,dialog);
         Window window = dialog.getWindow();
         if (window != null) window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         ViewCompat.setAccessibilityPaneTitle(root, activity.getString(R.string.guest_title));
@@ -221,24 +221,24 @@ public final class GuestAccessibilityDialog implements GuestBridge.Listener, Aut
                     catch (IllegalArgumentException invalid) { onStatus(R.string.guest_unsupported); }
                 }).create();
         editor.setOnDismissListener(d -> bridge.setPolling(true));
-        bridge.setPolling(false); editor.show(); input.requestFocus();
+        bridge.setPolling(false); NvdaDialogReader.show(activity,editor); input.requestFocus();
     }
     private void chooseWindow() {
         if (snapshot == null || snapshot.windows.isEmpty()) { onStatus(R.string.guest_no_window); return; }
         GuestSnapshot current = snapshot;
         String[] titles = new String[current.windows.size()];
         for (int i = 0; i < titles.length; i++) titles[i] = current.windows.get(i).name;
-        new AlertDialog.Builder(activity).setTitle(R.string.guest_windows).setItems(titles,
+        NvdaDialogReader.show(activity,new AlertDialog.Builder(activity).setTitle(R.string.guest_windows).setItems(titles,
                 (d, index) -> send("window\t" + current.windows.get(index).id))
-                .setNegativeButton(android.R.string.cancel, null).show();
+                .setNegativeButton(android.R.string.cancel, null).create());
     }
     private void chooseKey() {
         if (snapshot == null) return;
         String[] commands = {"tab", "backtab", "enter", "escape", "up", "down", "left", "right", "space"};
         String[] names = activity.getResources().getStringArray(R.array.guest_key_names);
-        new AlertDialog.Builder(activity).setTitle(R.string.guest_keys).setItems(names, (d, i) -> {
+        NvdaDialogReader.show(activity,new AlertDialog.Builder(activity).setTitle(R.string.guest_keys).setItems(names, (d, i) -> {
             if (snapshot != null) send("key\t" + snapshot.revision + "\t" + commands[i]);
-        }).setNegativeButton(android.R.string.cancel, null).show();
+        }).setNegativeButton(android.R.string.cancel, null).create());
     }
     public void setActive(boolean active) { bridge.setPolling(active && dialog != null && dialog.isShowing()); }
     public void dismissForTouch() {if(dialog!=null && dialog.isShowing())dialog.dismiss();}

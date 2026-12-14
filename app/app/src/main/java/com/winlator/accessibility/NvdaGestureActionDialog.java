@@ -121,14 +121,17 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
                 });
             }
         });
-        if (dialog.getWindow() != null) {
+        boolean internal=context instanceof com.winlator.XServerDisplayActivity
+                &&!((com.winlator.XServerDisplayActivity)context).isGuestTouchExplorationEnabled();
+        if (dialog.getWindow() != null&&!internal) {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         }
         display(dialog,false,automatic);input.requestFocus();
         if(automatic) {
             if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.edit.shown","showing="+dialog.isShowing()+"; password="+password);
-            input.postDelayed(()->{
-                if(!dialog.isShowing())return;
+            if(!internal)input.postDelayed(()->{
+                if(!dialog.isShowing()||(context instanceof com.winlator.XServerDisplayActivity
+                        &&!((com.winlator.XServerDisplayActivity)context).isGuestTouchExplorationEnabled()))return;
                 input.requestFocus();
                 AccessibilitySupport.focusDialog(input);
                 android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -154,6 +157,7 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
             if(ok) {dialog.dismiss();return;}
             input.setEnabled(true);send.setEnabled(true);sendEnter.setEnabled(true);
             input.setError("Chưa xác nhận gửi văn bản. Kiểm tra ô nhập liệu Windows trước khi thử lại.");
+            NvdaDialogReader.reportError(dialog,input);
             input.requestFocus();AccessibilitySupport.focusDialog(input);
         });
     }
@@ -192,7 +196,7 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
             dialogs.remove(dialog);if(main)executor.clearManualModifiers();
             if(automatic)NvdaDiagnosticLog.record("ui.edit.dismissed","Android editor dismissed");
         });
-        dialog.show();
+        NvdaDialogReader.show(context,dialog);
     }
     public boolean isShowing() {for(AlertDialog dialog:dialogs)if(dialog.isShowing())return true;return false;}
     @Override public void close() {

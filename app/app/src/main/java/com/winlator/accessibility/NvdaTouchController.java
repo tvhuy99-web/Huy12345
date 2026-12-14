@@ -54,7 +54,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         this.activity=activity;this.nvda=nvda;
         gestures=new NvdaGestureRecognizer(main,activity.getResources().getDisplayMetrics().density,this::gesture);
         gestures.setTapWaitPolicy(this::shouldWaitForMultiTap);
-        gestures.setTripleWaitPolicy(fingers->bindings.needsTripleWait(fingers));
+        gestures.setTripleWaitPolicy(fingers->mode==Mode.NORMAL&&bindings.needsTripleWait(fingers));
         gestures.setLiveSwipe(new NvdaGestureRecognizer.LiveSwipe() {
             public boolean start(String dir,boolean hold) {return movement(1,dir,hold,false);}
             public boolean startPair(String dir,boolean hold) {return movement(2,dir,hold,false);}
@@ -80,25 +80,64 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         rescueVoice=new TextToSpeech(activity,status->main.post(()->{
             if(closed||status!=TextToSpeech.SUCCESS)return;
             rescueReady=rescueVoice.setLanguage(new Locale("vi","VN"))>=TextToSpeech.LANG_AVAILABLE;
-            if(rescueReady&&pendingRescue!=null) {String text=pendingRescue;pendingRescue=null;rescue(text);}
+            if(rescueReady&&pendingRescue!=null) {String text=pendingRescue;pendingRescue=null;if(readers.isEmpty())rescue(text);else speakDialog(text);}
         }));
+    }
+    private final List<NvdaDialogReader> readers=new ArrayList<>();
+    private boolean exploring=true,returningToMenu;
+    public void onWindowFocused() {
+        if(!returningToMenu)return;
+        returningToMenu=false;
+        if(isEnabled()&&mode==Mode.NVDA_ACCESSIBILITY&&readers.isEmpty())speakDialog(a11yItemLabel());
+    }
+    private void dialogDetached(android.app.Dialog dialog) {
+        readers.removeIf(entry->entry.owns(dialog));
+        if(!readers.isEmpty())return;
+        pendingRescue=null;
+        returningToMenu=isEnabled()&&mode==Mode.NVDA_ACCESSIBILITY;
+        if(returningToMenu&&activity.hasWindowFocus())onWindowFocused();
+    }
+    public void attachDialog(android.app.Dialog dialog) {
+        if(closed||dialog.getWindow()==null||dialog.getWindow().getCallback() instanceof NvdaDialogReader)return;
+        returningToMenu=false;
+        pendingRescue=null;
+        voiceGeneration++;
+        NvdaDialogReader reader=new NvdaDialogReader(dialog,this::speakDialog,()->dialogDetached(dialog));
+        readers.add(reader);
+        reader.setEnabled(active&&!exploring);
+    }
+    private void speakDialog(String text) {
+        if(closed||!active||exploring)return;
+        NvdaAndroidSpeech speech=nvda.speech();
+        if(speech!=null&&speech.isReady()) {
+            speech.announce(text);
+        } else if(rescueReady) {
+            rescueUsed=true;
+            rescueVoice.speak(text,TextToSpeech.QUEUE_FLUSH,null,"nvda-dialog");
+        } else pendingRescue=text;
     }
     public boolean isEnabled() {return enabled&&active&&!closed;}
     public void update(boolean exploration) {
+        exploring=exploration;
+        if(exploring||!active) {returningToMenu=false;pendingRescue=null;}
+        for(NvdaDialogReader reader:new ArrayList<>(readers))reader.setEnabled(active&&!exploration&&!closed);
         boolean next=active&&!exploration&&activity.getPreferences().getBoolean(NvdaController.TOUCH_MODE,true);
         if(next==enabled)return;
-        if(next)closeManualActions();
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("touch.mode","enabled="+next+"; exploration="+exploration+"; active="+active);
         enabled=next;resetEditOverlay();touchInput.cancel();mode=Mode.NORMAL;menuStack.clear();modifiers.clear();clearHoldAndCombo(true);surface.setVisibility(next?View.VISIBLE:View.GONE);
-        if(next) {surface.releasePointerCapture();announce(activity.getString(R.string.nvda_touch_started));}
+        if(next) {surface.releasePointerCapture();if(readers.isEmpty())announce(activity.getString(R.string.nvda_touch_started));}
         else {voiceGeneration++;pendingRescue=null;rescueVoice.stop();}
     }
     public void setActive(boolean active,boolean exploration) {this.active=active;if(!active){closeManualActions();closeShortcutDialog();}update(exploration);if(!active){modifiers.clear();clearHoldAndCombo(true);}}
     private String settingsEpoch="";
     public boolean dispatchTouchEvent(MotionEvent event) {
+        if(!readers.isEmpty()&&!exploring&&active&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))return true;
         boolean available=isEnabled()&&activity.hasWindowFocus()&&!activity.isFinishing();
         if(available&&event.getActionMasked()==MotionEvent.ACTION_DOWN) {
             touchSettings=NvdaGesturePreferences.read(activity.getPreferences());
+            if(mode==Mode.NVDA_ACCESSIBILITY||mode==Mode.MENU||mode==Mode.ASSIGNED)
+                touchSettings=NvdaGesturePreferences.navigation(touchSettings.intervalLevel);
+            if(touchSettings.slide)touchSettings=touchSettings.effective(nvda.directGameKeys());
             gestures.setSwipeSettings(touchSettings);
             if(NvdaDiagnosticLog.isEnabled()&&!NvdaDiagnosticLog.currentEpoch().equals(settingsEpoch)) {
                 settingsEpoch=NvdaDiagnosticLog.currentEpoch();
@@ -238,7 +277,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     public void showAssignedGestures() {
         if(closed||!active||activity.isFinishing())return;
-        if(isEnabled()) {nvda.dismissForTouch();openAssigned();return;}
+        if(isEnabled()&&readers.isEmpty()) {nvda.dismissForTouch();openAssigned();return;}
         closeManualActions();manualActions=new NvdaGestureActionDialog(activity,this);manualActions.showAssigned();
     }
     @Override public NvdaGestureBindings assignedBindings() {syncBindings();return bindings;}
@@ -332,7 +371,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     public boolean showAutoTextInput(long root,long hwnd,long pid,boolean password) {
         if(closed||!active||activity.isFinishing()||!activity.hasWindowFocus()
-                ||!activity.isGuestTouchExplorationEnabled()||isEnabled()
+                ||(!activity.isGuestTouchExplorationEnabled()&&!isEnabled())
                 ||(manualActions!=null&&manualActions.isShowing()))return false;
         if(autoEditor!=null&&autoEditor.isShowing())return false;
         closeAutoTextInput();
@@ -358,6 +397,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.manual.action",action.startsWith("key:")?NvdaDiagnosticLog.shortcut(action.substring(4)):action);
         if(!action.startsWith("hold_"))modifiers.interruptSequence();
         switch(action) {
+            case "nvda_accessibility":nvda.show();return;
             case "menu":presentation.menu();return;
             case "assigned_gestures":presentation.assignedGestures();return;
             case "keyboard":presentation.keyboard();return;
@@ -577,9 +617,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                     }
                 });
             });
-            if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-            dialog.show();input.requestFocus();input.selectAll();AccessibilitySupport.focusDialog(input);
-            if(!activity.isGuestTouchExplorationEnabled())announce("Tạo lối tắt. Bật TalkBack nếu cần nhập tên.",true);
+            if(dialog.getWindow()!=null&&exploring)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            NvdaDialogReader.show(activity,dialog);input.requestFocus();input.selectAll();AccessibilitySupport.focusDialog(input);
         });
     }
     private void closeShortcutDialog() {
@@ -727,7 +766,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             if(!dialog.isShowing())return;
             enabled.setChecked(NvdaDiagnosticLog.isEnabled());
             controlsAvailable.accept(true);
-            if(!ok)android.widget.Toast.makeText(activity,R.string.tool_diagnostics_policy_failed,android.widget.Toast.LENGTH_LONG).show();
+            if(!ok) {
+                android.widget.Toast.makeText(activity,R.string.tool_diagnostics_policy_failed,android.widget.Toast.LENGTH_LONG).show();
+                if(dialog.getWindow().getDecorView().hasWindowFocus())speakDialog(activity.getString(R.string.tool_diagnostics_policy_failed));
+            }
         };
         controlsAvailable.accept(true);
         enabled.setOnCheckedChangeListener((v,checked)->{
@@ -735,12 +777,19 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             if(!enabled.isEnabled())return;
             controlsAvailable.accept(false);
             resetTouchDiagnostics();
-            nvda.setDiagnosticsEnabled(checked,policyResult);
+            nvda.setDiagnosticsEnabled(checked,ok->{
+                policyResult.accept(ok);
+                if(ok&&dialog.isShowing()&&dialog.getWindow().getDecorView().hasWindowFocus())
+                    speakDialog(enabled.isChecked()?"Đã bật nhật ký":"Đã tắt nhật ký");
+            });
         });
         clear.setOnClickListener(v->{controlsAvailable.accept(false);
             resetTouchDiagnostics();
             nvda.clearDiagnostics(ok->{policyResult.accept(ok);
-                if(ok&&dialog.isShowing())android.widget.Toast.makeText(activity,R.string.tool_diagnostics_cleared,android.widget.Toast.LENGTH_SHORT).show();
+                if(ok&&dialog.isShowing()) {
+                    android.widget.Toast.makeText(activity,R.string.tool_diagnostics_cleared,android.widget.Toast.LENGTH_SHORT).show();
+                    if(dialog.getWindow().getDecorView().hasWindowFocus())speakDialog(activity.getString(R.string.tool_diagnostics_cleared));
+                }
             });
         });
         export.setOnClickListener(v->{
@@ -748,10 +797,13 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             nvda.collectDiagnostics();
             String details=NvdaDiagnosticLog.isEnabled()?diagnosticDetails():"";
             if(NvdaGestureDiagnostics.share(activity,details))dialog.dismiss();
-            else android.widget.Toast.makeText(activity,R.string.nvda_gesture_diagnostics_failed,android.widget.Toast.LENGTH_SHORT).show();
+            else {
+                android.widget.Toast.makeText(activity,R.string.nvda_gesture_diagnostics_failed,android.widget.Toast.LENGTH_SHORT).show();
+                speakDialog(activity.getString(R.string.nvda_gesture_diagnostics_failed));
+            }
         });
         dialog.setOnDismissListener(v->AccessibilitySupport.restoreFocus(previousFocus));
-        dialog.show();
+        NvdaDialogReader.show(activity,dialog);
         AccessibilitySupport.focusDialog(box);
     }
     public void copyDiagnostics() {exportDiagnostics();}
@@ -791,14 +843,17 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());
     }
     private int a11yItemCount() {
-        if(a11yPage==A11Y_VOICE)return 11;
-        if(a11yPage==A11Y_SETTINGS)return 17;
-        return 7;
+        if(a11yPage==A11Y_VOICE)return 12;
+        if(a11yPage==A11Y_SETTINGS)return 19;
+        return 9;
     }
     private String a11yLevelLabel(int level,int[] resIds) {
         return activity.getString(resIds[NvdaGesturePreferences.clamp(level)]);
     }
     private String a11yItemLabel() {
+        return a11yItemName()+". "+(selection+1)+" trên "+a11yItemCount();
+    }
+    private String a11yItemName() {
         android.content.SharedPreferences prefs=activity.getPreferences();
         if(a11yPage==A11Y_ROOT) {
             switch(selection) {
@@ -808,6 +863,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 case 3:return activity.getString(R.string.nvda_voice_menu);
                 case 4:return activity.getString(R.string.nvda_settings_menu);
                 case 5:return activity.getString(R.string.nvda_export_log);
+                case 6:return activity.getString(R.string.nvda_actions);
+                case 7:return activity.getString(R.string.guest_title);
                 default:return "Đóng NVDA trợ năng";
             }
         }
@@ -827,6 +884,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 case 7:return "Tăng âm lượng nhạc";
                 case 8:return "Giảm âm lượng nhạc";
                 case 9:return "Đổi giọng đọc kế tiếp";
+                case 10:return "Chọn bộ máy, ngôn ngữ, giọng đọc và nghe thử";
                 default:return "Quay lại NVDA trợ năng";
             }
         }
@@ -844,12 +902,14 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case 7:return activity.getString(R.string.nvda_swipe_reset);
             case 8:return activity.getString(R.string.nvda_direct_game_keys)+". "+(nvda.directGameKeys()?"Đang bật":"Đang tắt");
             case 9:return NvdaGestureSensitivityControls.speedLabel(activity,gp);
-            case 10:return activity.getString(R.string.nvda_slide_hold)+". "+(gp.slide?"Đang bật":"Đang tắt");
+            case 10:return activity.getString(R.string.nvda_slide_hold)+". "+(gp.slide?(nvda.directGameKeys()?"Đang bật":"Tạm dừng vì chưa gửi phím trực tiếp"):"Đang tắt");
             case 11:return activity.getString(R.string.nvda_smart_double)+". "+(gp.smartDouble?"Đang bật":"Đang tắt");
             case 12:return nvda.touchTiming();
             case 13:return activity.getString(R.string.nvda_quick_swipe)+". "+(gp.quickSwipe?"Đang bật":"Đang tắt");
             case 14:return activity.getString(R.string.nvda_turn_delay,gp.turnDelayMs());
             case 15:return activity.getString(R.string.nvda_tap_interval,gp.tapIntervalMs());
+            case 16:return "Gán cử chỉ, nhập hoặc xuất cấu hình";
+            case 17:return "Mở toàn bộ cài đặt trợ năng";
             default:return "Quay lại NVDA trợ năng";
         }
     }
@@ -857,8 +917,9 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         syncBindings();
         String id=NvdaGestureBindings.id(fingers,kind);
         String action=bindings.action(id);
-        if(assignedExitGesture(bindings,fingers,kind)||"nvda_accessibility".equals(action)) {
-            if(a11yPage!=A11Y_ROOT) {a11yPage=A11Y_ROOT;selection=0;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());}
+        if((fingers==2&&"down".equals(kind))||assignedExitGesture(bindings,fingers,kind)||("nvda_accessibility".equals(action)
+                &&!(fingers==1&&Arrays.asList("tap","double","left","right","up","down").contains(kind)))) {
+            if(a11yPage!=A11Y_ROOT) {selection=a11yPage==A11Y_VOICE?3:4;a11yPage=A11Y_ROOT;surface.invalidate();announce("NVDA trợ năng. "+a11yItemLabel());}
             else leaveOverlay();
             return;
         }
@@ -884,6 +945,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 case 3:a11yPage=A11Y_VOICE;selection=0;surface.invalidate();announce("Giọng đọc. "+a11yItemLabel());return;
                 case 4:a11yPage=A11Y_SETTINGS;selection=0;surface.invalidate();announce("Cài đặt trợ năng. "+a11yItemLabel());return;
                 case 5:exportDiagnostics();return;
+                case 6:showManualActions();return;
+                case 7:activity.showWindowsAccessibility();return;
                 default:leaveOverlay();return;
             }
         }
@@ -891,6 +954,10 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             NvdaAndroidSpeech speech=nvda.speech();
             switch(selection) {
                 case 0:announce(a11yItemLabel());return;
+                case 10:
+                    if(speech==null)announce(activity.getString(R.string.nvda_android_missing));
+                    else nvda.showVoiceSettings();
+                    return;
                 case 1:case 2:
                     if(speech==null) {announce(activity.getString(R.string.nvda_android_missing));return;}
                     int nextRate=Math.max(0,Math.min(100,speech.getSavedRate()+(selection==1?10:-10)));
@@ -968,7 +1035,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                 NvdaGesturePreferences.preset(prefs,(gp.speed+1)%3);
                 surface.invalidate();announce(a11yItemLabel());return;
             case 10:
-                prefs.edit().putBoolean(NvdaGesturePreferences.SLIDE,!gp.slide).apply();
+                if(!gp.slide&&!nvda.directGameKeys()) {announce("Cần bật gửi phím trực tiếp cho cửa sổ hiện tại trước.");return;}
+                NvdaGesturePreferences.setSlide(prefs,!gp.slide);
                 surface.invalidate();announce(a11yItemLabel());return;
             case 11:
                 prefs.edit().putBoolean(NvdaGesturePreferences.SMART,!gp.smartDouble).apply();
@@ -980,6 +1048,8 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case 14:
                 gp.cycleDelay(prefs);
                 surface.invalidate();announce(a11yItemLabel());return;
+            case 16:new NvdaGestureSettingsDialog(activity,activity.getContainer()).show();return;
+            case 17:nvda.showAccessibilitySettings();return;
             case 15:
                 gp.cycleInterval(prefs);
                 surface.invalidate();announce(a11yItemLabel());return;
@@ -999,5 +1069,5 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             canvas.drawText(title,24,getHeight()/2f,paint);
         }
     }
-    @Override public void close() {if(closed)return;closed=true;closeManualActions();closeShortcutDialog();voiceGeneration++;modifiers.clear();touchInput.cancel();main.removeCallbacksAndMessages(null);rescueVoice.stop();rescueVoice.shutdown();surface.setVisibility(View.GONE);}
+    @Override public void close() {if(closed)return;closed=true;for(NvdaDialogReader reader:new ArrayList<>(readers))reader.close();readers.clear();closeManualActions();closeShortcutDialog();voiceGeneration++;modifiers.clear();touchInput.cancel();main.removeCallbacksAndMessages(null);rescueVoice.stop();rescueVoice.shutdown();surface.setVisibility(View.GONE);}
 }

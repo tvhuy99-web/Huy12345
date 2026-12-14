@@ -400,6 +400,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (hasFocus) {
+            if (nvdaTouch != null) nvdaTouch.onWindowFocused();
             if (capturePointerOnExternalMouse && (nvdaTouch == null || !nvdaTouch.isEnabled())
                     && (guestAccessibilityManager == null || !guestAccessibilityManager.isTouchExplorationEnabled())) {
                 // Captured events are delivered to the focused view.
@@ -858,8 +859,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 nvdaTouch.update(enabled);
                 nvdaController.onTouchExplorationChanged(enabled);
                 if (!enabled && nvdaTouch.isEnabled()) {
-                    nvdaController.dismissForTouch();
-                    guestAccessibility.dismissForTouch();
                     drawerLayout.closeDrawers();
                 }
             };
@@ -872,6 +871,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (guestAccessibility != null) guestAccessibility.show();
     }
 
+    public void attachNvdaDialog(android.app.Dialog dialog) {
+        if(nvdaTouch!=null)nvdaTouch.attachDialog(dialog);
+    }
     public void updateNvdaTouchMode() {
         if (nvdaTouch != null) nvdaTouch.update(guestAccessibilityManager.isTouchExplorationEnabled());
     }

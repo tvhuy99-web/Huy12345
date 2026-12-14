@@ -910,7 +910,6 @@ public final class NvdaController implements AutoCloseable {
     public void onTouchExplorationChanged(boolean enabled) {
         editPromptState.exploration(enabled);
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("ui.edit.exploration","enabled="+enabled);
-        if(!enabled)activity.closeAutoTextInput();
 
     }
     private void handleEditPrompt(NvdaEditPromptState.Target target) {
@@ -944,7 +943,7 @@ public final class NvdaController implements AutoCloseable {
     }
     boolean chooseManualEdit(NvdaEditPromptState.Target target) {
         if(!active||closed||!ready||!editPromptState.chooseManual(target))return false;
-        if(!activity.isGuestTouchExplorationEnabled())announceManualEdit(target);
+        handleEditPrompt(target);
         return true;
     }
     void cancelEditChoice(NvdaEditPromptState.Target target) {editPromptState.cancel(target);}
@@ -965,7 +964,7 @@ public final class NvdaController implements AutoCloseable {
     void sendAutoEdit(long root,long hwnd,long pid,boolean password,String value,boolean enter,
                       java.util.function.Consumer<Boolean> finished) {
         NvdaEditPromptState.Target expected=new NvdaEditPromptState.Target(root,hwnd,pid,password);
-        if(closed||!active||!ready||!activity.isGuestTouchExplorationEnabled()
+        if(closed||!active||!ready||(!activity.isGuestTouchExplorationEnabled()&&!activity.isNvdaEditGestureAvailable())
                 ||!editPromptState.matches(expected)||value==null||value.length()>256||(!enter&&value.isEmpty())) {
             finished.accept(false);return;
         }
@@ -977,7 +976,7 @@ public final class NvdaController implements AutoCloseable {
             if(ok) {
                 String notice="text-sent-enter-skipped".equals(effect)?
                     "Đã gửi văn bản, chưa gửi Enter vì tiêu điểm đã thay đổi.":
-                    "Đã gửi thao tác nhập liệu. Có thể tắt TalkBack để tiếp tục.";
+                    "Đã gửi thao tác nhập liệu.";
                 Toast.makeText(activity,notice,Toast.LENGTH_LONG).show();
             }
             finished.accept(ok);
@@ -999,13 +998,13 @@ public final class NvdaController implements AutoCloseable {
             });
         }
     }
-    private void showVoiceSettings() {
+    void showVoiceSettings() {
         if(androidSpeech==null) {
             Toast.makeText(activity,R.string.nvda_android_missing,Toast.LENGTH_LONG).show();return;
         }
         new NvdaVoiceSettingsDialog(activity,androidSpeech).show();
     }
-    private void showAccessibilitySettings() {
+    void showAccessibilitySettings() {
         int pad=Math.round(16*activity.getResources().getDisplayMetrics().density);
         LinearLayout box=new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1043,18 +1042,18 @@ public final class NvdaController implements AutoCloseable {
         keyHoldButton.setText(activity.getString(R.string.nvda_key_hold_button,NvdaKeySender.readKeyHoldMs(preferences)));
         box.addView(keyHoldButton,new LinearLayout.LayoutParams(-1,-2));
         keyHoldButton.setOnClickListener(v->showKeyHoldDialog(keyHoldButton));
-        NvdaGestureSensitivityControls.add(activity,box,preferences);
+        NvdaGestureSensitivityControls.add(activity,box,preferences,this::directGameKeys);
         TextView timing=new TextView(activity);
         timing.setText(touchTiming());
         box.addView(timing);
         ScrollView scroll=new ScrollView(activity);
         scroll.setFillViewport(true);
         scroll.addView(box);
-        new AlertDialog.Builder(activity)
+        NvdaDialogReader.show(activity,new AlertDialog.Builder(activity)
             .setTitle(R.string.nvda_settings_menu)
             .setView(scroll)
             .setNegativeButton(R.string.nvda_close_short,null)
-            .show();
+            .create());
     }
     private void showKeyHoldDialog(Button targetButton) {
         int current=NvdaKeySender.readKeyHoldMs(preferences);
@@ -1065,7 +1064,7 @@ public final class NvdaController implements AutoCloseable {
             labels[i]=ms==0?activity.getString(R.string.nvda_key_hold_instant):ms+" ms";
             if(ms==current)selected=i;
         }
-        new AlertDialog.Builder(activity)
+        NvdaDialogReader.show(activity,new AlertDialog.Builder(activity)
             .setTitle(R.string.nvda_key_hold_duration)
             .setSingleChoiceItems(labels,selected,(d,which)->{
                 int ms=NvdaKeySender.KEY_HOLD_OPTIONS[which];
@@ -1076,7 +1075,7 @@ public final class NvdaController implements AutoCloseable {
                 d.dismiss();
             })
             .setNegativeButton(android.R.string.cancel,null)
-            .show();
+            .create());
     }
     String statusText() {return activity!=null?activity.getString(status):"";}
     boolean isRunningOrStarting() {return starting || ready;}
@@ -1109,7 +1108,7 @@ public final class NvdaController implements AutoCloseable {
         button(root,R.string.nvda_settings_menu,this::showAccessibilitySettings);
         button(root,R.string.nvda_export_log,activity::exportNvdaDiagnostics);
         button(root,R.string.nvda_close_short,()->dialog.dismiss());
-        dialog.setOnDismissListener(d->{toggleButton=null;statusView=null;AccessibilitySupport.restoreFocus(focus);});dialog.show();
+        dialog.setOnDismissListener(d->{toggleButton=null;statusView=null;AccessibilitySupport.restoreFocus(focus);});NvdaDialogReader.show(activity,dialog);
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
         AccessibilitySupport.focusDialog(root);
     }

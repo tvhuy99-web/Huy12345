@@ -105,7 +105,7 @@ public final class NvdaVoiceSettingsDialog {
         });
 
         populateEngines();
-        dialog.show();
+        NvdaDialogReader.show(context,dialog);
     }
 
     private Spinner addSpinnerSection(LinearLayout root, int labelRes) {

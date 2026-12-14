@@ -31,7 +31,19 @@ final class NvdaGesturePreferences {
         prefs.edit().putInt(SPEED,speed).putInt(DISTANCE,distance).apply();
     }
     static void setQuick(SharedPreferences prefs,boolean enabled) {
-        prefs.edit().remove(LEGACY_QUICK).putBoolean(QUICK,enabled).apply();
+        SharedPreferences.Editor editor=prefs.edit().remove(LEGACY_QUICK).putBoolean(QUICK,enabled);
+        if(enabled)editor.putBoolean(SLIDE,false);
+        editor.apply();
+    }
+    static void setSlide(SharedPreferences prefs,boolean enabled) {
+        SharedPreferences.Editor editor=prefs.edit().putBoolean(SLIDE,enabled);
+        if(enabled)editor.remove(LEGACY_QUICK).putBoolean(QUICK,false);
+        editor.apply();
+    }
+    NvdaGesturePreferences effective(boolean direct) {
+        if(!slide||direct)return this;
+        return new NvdaGesturePreferences(distanceLevel,durationLevel,angleLevel,speed,false,smartDouble,
+                quickSwipe,delayLevel,intervalLevel);
     }
     boolean quickMode() {return speed==GAME&&quickSwipe&&!slide;}
     int turnDelayMs() {return DELAYS[delayLevel];}
@@ -75,6 +87,9 @@ final class NvdaGesturePreferences {
     }
 
     static int clamp(int level) {return Math.max(0,Math.min(2,level));}
+    static NvdaGesturePreferences navigation(int interval) {
+        return new NvdaGesturePreferences(0,2,1,STANDARD,false,true,false,DEFAULT_DELAY,interval);
+    }
     static NvdaGesturePreferences defaults() {
 
         return new NvdaGesturePreferences(DEFAULT_DISTANCE,DEFAULT_DURATION,DEFAULT_ANGLE);

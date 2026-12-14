@@ -108,13 +108,30 @@ public class NvdaGestureSensitivityControlsTest {
         }
         NvdaGesturePreferences current=NvdaGesturePreferences.read(preferences);
         assertEquals(48,current.distanceDp());assertEquals(NvdaGesturePreferences.GAME,current.speed);
-        assertTrue(current.slide);assertFalse(current.smartDouble);assertFalse(current.quickMode());
+        assertFalse(current.slide);assertFalse(current.smartDouble);assertTrue(current.quickMode());
+        root.getChildAt(4).performClick();
+        current=NvdaGesturePreferences.read(preferences);
+        assertTrue(current.slide);assertFalse(current.quickSwipe);
         root.getChildAt(root.getChildCount()-1).performClick();
         current=NvdaGesturePreferences.read(preferences);
         assertEquals(NvdaGesturePreferences.STANDARD,current.speed);
         assertFalse(current.slide);assertTrue(current.smartDouble);assertFalse(current.quickSwipe);
         assertEquals(120,current.turnDelayMs());
         assertEquals(250,current.tapIntervalMs());
+    }
+
+    @Test public void slideCannotDisableQuickInputWithoutDirectKeys() {
+        preferences.edit().clear().commit();
+        NvdaGesturePreferences.preset(preferences,2);
+        NvdaGesturePreferences.setQuick(preferences,true);
+        LinearLayout root=new LinearLayout(context);
+        NvdaGestureSensitivityControls.add(context,root,preferences,()->false);
+        root.getChildAt(4).performClick();
+        assertTrue(NvdaGesturePreferences.read(preferences).quickMode());
+        preferences.edit().putBoolean(NvdaGesturePreferences.SLIDE,true).commit();
+        NvdaGesturePreferences legacy=NvdaGesturePreferences.read(preferences);
+        assertTrue(legacy.effective(false).quickMode());
+        assertTrue(legacy.effective(true).slide);
     }
 
     @Test public void rightSidePreferenceAndArchivesMigrateWithoutOverridingNewChoice() throws Exception {

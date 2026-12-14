@@ -26,7 +26,7 @@ final class NvdaEditPromptState {
     void exploration(boolean enabled) {
         if(exploration==enabled)return;
         exploration=enabled;
-        if(!enabled) {shown=false;announced=false;}
+        if(!enabled)announced=false;
     }
     boolean matches(Target expected) {return expected!=null&&expected.equals(target);}
     Action next(boolean allowed, boolean windowReady, boolean gesturesAvailable) {
@@ -34,8 +34,9 @@ final class NvdaEditPromptState {
 
         if(exploration||!gesturesAvailable||target.password)manual=true;
         if(!manual)return choiceShown?Action.NONE:Action.CHOOSE;
-        if(!exploration)return announced?Action.NONE:Action.ANNOUNCE;
-        return shown?Action.NONE:Action.OPEN;
+        if(shown)return Action.NONE;
+        if(!exploration&&!gesturesAvailable)return announced?Action.NONE:Action.ANNOUNCE;
+        return Action.OPEN;
     }
     void choiceShown() {choiceShown=true;}
     boolean chooseManual(Target expected) {

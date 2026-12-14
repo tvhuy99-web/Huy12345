@@ -21,6 +21,9 @@ final class NvdaGestureSensitivityControls {
     }
 
     static void add(Context context, LinearLayout parent, SharedPreferences preferences) {
+        add(context,parent,preferences,()->true);
+    }
+    static void add(Context context,LinearLayout parent,SharedPreferences preferences,java.util.function.BooleanSupplier direct) {
         NvdaGesturePreferences current=NvdaGesturePreferences.read(preferences);
         TextView heading=new TextView(context);
         heading.setText(R.string.nvda_swipe_tuning_title);
@@ -41,7 +44,7 @@ final class NvdaGestureSensitivityControls {
         });
         android.widget.CheckBox slide=new android.widget.CheckBox(context);
         slide.setText(R.string.nvda_slide_hold);slide.setChecked(current.slide);
-        slide.setOnCheckedChangeListener((v,checked)->preferences.edit().putBoolean(NvdaGesturePreferences.SLIDE,checked).apply());
+
         parent.addView(slide,new LinearLayout.LayoutParams(-1,-2));
         android.widget.CheckBox smart=new android.widget.CheckBox(context);
         smart.setText(R.string.nvda_smart_double);smart.setChecked(current.smartDouble);
@@ -49,7 +52,19 @@ final class NvdaGestureSensitivityControls {
         parent.addView(smart,new LinearLayout.LayoutParams(-1,-2));
         android.widget.CheckBox quick=new android.widget.CheckBox(context);
         quick.setText(R.string.nvda_quick_swipe);quick.setChecked(current.quickSwipe);
-        quick.setOnCheckedChangeListener((v,checked)->NvdaGesturePreferences.setQuick(preferences,checked));
+        slide.setOnCheckedChangeListener((v,checked)->{
+            if(checked&&!direct.getAsBoolean()){
+                slide.setChecked(false);
+                slide.announceForAccessibility(context.getString(R.string.nvda_slide_hold));
+                return;
+            }
+            if(checked)quick.setChecked(false);
+            NvdaGesturePreferences.setSlide(preferences,checked);
+        });
+        quick.setOnCheckedChangeListener((v,checked)->{
+            if(checked)slide.setChecked(false);
+            NvdaGesturePreferences.setQuick(preferences,checked);
+        });
         parent.addView(quick,new LinearLayout.LayoutParams(-1,-2));
         Button delay=new Button(context);
         delay.setText(context.getString(R.string.nvda_turn_delay,current.turnDelayMs()));

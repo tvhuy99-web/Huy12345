@@ -43,10 +43,10 @@ public final class NvdaGestureSettingsDialog {
         AlertDialog dialog=new AlertDialog.Builder(context).setTitle(R.string.gestures).setView(list)
             .setNegativeButton(R.string.nvda_gesture_close,null).setNeutralButton(R.string.nvda_gesture_reset,null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(b->
-            new AlertDialog.Builder(context).setMessage(notesEditable?R.string.nvda_gesture_reset_notes_question:R.string.nvda_gesture_reset_question)
+            NvdaDialogReader.show(context,new AlertDialog.Builder(context).setMessage(notesEditable?R.string.nvda_gesture_reset_notes_question:R.string.nvda_gesture_reset_question)
                 .setPositiveButton(android.R.string.ok,(d,w)->{if(notesEditable)bindings.reset();else bindings.resetMappings();save();})
-                .setNegativeButton(android.R.string.cancel,null).show()));
-        dialog.show();
+                .setNegativeButton(android.R.string.cancel,null).create())));
+        NvdaDialogReader.show(context,dialog);
     }
     private void refresh() {
         adapter.clear();
@@ -69,15 +69,15 @@ public final class NvdaGestureSettingsDialog {
             .setView(box).setPositiveButton(R.string.nvda_gesture_save,(d,w)->{bindings.setNote(id,input.getText().toString());save();})
             .setNeutralButton(R.string.nvda_gesture_note_remove,(d,w)->{bindings.setNote(id,"");save();})
             .setNegativeButton(android.R.string.cancel,null).create();
-        dialog.show();input.requestFocus();
+        NvdaDialogReader.show(context,dialog);input.requestFocus();
     }
     private void choose(String id) {
         String[] values=NvdaGestureBindings.ACTIONS;String[] names=new String[values.length];int selected=-1;
         for(int i=0;i<values.length;i++) {names[i]=NvdaGestureBindings.actionLabel(values[i]);if(bindings.action(id).equals(values[i]))selected=i;}
-        new AlertDialog.Builder(context).setTitle(NvdaGestureBindings.gestureLabel(id))
+        NvdaDialogReader.show(context,new AlertDialog.Builder(context).setTitle(NvdaGestureBindings.gestureLabel(id))
             .setSingleChoiceItems(names,selected,(d,index)->{bindings.set(id,values[index]);save();d.dismiss();})
             .setNeutralButton(R.string.nvda_gesture_custom,(d,w)->custom(id))
-            .setNegativeButton(android.R.string.cancel,null).show();
+            .setNegativeButton(android.R.string.cancel,null).create());
     }
     private void custom(String id) {
         EditText input=new EditText(context);input.setId(android.R.id.edit);input.setSingleLine(true);input.setHint("Ctrl+C, .Up, Up+Right");
@@ -91,13 +91,13 @@ public final class NvdaGestureSettingsDialog {
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
             try {bindings.set(id,"key:"+NvdaShortcut.parse(input.getText().toString()).display());save();dialog.dismiss();}
             catch(IllegalArgumentException e) {input.setError(context.getString(R.string.nvda_gesture_invalid_shortcut));}
-        }));dialog.show();input.requestFocus();
+        }));NvdaDialogReader.show(context,dialog);input.requestFocus();
     }
     private void showFileMenu() {
         String[] items={context.getString(R.string.nvda_gesture_export_file),context.getString(R.string.nvda_gesture_import_file)};
-        new AlertDialog.Builder(context).setTitle(R.string.nvda_gesture_import_export)
+        NvdaDialogReader.show(context,new AlertDialog.Builder(context).setTitle(R.string.nvda_gesture_import_export)
             .setItems(items,(d,which)->{if(which==0)exportProfile();else importProfile();})
-            .setNegativeButton(android.R.string.cancel,null).show();
+            .setNegativeButton(android.R.string.cancel,null).create());
     }
     private void exportProfile() {
         try {
