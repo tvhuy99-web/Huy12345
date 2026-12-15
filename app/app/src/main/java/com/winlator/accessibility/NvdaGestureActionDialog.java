@@ -17,9 +17,6 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         boolean sendManualText(String text);
         default boolean sendManualTextAndEnter(String text) { return sendManualText(text); }
         default boolean sendManualKeySequence(String text) { return false; }
-        default boolean sendManualKeySequence(String text,boolean revealInDiagnostics) {
-            return sendManualKeySequence(text);
-        }
         default NvdaGestureBindings assignedBindings() {return new NvdaGestureBindings("");}
         default void performAssigned(String id,String expectedAction,Presentation presentation) {
             String current=assignedBindings().action(id);
@@ -111,19 +108,9 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         int pad=Math.round(20*context.getResources().getDisplayMetrics().density);
         box.setPadding(pad,0,pad,0);box.addView(input,new LinearLayout.LayoutParams(-1,-2));
         Button sendKeysButton=null;
-        // Do not expose this control in password or automatically opened input dialogs.
-        final CheckBox revealKeys=text&&!password&&!automatic&&NvdaDiagnosticLog.isEnabled()
-            ?new CheckBox(context):null;
-        if(revealKeys!=null) {
-            revealKeys.setTag("manual_key_sequence_log");
-            revealKeys.setText("Ghi rõ chuỗi phím vào nhật ký (không dùng cho mật khẩu)");
-            revealKeys.setChecked(false);
-            box.addView(revealKeys,new LinearLayout.LayoutParams(-1,-2));
-        }
         if(text&&!password&&!automatic) {
             sendKeysButton=new Button(context);
             sendKeysButton.setText("Gửi từng phím");
-            sendKeysButton.setTag("manual_key_sequence_send");
             sendKeysButton.setMinHeight(Math.round(48*context.getResources().getDisplayMetrics().density));
             LinearLayout.LayoutParams btnParams=new LinearLayout.LayoutParams(-1,-2);
             btnParams.topMargin=Math.round(8*context.getResources().getDisplayMetrics().density);
@@ -135,8 +122,7 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         AlertDialog dialog=builder.create();
         if(sendKeysButton!=null) {
             sendKeysButton.setOnClickListener(v->{
-                if(executor.sendManualKeySequence(input.getText().toString(),
-                        revealKeys!=null&&revealKeys.isChecked()))dialog.dismiss();
+                if(executor.sendManualKeySequence(input.getText().toString()))dialog.dismiss();
                 else {
                     input.setError("Chỉ hỗ trợ chữ không dấu, số và ký hiệu cơ bản.");
                     NvdaDialogReader.reportError(dialog,input);

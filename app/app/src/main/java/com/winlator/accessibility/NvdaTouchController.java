@@ -446,22 +446,17 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private static final int MANUAL_KEY_SEQUENCE_BUSY_RETRY_MS=100;
 
     @Override public boolean sendManualKeySequence(String text) {
-        return sendManualKeySequence(text,false);
-    }
-    @Override public boolean sendManualKeySequence(String text,boolean revealInDiagnostics) {
         List<NvdaShortcut> steps=parsePhysicalKeySequence(text);
         if(steps==null||steps.isEmpty())return false;
         modifiers.clear();
         int seqGen=++keySequenceGeneration;
-        // Keep the global input redaction intact. Only an explicitly opted-in
-        // manual sequence may reveal key names, and only in this diagnostic epoch.
+        // The existing diagnostic switch controls logging for manual key sequences.
+        // Ordinary text and password input retain their existing redaction.
         String trace=NvdaDiagnosticLog.activeEpoch();
-        boolean reveal=revealInDiagnostics&&trace!=null;
         StringBuilder details=new StringBuilder("sequence=").append(seqGen)
             .append("; total=").append(steps.size())
-            .append("; interKeyDelayMs=").append(MANUAL_KEY_SEQUENCE_DELAY_MS)
-            .append("; reveal=").append(reveal);
-        if(reveal) {
+            .append("; interKeyDelayMs=").append(MANUAL_KEY_SEQUENCE_DELAY_MS);
+        if(trace!=null) {
             details.append("; planned=");
             for(int i=0;i<steps.size();i++) {
                 if(i>0)details.append(' ');
@@ -469,18 +464,18 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             }
         }
         traceKeySequence(trace,"keys.sequence.start",details.toString());
-        main.postDelayed(()->sendKeySequenceStep(seqGen,steps,0,0,trace,reveal),180);
+        main.postDelayed(()->sendKeySequenceStep(seqGen,steps,0,0,trace),180);
         return true;
     }
     private static void traceKeySequence(String epoch,String category,String details) {
         if(epoch!=null)NvdaDiagnosticLog.shared().appendIfCurrent(epoch,category,details);
     }
     private void sendKeySequenceStep(int seqGen,List<NvdaShortcut> steps,int index,int retries,
-                                     String trace,boolean reveal) {
+                                     String trace) {
         if(closed||!active||seqGen!=keySequenceGeneration||index>=steps.size())return;
         NvdaShortcut step=steps.get(index);
         String details="sequence="+seqGen+"; index="+(index+1)+"/"+steps.size()
-            +"; attempt="+(retries+1)+"; key="+(reveal?step.canonical():"[đã che]");
+            +"; attempt="+(retries+1)+"; key="+step.canonical();
         traceKeySequence(trace,"keys.sequence.step",details);
         nvda.shortcut(step,new NvdaController.CommandResult() {
             public void done(boolean ok) {
@@ -493,7 +488,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
                     announce("Đã dừng gửi chuỗi phím.",true);return;
                 }
                 if(index+1<steps.size()) {
-                    main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index+1,0,trace,reveal),
+                    main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index+1,0,trace),
                         MANUAL_KEY_SEQUENCE_DELAY_MS);
                 }else{
                     traceKeySequence(trace,"keys.sequence.end","sequence="+seqGen
@@ -504,7 +499,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             public void busy() {
                 if(closed||!active||seqGen!=keySequenceGeneration)return;
                 traceKeySequence(trace,"keys.sequence.result",details+"; status=busy");
-                if(retries<8)main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index,retries+1,trace,reveal),
+                if(retries<8)main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index,retries+1,trace),
                     MANUAL_KEY_SEQUENCE_BUSY_RETRY_MS);
                 else{
                     traceKeySequence(trace,"keys.sequence.end","sequence="+seqGen
