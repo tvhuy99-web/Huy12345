@@ -7,7 +7,7 @@ public final class NvdaGestureBindings {
     public static final String EXTRA="nvda_gestures";
     public static final String[] DIRECTIONS={"up","down","left","right"};
     public static final String[] ACTIONS={"none","up","down","left","right","tab","shift_tab","enter","space","escape","context_menu",
-        "hold_ctrl","hold_windows","hold_alt","hold_shift","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","menu","function_keys","digit_keys","keyboard",
+        "hold_ctrl","hold_windows","hold_alt","hold_shift","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","menu","function_keys","digit_keys","keyboard","manual_text_input",
         "focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu","windows","files","desktop","win_run","start_menu","close_window",
         "alt_tab","alt_shift_tab","home","end","page_up","page_down","backspace","delete","permanent_delete","select_all","copy","cut","paste",
         "undo","redo","new_folder","rename","properties","address_bar","parent_folder","nav_back","nav_forward","refresh",
@@ -205,7 +205,7 @@ public final class NvdaGestureBindings {
             case "combo_2_keys":return "Thao tác 2 phím liên tiếp";
             case "combo_3_keys":return "Thao tác 3 phím liên tiếp";
             case "cancel_modifiers":return "Nhả các phím đang giữ";
-            case "menu":return "Menu điều khiển";case "function_keys":return "Bảng F1–F12";case "digit_keys":return "Bảng số 0–9";case "keyboard":return "Bàn phím chữ";
+            case "menu":return "Menu điều khiển";case "function_keys":return "Bảng F1–F12";case "digit_keys":return "Bảng số 0–9";case "keyboard":return "Bàn phím chữ";case "manual_text_input":return "Nhập văn bản thủ công";
             case "inspect_controls":return "Duyệt thành phần";case "object_next":return "Thành phần tiếp theo";case "object_previous":return "Thành phần trước";case "object_activate":return "Kích hoạt thành phần";case "dialog_details":return "Đọc đầy đủ thông báo";
             case "nav_current":return "Đọc đối tượng điều hướng";case "nav_next":return "Đối tượng điều hướng tiếp";case "nav_previous":return "Đối tượng điều hướng trước";case "nav_parent":return "Đối tượng cha";case "nav_first_child":return "Đối tượng con đầu tiên";case "nav_to_focus":return "Chuyển điều hướng về tiêu điểm";case "focus_to_nav":return "Chuyển tiêu điểm tới điều hướng";case "nav_activate":return "Kích hoạt đối tượng điều hướng";
             case "focus":return "Đọc mục hiện tại";case "window":return "Đọc cửa sổ hiện tại";case "read_all":return "Đọc liên tục";

@@ -16,6 +16,7 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         boolean sendManualShortcut(String shortcut);
         boolean sendManualText(String text);
         default boolean sendManualTextAndEnter(String text) { return sendManualText(text); }
+        default boolean sendManualKeySequence(String text) { return false; }
         default NvdaGestureBindings assignedBindings() {return new NvdaGestureBindings("");}
         default void performAssigned(String id,String expectedAction,Presentation presentation) {
             String current=assignedBindings().action(id);
@@ -100,14 +101,34 @@ public final class NvdaGestureActionDialog implements AutoCloseable {
         else if(text)inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         input.setInputType(inputType);
         if(automatic)input.setHint(password?"Nhập mật khẩu Windows":"Nhập văn bản Windows");
+        else if(text)input.setHint("Nhập văn bản hoặc chuỗi phím");
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(text?256:80)});
         if(!text)input.setHint("Ctrl+C");
-        FrameLayout box=new FrameLayout(context);int pad=Math.round(20*context.getResources().getDisplayMetrics().density);
-        box.setPadding(pad,0,pad,0);box.addView(input,new FrameLayout.LayoutParams(-1,-2));
+        LinearLayout box=new LinearLayout(context);box.setOrientation(LinearLayout.VERTICAL);
+        int pad=Math.round(20*context.getResources().getDisplayMetrics().density);
+        box.setPadding(pad,0,pad,0);box.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        Button sendKeysButton=null;
+        if(text&&!password&&!automatic) {
+            sendKeysButton=new Button(context);
+            sendKeysButton.setText("Gửi từng phím");
+            sendKeysButton.setMinHeight(Math.round(48*context.getResources().getDisplayMetrics().density));
+            LinearLayout.LayoutParams btnParams=new LinearLayout.LayoutParams(-1,-2);
+            btnParams.topMargin=Math.round(8*context.getResources().getDisplayMetrics().density);
+            box.addView(sendKeysButton,btnParams);
+        }
         AlertDialog.Builder builder=new AlertDialog.Builder(context).setTitle(text?R.string.nvda_keyboard:R.string.nvda_gesture_custom)
             .setView(box).setPositiveButton(R.string.nvda_gesture_send,null).setNegativeButton(android.R.string.cancel,null);
         if (text) builder.setNeutralButton(R.string.nvda_gesture_send_enter,null);
         AlertDialog dialog=builder.create();
+        if(sendKeysButton!=null) {
+            sendKeysButton.setOnClickListener(v->{
+                if(executor.sendManualKeySequence(input.getText().toString()))dialog.dismiss();
+                else {
+                    input.setError("Chỉ hỗ trợ chữ không dấu, số và ký hiệu cơ bản.");
+                    NvdaDialogReader.reportError(dialog,input);
+                }
+            });
+        }
         dialog.setOnShowListener(d->{
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 if(automatic) {submitAuto(dialog,input,sender,false);return;}
