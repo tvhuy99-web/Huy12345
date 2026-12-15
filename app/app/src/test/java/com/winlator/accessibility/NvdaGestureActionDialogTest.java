@@ -18,6 +18,8 @@ public class NvdaGestureActionDialogTest {
     private static class Output implements NvdaGestureActionDialog.Executor {
         final List<String> actions=new ArrayList<>(),shortcuts=new ArrayList<>(),texts=new ArrayList<>();
         final NvdaModifierState modifiers=new NvdaModifierState();int exits,clears,returns;
+        final List<String> keySequences=new ArrayList<>();
+        final List<Boolean> revealSequences=new ArrayList<>();
         final NvdaGestureBindings profile=new NvdaGestureBindings("");
         public NvdaGestureBindings assignedBindings() {return profile;}
         public void performManual(String action,NvdaGestureActionDialog.Presentation ui) {
@@ -36,6 +38,9 @@ public class NvdaGestureActionDialogTest {
             catch(IllegalArgumentException e) {return false;}
         }
         public boolean sendManualText(String text) {texts.add(text);return !text.isEmpty();}
+        public boolean sendManualKeySequence(String text,boolean revealInDiagnostics) {
+            keySequences.add(text);revealSequences.add(revealInDiagnostics);return !text.isEmpty();
+        }
         public void clearManualModifiers() {clears++;modifiers.clear();}
         public void returnToWindows() {returns++;clearManualModifiers();}
     }
@@ -90,6 +95,41 @@ public class NvdaGestureActionDialogTest {
         ((EditText)editor.findViewById(android.R.id.edit)).setText("Tiếng Việt");
         editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
         assertEquals(List.of("Tiếng Việt"),output.texts);assertTrue(output.shortcuts.isEmpty());
+    }
+    @Test public void manualSequenceDiagnosticRevealIsOptInAndNotAvailableForPasswords() {
+        boolean previouslyEnabled=NvdaDiagnosticLog.isEnabled();
+        NvdaDiagnosticLog.shared().setEnabled(true);
+        try {
+            panel.showTextInput(false);idle();
+            AlertDialog editor=ShadowAlertDialog.getLatestAlertDialog();
+            EditText input=editor.findViewById(android.R.id.edit);
+            LinearLayout box=(LinearLayout)input.getParent();
+            CheckBox reveal=box.findViewWithTag("manual_key_sequence_log");
+            Button send=box.findViewWithTag("manual_key_sequence_send");
+            assertNotNull(reveal);assertFalse(reveal.isChecked());
+            input.setText("33568");send.performClick();idle();
+            assertEquals(List.of("33568"),output.keySequences);
+            assertEquals(List.of(false),output.revealSequences);
+            panel.showTextInput(false);idle();
+            editor=ShadowAlertDialog.getLatestAlertDialog();input=editor.findViewById(android.R.id.edit);
+            box=(LinearLayout)input.getParent();
+            reveal=box.findViewWithTag("manual_key_sequence_log");
+            send=box.findViewWithTag("manual_key_sequence_send");
+            assertFalse(reveal.isChecked());reveal.setChecked(true);
+            input.setText("33568");send.performClick();idle();
+            assertEquals(List.of("33568","33568"),output.keySequences);
+            assertEquals(List.of(false,true),output.revealSequences);
+            panel.showTextInput(true);idle();
+            editor=ShadowAlertDialog.getLatestAlertDialog();input=editor.findViewById(android.R.id.edit);
+            box=(LinearLayout)input.getParent();
+            assertNull(box.findViewWithTag("manual_key_sequence_log"));
+            assertNull(box.findViewWithTag("manual_key_sequence_send"));
+        }finally {
+            NvdaDiagnosticLog.shared().setEnabled(previouslyEnabled);
+        }
+    }
+    @Test public void manualSequenceUsesFiveHundredMillisecondSpacing() {
+        assertEquals(500,NvdaTouchController.MANUAL_KEY_SEQUENCE_DELAY_MS);
     }
     @Test public void autoEditorWaitsForAcknowledgementAndKeepsTextOnFailure() {
         List<java.util.function.Consumer<Boolean>> replies=new ArrayList<>();

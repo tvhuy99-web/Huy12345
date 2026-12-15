@@ -148,7 +148,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(next) {surface.releasePointerCapture();if(readers.isEmpty())announce(activity.getString(R.string.nvda_touch_started));}
         else {voiceGeneration++;pendingRescue=null;rescueVoice.stop();}
     }
-    public void setActive(boolean active,boolean exploration) {this.active=active;if(!active){closeManualActions();closeShortcutDialog();}update(exploration);if(!active){modifiers.clear();clearHoldAndCombo(true);}}
+    public void setActive(boolean active,boolean exploration) {this.active=active;if(!active){keySequenceGeneration++;closeManualActions();closeShortcutDialog();}update(exploration);if(!active){modifiers.clear();clearHoldAndCombo(true);}}
     private String settingsEpoch="";
     public boolean dispatchTouchEvent(MotionEvent event) {
         if(!readers.isEmpty()&&!exploring&&active&&event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))return true;
@@ -442,26 +442,75 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     @Override public boolean sendManualTextAndEnter(String text) {
         command("text_enter",text==null?"":text,true);return true;
     }
+    static final int MANUAL_KEY_SEQUENCE_DELAY_MS=500;
+    private static final int MANUAL_KEY_SEQUENCE_BUSY_RETRY_MS=100;
+
     @Override public boolean sendManualKeySequence(String text) {
+        return sendManualKeySequence(text,false);
+    }
+    @Override public boolean sendManualKeySequence(String text,boolean revealInDiagnostics) {
         List<NvdaShortcut> steps=parsePhysicalKeySequence(text);
         if(steps==null||steps.isEmpty())return false;
         modifiers.clear();
         int seqGen=++keySequenceGeneration;
-        main.postDelayed(()->sendKeySequenceStep(seqGen,steps,0,0),180);
+        // Keep the global input redaction intact. Only an explicitly opted-in
+        // manual sequence may reveal key names, and only in this diagnostic epoch.
+        String trace=NvdaDiagnosticLog.activeEpoch();
+        boolean reveal=revealInDiagnostics&&trace!=null;
+        StringBuilder details=new StringBuilder("sequence=").append(seqGen)
+            .append("; total=").append(steps.size())
+            .append("; interKeyDelayMs=").append(MANUAL_KEY_SEQUENCE_DELAY_MS)
+            .append("; reveal=").append(reveal);
+        if(reveal) {
+            details.append("; planned=");
+            for(int i=0;i<steps.size();i++) {
+                if(i>0)details.append(' ');
+                details.append(steps.get(i).canonical());
+            }
+        }
+        traceKeySequence(trace,"keys.sequence.start",details.toString());
+        main.postDelayed(()->sendKeySequenceStep(seqGen,steps,0,0,trace,reveal),180);
         return true;
     }
-    private void sendKeySequenceStep(int seqGen,List<NvdaShortcut> steps,int index,int retries) {
-        if(closed||seqGen!=keySequenceGeneration||index>=steps.size())return;
-        nvda.shortcut(steps.get(index),new NvdaController.CommandResult() {
+    private static void traceKeySequence(String epoch,String category,String details) {
+        if(epoch!=null)NvdaDiagnosticLog.shared().appendIfCurrent(epoch,category,details);
+    }
+    private void sendKeySequenceStep(int seqGen,List<NvdaShortcut> steps,int index,int retries,
+                                     String trace,boolean reveal) {
+        if(closed||!active||seqGen!=keySequenceGeneration||index>=steps.size())return;
+        NvdaShortcut step=steps.get(index);
+        String details="sequence="+seqGen+"; index="+(index+1)+"/"+steps.size()
+            +"; attempt="+(retries+1)+"; key="+(reveal?step.canonical():"[đã che]");
+        traceKeySequence(trace,"keys.sequence.step",details);
+        nvda.shortcut(step,new NvdaController.CommandResult() {
             public void done(boolean ok) {
-                if(closed||seqGen!=keySequenceGeneration)return;
-                if(!ok) {announce("Đã dừng gửi chuỗi phím.",true);return;}
-                if(index+1<steps.size())main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index+1,0),100);
+                if(closed||!active||seqGen!=keySequenceGeneration)return;
+                // The callback acknowledges delivery/routing, not game acceptance.
+                traceKeySequence(trace,"keys.sequence.result",details+"; callbackOk="+ok);
+                if(!ok) {
+                    traceKeySequence(trace,"keys.sequence.end","sequence="+seqGen
+                        +"; status=failed; callbackOkCount="+index+"; total="+steps.size());
+                    announce("Đã dừng gửi chuỗi phím.",true);return;
+                }
+                if(index+1<steps.size()) {
+                    main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index+1,0,trace,reveal),
+                        MANUAL_KEY_SEQUENCE_DELAY_MS);
+                }else{
+                    traceKeySequence(trace,"keys.sequence.end","sequence="+seqGen
+                        +"; status=completed; callbackOkCount="+steps.size()+"; total="+steps.size()
+                        +"; applicationAcceptance=unconfirmed");
+                }
             }
             public void busy() {
-                if(closed||seqGen!=keySequenceGeneration)return;
-                if(retries<8)main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index,retries+1),100);
-                else announce("Đã dừng gửi chuỗi phím.",true);
+                if(closed||!active||seqGen!=keySequenceGeneration)return;
+                traceKeySequence(trace,"keys.sequence.result",details+"; status=busy");
+                if(retries<8)main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index,retries+1,trace,reveal),
+                    MANUAL_KEY_SEQUENCE_BUSY_RETRY_MS);
+                else{
+                    traceKeySequence(trace,"keys.sequence.end","sequence="+seqGen
+                        +"; status=busy_timeout; callbackOkCount="+index+"; total="+steps.size());
+                    announce("Đã dừng gửi chuỗi phím.",true);
+                }
             }
         });
     }
