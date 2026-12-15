@@ -263,4 +263,31 @@ public class NvdaGestureBindingsTest {
         profile.set("2:hold","nvda_accessibility");
         org.junit.Assert.assertEquals("nvda_accessibility",new NvdaGestureBindings(profile.json()).action("2:hold"));
     }
+
+    @org.junit.Test public void manualTextInputActionIsAssignableUnboundAndParsesPhysicalKeySequences() {
+        NvdaGestureBindings profile=new NvdaGestureBindings("");
+        org.junit.Assert.assertNull(NvdaGestureBindings.shortcutFor("manual_text_input"));
+        org.junit.Assert.assertEquals("Nhập văn bản thủ công",NvdaGestureBindings.actionLabel("manual_text_input"));
+        org.junit.Assert.assertTrue(java.util.Arrays.asList(NvdaTouchController.menuItems("keys")).contains("manual_text_input"));
+        profile.set("2:hold","manual_text_input");
+        org.junit.Assert.assertEquals("manual_text_input",new NvdaGestureBindings(profile.json()).action("2:hold"));
+
+        String song="3356886556533568865565555356653235321121";
+        java.util.List<NvdaShortcut> steps=NvdaTouchController.parsePhysicalKeySequence(song);
+        org.junit.Assert.assertNotNull(steps);
+        org.junit.Assert.assertEquals(song.length(),steps.size());
+        for(int i=0;i<song.length();i++) {
+            org.junit.Assert.assertEquals(String.valueOf(song.charAt(i)),steps.get(i).canonical());
+        }
+        java.util.List<NvdaShortcut> mixed=NvdaTouchController.parsePhysicalKeySequence("Ab 1!");
+        org.junit.Assert.assertNotNull(mixed);
+        org.junit.Assert.assertEquals(5,mixed.size());
+        org.junit.Assert.assertEquals("shift+a",mixed.get(0).canonical());
+        org.junit.Assert.assertEquals("b",mixed.get(1).canonical());
+        org.junit.Assert.assertEquals("space",mixed.get(2).canonical());
+        org.junit.Assert.assertEquals("1",mixed.get(3).canonical());
+        org.junit.Assert.assertEquals("shift+1",mixed.get(4).canonical());
+        org.junit.Assert.assertNull(NvdaTouchController.parsePhysicalKeySequence(""));
+        org.junit.Assert.assertNull(NvdaTouchController.parsePhysicalKeySequence("Tiếng Việt"));
+    }
 }

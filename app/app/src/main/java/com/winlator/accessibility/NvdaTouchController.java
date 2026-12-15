@@ -31,7 +31,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     private final Set<Integer> editKeysDown=new HashSet<>();
     private android.app.AlertDialog shortcutNameDialog;
     private boolean shortcutPending;
-    private int selection,a11yPage,voiceGeneration;
+    private int selection,a11yPage,voiceGeneration,keySequenceGeneration;
     private static final int A11Y_ROOT=0, A11Y_VOICE=1, A11Y_SETTINGS=2;
     private final NvdaVirtualKeyboard virtualKeyboard=new NvdaVirtualKeyboard();
     private boolean assignedEscapeDown;
@@ -45,7 +45,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     static {
         MENUS.put("navigation",new String[]{"up","down","left","right","tab","shift_tab","enter","space","escape","context_menu","home","end","page_up","page_down"});
         MENUS.put("editing",new String[]{"select_all","copy","cut","paste","undo","redo","new_folder","rename","properties","address_bar","parent_folder","nav_back","nav_forward","refresh","key:Ctrl+F","key:Ctrl+S","backspace","delete","permanent_delete"});
-        MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","function_keys","digit_keys","keyboard","key:F2","key:F5"});
+        MENUS.put("keys",new String[]{"hold_ctrl","hold_alt","hold_shift","hold_windows","toggle_hold_mode","combo_2_keys","combo_3_keys","cancel_modifiers","function_keys","digit_keys","keyboard","manual_text_input","key:F2","key:F5"});
         MENUS.put("reading",new String[]{"focus","window","read_all","read_status_bar","toggle_browse_mode","read_current_line","read_current_word","read_current_char","inspect_controls","object_next","object_previous","object_activate","nav_current","nav_next","nav_previous","nav_parent","nav_first_child","nav_to_focus","focus_to_nav","nav_activate","dialog_details","repeat_last","copy_last","silence","nvda_menu"});
         MENUS.put("windows_group",new String[]{"windows","files","alt_tab","alt_shift_tab","desktop","win_run","start_menu","close_window"});
         MENUS.put("tools",new String[]{"nvda_accessibility","tts_volume_up","tts_volume_down","music_volume_up","music_volume_down","help","toggle_display","create_shortcut","export_diagnostics","machine_probe","machine_probe_copy","restart","disable"});
@@ -420,7 +420,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "nvda_accessibility":nvda.show();return;
             case "menu":presentation.menu();return;
             case "assigned_gestures":presentation.assignedGestures();return;
-            case "keyboard":presentation.keyboard();return;
+            case "keyboard":case "manual_text_input":presentation.keyboard();return;
             case "function_keys":presentation.keys(true);return;
             case "digit_keys":presentation.keys(false);return;
             case "exit":modifiers.clear();presentation.confirmExit(activity::exitFromNvdaTouch);return;
@@ -441,6 +441,78 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
     }
     @Override public boolean sendManualTextAndEnter(String text) {
         command("text_enter",text==null?"":text,true);return true;
+    }
+    @Override public boolean sendManualKeySequence(String text) {
+        List<NvdaShortcut> steps=parsePhysicalKeySequence(text);
+        if(steps==null||steps.isEmpty())return false;
+        modifiers.clear();
+        int seqGen=++keySequenceGeneration;
+        main.postDelayed(()->sendKeySequenceStep(seqGen,steps,0,0),180);
+        return true;
+    }
+    private void sendKeySequenceStep(int seqGen,List<NvdaShortcut> steps,int index,int retries) {
+        if(closed||seqGen!=keySequenceGeneration||index>=steps.size())return;
+        nvda.shortcut(steps.get(index),new NvdaController.CommandResult() {
+            public void done(boolean ok) {
+                if(closed||seqGen!=keySequenceGeneration)return;
+                if(!ok) {announce("Đã dừng gửi chuỗi phím.",true);return;}
+                if(index+1<steps.size())main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index+1,0),100);
+            }
+            public void busy() {
+                if(closed||seqGen!=keySequenceGeneration)return;
+                if(retries<8)main.postDelayed(()->sendKeySequenceStep(seqGen,steps,index,retries+1),100);
+                else announce("Đã dừng gửi chuỗi phím.",true);
+            }
+        });
+    }
+    static List<NvdaShortcut> parsePhysicalKeySequence(String text) {
+        if(text==null||text.isEmpty()||text.length()>256)return null;
+        List<NvdaShortcut> steps=new ArrayList<>(text.length());
+        for(int i=0;i<text.length();i++) {
+            char ch=text.charAt(i);
+            if(ch=='\r')continue;
+            String spec=physicalKeyForSequence(ch);
+            if(spec==null)return null;
+            steps.add(NvdaShortcut.parse(spec));
+        }
+        return steps.isEmpty()?null:steps;
+    }
+    private static String physicalKeyForSequence(char ch) {
+        String base=physicalKeyFor(ch,false);
+        if(base!=null)return base;
+        switch(ch) {
+            case ' ':return "space";
+            case '\n':return "enter";
+            case '\t':return "tab";
+            case '!':return "Shift+1";
+            case '@':return "Shift+2";
+            case '#':return "Shift+3";
+            case '$':return "Shift+4";
+            case '%':return "Shift+5";
+            case '^':return "Shift+6";
+            case '&':return "Shift+7";
+            case '*':return "Shift+8";
+            case '(':return "Shift+9";
+            case ')':return "Shift+0";
+            case '_':return "Shift+minus";
+            case '+':return "Shift+equal";
+            case '{':return "Shift+bracketleft";
+            case '}':return "Shift+bracketright";
+            case '|':return "Shift+backslash";
+            case ':':return "Shift+semicolon";
+            case '"':return "Shift+apostrophe";
+            case '<':return "Shift+comma";
+            case '>':return "Shift+period";
+            case '?':return "Shift+slash";
+            default:return null;
+        }
+    }
+    private void openManualTextInput() {
+        if(closed||!active||activity.isFinishing()||!activity.hasWindowFocus())return;
+        closeAutoTextInput();
+        modifiers.clear();
+        autoEditor=new NvdaGestureActionDialog(activity,this);
+        autoEditor.showTextInput(false);
     }
     @Override public void clearManualModifiers() {modifiers.clear();}
     private void normal(boolean keepModifiers) {mode=Mode.NORMAL;menuStack.clear();if(!keepModifiers)modifiers.clear();surface.invalidate();}
@@ -562,6 +634,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
             case "combo_3_keys":startCombo(3,manual);return;
             case "cancel_modifiers":modifiers.clear();clearHoldAndCombo(true);announce(activity.getString(R.string.nvda_modifiers_cleared),manual);return;
             case "keyboard":mode=Mode.KEYBOARD;virtualKeyboard.reset();speakKeyboard(virtualKeyboard.announceCurrent());return;
+            case "manual_text_input":openManualTextInput();return;
             case "function_keys":case "digit_keys":mode=action.equals("function_keys")?Mode.FUNCTIONS:Mode.DIGITS;selection=0;surface.invalidate();announce(selectedKey());return;
             case "create_shortcut":createShortcut(manual);return;
             case "gesture_diagnostics":
@@ -715,7 +788,7 @@ public final class NvdaTouchController implements AutoCloseable, NvdaGestureActi
         if(NvdaDiagnosticLog.isEnabled())NvdaDiagnosticLog.record("assigned.execute","source=gesture; gesture="+id);
         currentGesture=id;
 
-        if(Arrays.asList("menu","keyboard","function_keys","digit_keys","exit","create_shortcut","nvda_accessibility").contains(action))normal(true);
+        if(Arrays.asList("menu","keyboard","manual_text_input","function_keys","digit_keys","exit","create_shortcut","nvda_accessibility").contains(action))normal(true);
         perform(action);
     }
     private String selectedKey() {return mode==Mode.FUNCTIONS?"F"+(selection+1):String.valueOf(selection);}
